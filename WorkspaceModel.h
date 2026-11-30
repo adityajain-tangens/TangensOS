@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QHash>
 #include <QRect>
 #include <QtQml/qqmlregistration.h>
 
@@ -27,7 +28,8 @@ public:
     // Called from QML: when a move or resize starts, and each time it changes.
     // A resize moves the corner given by atLeft and atTop by (dx, dy) from where it started.
     Q_INVOKABLE void startChange();
-    Q_INVOKABLE void moveComponent(int component, int x, int y);
+    // Moves these components together by (dx, dy) from where they were when the move started, like a group
+    Q_INVOKABLE void moveComponents(const QList<int> &components, int dx, int dy);
     Q_INVOKABLE void resizeComponent(int component, bool atLeft, bool atTop, int dx, int dy);
 
     // Called from QML when something is dropped on the workspace, or a note is added. Adds a component
@@ -58,7 +60,7 @@ private:
     // Reads and writes the lists below when saving and loading
     friend class SaveManager;
 
-    void place(int component, const QRect &moved);
+    void place(const QHash<int, QRect> &moved);
     static bool tooClose(const QRect &a, const QRect &b);
     static QRect nearestFreeSpot(const QRect &component, const QList<QRect> &taken);
 

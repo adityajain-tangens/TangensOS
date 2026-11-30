@@ -21,6 +21,8 @@ Flickable {
     signal askAbout(var context, point scenePosition)
     // The component being dragged, or null when nothing is
     property ComponentFrame movingFrame: null
+    // The components moving with it: its whole group (groupOf()), or just it when it was held still first (solo)
+    property var dragGroup: []
     // The component the dragged one will join in a grid if let go now, or null
     property ComponentFrame mergeTarget: null
     // Where the dragged component started from
@@ -59,9 +61,10 @@ Flickable {
     readonly property real areaWidth: Math.max(width / zoom, spaceLeft + spaceRight)
     readonly property real areaHeight: Math.max(height / zoom, spaceTop + spaceBottom)
 
-    // The other image, video, PDF or grid component under the pointer while this one is dragged, or null
+    // The other image, video, PDF or grid component under the pointer while this one is dragged, or null.
+    // Only when it's dragged on its own: a whole group moving over one never merges.
     function mergeTargetFor(frame) {
-        if (!mergeable.includes(frame.item))
+        if (dragGroup.length !== 1 || !mergeable.includes(frame.item))
             return null
         for (const child of componentLayer.children) {
             const other = child as ComponentFrame
@@ -93,15 +96,15 @@ Flickable {
         components.removeComponent(frame.index)
     }
 
-    // While a component is dragged: ask the model to move it to where it's been dragged,
-    // which pushes the components in its way aside.
+    // While a component is dragged: ask the model to move it and the rest of dragGroup as far as it's been
+    // dragged, which pushes the components in their way aside.
     // Over a component it can merge with, everything goes back to where it started
     // instead, so that component stays put under the pointer.
     function followDrag(frame) {
         mergeTarget = mergeTargetFor(frame)
         const to = mergeTarget !== null ? dragStart : Qt.point(Math.round(frame.x), Math.round(frame.y))
         if (to.x !== frame.area.x || to.y !== frame.area.y)
-            components.moveComponent(frame.index, to.x, to.y)
+            components.moveComponents(dragGroup.map(f => f.index), to.x - dragStart.x, to.y - dragStart.y)
     }
 
     // While a corner is dragged: move that corner as far as the pointer has moved, at full size.
@@ -499,9 +502,10 @@ Flickable {
                     width: area.width
                     height: area.height
 
-                    // Outlined while the dragged component would merge into it
-                    border.color: workspace.mergeTarget === frame ? "#5b5bd6" : "#dddad3"
-                    border.width: workspace.mergeTarget === frame ? 3 : 1
+                    // Outlined while the dragged component would merge into it, or while it's solo (held still,
+                    // so the next drag moves just it)
+                    border.color: workspace.mergeTarget === frame || solo ? "#5b5bd6" : "#dddad3"
+                    border.width: workspace.mergeTarget === frame || solo ? 3 : 1
 
                     onDraggingChanged: {
                         if (dragging) {
@@ -509,7 +513,13 @@ Flickable {
                             workspace.boundsAtDragStart = workspace.components.bounds
                             workspace.movingFrame = frame
                             workspace.dragStart = Qt.point(area.x, area.y)
-                        } else if (workspace.mergeTarget !== null) {
+                            // Its whole group moves with it, unless it was held still first
+                            workspace.dragGroup = solo ? [frame] : workspace.groupOf(frame)
+                            return
+                        }
+                        workspace.dragGroup = []
+                        solo = false
+                        if (workspace.mergeTarget !== null) {
                             // Dropped on a component it can merge with: they become one grid
                             const target = workspace.mergeTarget
                             workspace.mergeTarget = null

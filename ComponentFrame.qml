@@ -22,6 +22,10 @@ Rectangle {
     // and it can't be dragged or deleted
     property bool maximized: false
 
+    // True once it's been held still for a moment: the drag that follows moves just it, not its whole group.
+    // Back to false when it's let go.
+    property bool solo: false
+
     // True while it's being dragged
     readonly property bool dragging: grab.active
     // True while it's being moved by its top bar while maximized
@@ -95,8 +99,14 @@ Rectangle {
 
         // Taking the focus closes an empty "Start typing..." field (EmptySpacePromptItem).
         // The X button's own tap reaches here too, so that one isn't a click.
+        // Held still for half a second: solo. That's not a click, so it doesn't maximize it.
         TapHandler {
             enabled: !frame.maximized
+            longPressThreshold: 0.5
+            onLongPressed: frame.solo = true
+            // Let go without dragging: no longer solo. Checked a moment later, as a drag starting also
+            // ends the press here, and then the drag is what ends it (Workspace.qml).
+            onPressedChanged: if (!pressed) Qt.callLater(() => { if (!frame.dragging) frame.solo = false })
             onTapped: {
                 frame.forceActiveFocus()
                 if (!closeHover.hovered)
