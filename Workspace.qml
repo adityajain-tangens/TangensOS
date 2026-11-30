@@ -6,9 +6,9 @@ import QtQuick.Controls
 // The area that holds the components. They can go anywhere on it: it has no end in any direction,
 // and is dragged to scroll in every direction. There's always some empty space around the
 // components on every side. Its layout doesn't depend on the window's size.
-// Pinching the trackpad or turning the mouse wheel zooms one step in or out of a ladder of neighbourhoods
-// around the component under the pointer (see ladderFor()): the component itself, the components nearest it,
-// its group, nearby groups, and everything. One step past the closest one shows the component maximized.
+// Pinching the trackpad or turning the mouse wheel zooms one step in or out around the pointer (see stepZoom()):
+// each step zooms just far enough for one component to leave the screen or come onto it, then fits what's on screen.
+// One step in past a single component shows it maximized.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
     id: workspace
@@ -123,43 +123,9 @@ Flickable {
         return Qt.rect(left, top, Math.max(a.x + a.width, b.x + b.width) - left, Math.max(a.y + a.height, b.y + b.height) - top)
     }
 
-    // The neighbourhoods around a component that zooming steps through, smallest first: the component itself,
-    // then each bigger group it's in, ending with all the components. Each is the rectangle holding that group.
-    // Groups come from distance alone: the two closest components or groups join first, then the next closest,
-    // and so on. Each time the group holding `frame` grows, its rectangle is added.
-    // The last one is the whole space that can be scrolled over, empty space around the components included.
-    function ladderFor(frame) {
-        const fs = frames()
-        const areas = fs.map(f => f.area)
-        const pairs = []
-        for (let i = 0; i < fs.length; ++i)
-            for (let j = i + 1; j < fs.length; ++j)
-                pairs.push({ i: i, j: j, d: gap(areas[i], areas[j]) })
-        pairs.sort((p, q) => p.d - q.d)
-
-        // Each component starts as its own group. root says which group each one is in, box holds each group's rectangle.
-        const root = areas.map((_, i) => i)
-        const box = areas.slice()
-        const find = (i) => root[i] === i ? i : (root[i] = find(root[i]))
-
-        const me = fs.indexOf(frame)
-        const rungs = [areas[me]]
-        for (const p of pairs) {
-            const a = find(p.i), b = find(p.j)
-            if (a === b)
-                continue
-            root[a] = b
-            box[b] = unite(box[a], box[b])
-            if (find(me) === b)
-                rungs.push(box[b])
-        }
-        rungs.push(Qt.rect(-spaceLeft, -spaceTop, spaceLeft + spaceRight, spaceTop + spaceBottom))
-        return rungs
-    }
-
-    // The zoom that shows this rectangle edge to edge in the window, `margin` pixels in from each side, never above full size
+    // The zoom that shows this rectangle edge to edge in the window, `margin` pixels in from each side, never above 2.5 times full size
     function fitZoom(r, margin) {
-        return Math.min(1, Math.max(1, width - 2 * margin) / Math.max(1, r.width), Math.max(1, height - 2 * margin) / Math.max(1, r.height))
+        return Math.min(2.5, Math.max(1, width - 2 * margin) / Math.max(1, r.width), Math.max(1, height - 2 * margin) / Math.max(1, r.height))
     }
 
     // The component under this point in the window, or the nearest one to it, or null when there are none
@@ -172,28 +138,46 @@ Flickable {
         return best
     }
 
-    // One step in or out of the ladder around this component (ladderFor()). Steps that would change the zoom by
-    // less than a quarter are skipped. Zooming in past the closest step shows the component maximized,
-    // like clicking it does. Zooming out past everything does nothing.
-    function stepZoom(inward, frame) {
-        if (frame === null)
+    // One step in or out around the spot under the fingers, in window coordinates.
+    // Like a camera: zooming in shrinks what's on screen toward the fingers a little at a time, until a component
+    // leaves it, and zooming out grows it until a component comes into it. Then whatever is on screen is fitted
+    // edge to edge. Components far from the fingers leave first, so where the pinch is decides what stays.
+    // A component counts as on screen when its middle is.
+    // Zooming in with only one left shows it maximized, like clicking it. Zooming out with everything already
+    // on screen shows the whole space that can be scrolled over.
+    function stepZoom(inward, inWindow) {
+        const fs = frames()
+        if (fs.length === 0)
             return
-        // 60 pixels of margin around the components, none around the whole space (the last step), so it fills the window
-        const rungs = ladderFor(frame)
-        const steps = rungs.map((r, i) => ({ rect: r, level: fitZoom(r, i === rungs.length - 1 ? 0 : 60) }))
-        const current = fitGlide.running ? zoomGlide.to : zoom
-        if (inward) {
-            // The smallest real step in: of the steps zooming in by at least a quarter, the one zooming in least
-            const closer = steps.filter(s => s.level >= current * 1.25)
-            if (closer.length > 0)
-                fitRect(closer[closer.length - 1].rect, closer[closer.length - 1].level)
-            else
-                componentClicked(frame)
-        } else {
-            // The smallest real step out: the first step zooming out by at least a quarter
-            const farther = steps.find(s => s.level <= current / 1.25)
-            if (farther !== undefined)
-                fitRect(farther.rect, farther.level)
+        // What's on screen now, and the spot under the fingers, at full size
+        const view = Qt.rect(contentX / zoom, contentY / zoom, width / zoom, height / zoom)
+        const finger = Qt.point((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom)
+        const inside = (r, f) => {
+            const x = f.area.x + f.area.width / 2, y = f.area.y + f.area.height / 2
+            return x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height
+        }
+        const shown = fs.filter(f => inside(view, f)).length
+
+        // Shrink or grow the view around the fingers by 20% at a time, until a component leaves or comes in
+        const step = inward ? 0.8 : 1.25
+        for (let s = step; s > 0.01 && s < 100; s *= step) {
+            const area = Qt.rect(finger.x - (finger.x - view.x) * s, finger.y - (finger.y - view.y) * s,
+                                 view.width * s, view.height * s)
+            let picks = fs.filter(f => inside(area, f))
+            // Zoomed into empty space: the component nearest the fingers
+            if (picks.length === 0)
+                picks = [frameNear(inWindow)]
+            if (picks.length !== shown) {
+                const box = picks.map(f => f.area).reduce(unite)
+                fitRect(box, fitZoom(box, 60))
+                return
+            }
+        }
+        if (inward)
+            componentClicked(frameNear(inWindow))
+        else {
+            const all = Qt.rect(-spaceLeft, -spaceTop, spaceLeft + spaceRight, spaceTop + spaceBottom)
+            fitRect(all, fitZoom(all, 0))
         }
     }
 
@@ -233,7 +217,7 @@ Flickable {
     onZoomChanged: applySpot()
     onZoomSpotInWindowChanged: applySpot()
 
-    // Pinching the trackpad: apart steps in, together steps out, around the component under the fingers.
+    // Pinching the trackpad: apart steps in, together steps out, around the fingers.
     // One step per pinch, however far it goes: the next needs the fingers lifted first.
     PinchHandler {
         target: null
@@ -244,7 +228,7 @@ Flickable {
                 return
             stepped = true
             const inWindow = workspace.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
-            workspace.stepZoom(activeScale > 1, workspace.frameNear(inWindow))
+            workspace.stepZoom(activeScale > 1, inWindow)
         }
     }
 
@@ -423,7 +407,7 @@ Flickable {
                 if (wheel.angleDelta.y === 0 || fitGlide.running)
                     return
                 const inWindow = clickArea.mapToItem(workspace, wheel.x, wheel.y)
-                workspace.stepZoom(wheel.angleDelta.y > 0, workspace.frameNear(inWindow))
+                workspace.stepZoom(wheel.angleDelta.y > 0, inWindow)
             }
         }
 
