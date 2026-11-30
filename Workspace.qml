@@ -127,6 +127,7 @@ Flickable {
     // then each bigger group it's in, ending with all the components. Each is the rectangle holding that group.
     // Groups come from distance alone: the two closest components or groups join first, then the next closest,
     // and so on. Each time the group holding `frame` grows, its rectangle is added.
+    // The last one is the whole space that can be scrolled over, empty space around the components included.
     function ladderFor(frame) {
         const fs = frames()
         const areas = fs.map(f => f.area)
@@ -152,12 +153,13 @@ Flickable {
             if (find(me) === b)
                 rungs.push(box[b])
         }
+        rungs.push(Qt.rect(-spaceLeft, -spaceTop, spaceLeft + spaceRight, spaceTop + spaceBottom))
         return rungs
     }
 
-    // The zoom that shows this rectangle edge to edge in the window, 60 pixels in from each side, never above full size
-    function fitZoom(r) {
-        return Math.min(1, Math.max(1, width - 120) / Math.max(1, r.width), Math.max(1, height - 120) / Math.max(1, r.height))
+    // The zoom that shows this rectangle edge to edge in the window, `margin` pixels in from each side, never above full size
+    function fitZoom(r, margin) {
+        return Math.min(1, Math.max(1, width - 2 * margin) / Math.max(1, r.width), Math.max(1, height - 2 * margin) / Math.max(1, r.height))
     }
 
     // The component under this point in the window, or the nearest one to it, or null when there are none
@@ -176,7 +178,9 @@ Flickable {
     function stepZoom(inward, frame) {
         if (frame === null)
             return
-        const steps = ladderFor(frame).map(r => ({ rect: r, level: fitZoom(r) }))
+        // 60 pixels of margin around the components, none around the whole space (the last step), so it fills the window
+        const rungs = ladderFor(frame)
+        const steps = rungs.map((r, i) => ({ rect: r, level: fitZoom(r, i === rungs.length - 1 ? 0 : 60) }))
         const current = fitGlide.running ? zoomGlide.to : zoom
         if (inward) {
             // The smallest real step in: of the steps zooming in by at least a quarter, the one zooming in least
