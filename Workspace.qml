@@ -6,7 +6,9 @@ import QtQuick.Controls
 // The area that holds the components. They can go anywhere on it: it has no end in any direction,
 // and is dragged to scroll in every direction. There's always some empty space around the
 // components on every side. Its layout doesn't depend on the window's size.
-// Pinching the trackpad or turning the mouse wheel zooms between two levels: full size, and half size.
+// Pinching the trackpad or turning the mouse wheel zooms one step in or out of a ladder of neighbourhoods
+// around the component under the pointer (see ladderFor()): the component itself, the components nearest it,
+// its group, nearby groups, and everything. One step past the closest one shows the component maximized.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
     id: workspace
@@ -37,7 +39,7 @@ Flickable {
     property rect boundsAtDragStart
 
     // How big everything is drawn: 1 is full size, 0.5 half size, as if seen from farther back.
-    // It glides between the two (see zoomTo()).
+    // It glides from one level to the next (see fitRect()).
     property real zoom: 1
     // While zooming: the spot that stays put on screen, in the workspace at full size and in the window
     property point zoomSpot
@@ -108,37 +110,137 @@ Flickable {
         components.resizeComponent(frame.index, atLeft, atTop, Math.round(moved.x / zoom), Math.round(moved.y / zoom))
     }
 
-    // Zooms to this level (1 or 0.5), keeping the spot at this point in the window where it is
-    function zoomTo(level, inWindow) {
-        if (level === (zoomGlide.running ? zoomGlide.to : zoom))
-            return
-        zoomSpotInWindow = inWindow
-        zoomSpot = Qt.point((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom)
-        zoomGlide.to = level
-        zoomGlide.restart()
+    // How far apart two rectangles are: the larger of the space between them across and up and down,
+    // or 0 when they touch or overlap
+    function gap(a, b) {
+        return Math.max(0, a.x - (b.x + b.width), b.x - (a.x + a.width),
+                           a.y - (b.y + b.height), b.y - (a.y + a.height))
     }
-    NumberAnimation {
-        id: zoomGlide
-        target: workspace
-        property: "zoom"
-        duration: 200
-        easing.type: Easing.OutCubic
+
+    // The smallest rectangle holding both
+    function unite(a, b) {
+        const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y)
+        return Qt.rect(left, top, Math.max(a.x + a.width, b.x + b.width) - left, Math.max(a.y + a.height, b.y + b.height) - top)
+    }
+
+    // The neighbourhoods around a component that zooming steps through, smallest first: the component itself,
+    // then each bigger group it's in, ending with all the components. Each is the rectangle holding that group.
+    // Groups come from distance alone: the two closest components or groups join first, then the next closest,
+    // and so on. Each time the group holding `frame` grows, its rectangle is added.
+    function ladderFor(frame) {
+        const fs = frames()
+        const areas = fs.map(f => f.area)
+        const pairs = []
+        for (let i = 0; i < fs.length; ++i)
+            for (let j = i + 1; j < fs.length; ++j)
+                pairs.push({ i: i, j: j, d: gap(areas[i], areas[j]) })
+        pairs.sort((p, q) => p.d - q.d)
+
+        // Each component starts as its own group. root says which group each one is in, box holds each group's rectangle.
+        const root = areas.map((_, i) => i)
+        const box = areas.slice()
+        const find = (i) => root[i] === i ? i : (root[i] = find(root[i]))
+
+        const me = fs.indexOf(frame)
+        const rungs = [areas[me]]
+        for (const p of pairs) {
+            const a = find(p.i), b = find(p.j)
+            if (a === b)
+                continue
+            root[a] = b
+            box[b] = unite(box[a], box[b])
+            if (find(me) === b)
+                rungs.push(box[b])
+        }
+        return rungs
+    }
+
+    // The zoom that shows this rectangle edge to edge in the window, 60 pixels in from each side, never above full size
+    function fitZoom(r) {
+        return Math.min(1, Math.max(1, width - 120) / Math.max(1, r.width), Math.max(1, height - 120) / Math.max(1, r.height))
+    }
+
+    // The component under this point in the window, or the nearest one to it, or null when there are none
+    function frameNear(inWindow) {
+        const spot = Qt.rect((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom, 0, 0)
+        let best = null
+        for (const f of frames())
+            if (best === null || gap(f.area, spot) < gap(best.area, spot))
+                best = f
+        return best
+    }
+
+    // One step in or out of the ladder around this component (ladderFor()). Steps that would change the zoom by
+    // less than a quarter are skipped. Zooming in past the closest step shows the component maximized,
+    // like clicking it does. Zooming out past everything does nothing.
+    function stepZoom(inward, frame) {
+        if (frame === null)
+            return
+        const steps = ladderFor(frame).map(r => ({ rect: r, level: fitZoom(r) }))
+        const current = fitGlide.running ? zoomGlide.to : zoom
+        if (inward) {
+            // The smallest real step in: of the steps zooming in by at least a quarter, the one zooming in least
+            const closer = steps.filter(s => s.level >= current * 1.25)
+            if (closer.length > 0)
+                fitRect(closer[closer.length - 1].rect, closer[closer.length - 1].level)
+            else
+                componentClicked(frame)
+        } else {
+            // The smallest real step out: the first step zooming out by at least a quarter
+            const farther = steps.find(s => s.level <= current / 1.25)
+            if (farther !== undefined)
+                fitRect(farther.rect, farther.level)
+        }
+    }
+
+    // Glides to this zoom level with this rectangle (at full size) in the middle of the window.
+    // The rectangle's middle starts where it's drawn now and slides to the window's middle while the zoom changes.
+    function fitRect(r, level) {
+        fitGlide.stop()
+        zoomSpot = Qt.point(r.x + r.width / 2, r.y + r.height / 2)
+        zoomSpotInWindow = Qt.point(zoomSpot.x * zoom - contentX, zoomSpot.y * zoom - contentY)
+        zoomGlide.to = level
+        spotGlide.to = Qt.point(width / 2, height / 2)
+        fitGlide.start()
+    }
+    ParallelAnimation {
+        id: fitGlide
+        NumberAnimation {
+            id: zoomGlide
+            target: workspace
+            property: "zoom"
+            duration: 300
+            easing.type: Easing.OutCubic
+        }
+        PropertyAnimation {
+            id: spotGlide
+            target: workspace
+            property: "zoomSpotInWindow"
+            duration: 300
+            easing.type: Easing.OutCubic
+        }
         onFinished: workspace.returnToBounds()
     }
-    onZoomChanged: {
+    // Keeps zoomSpot at zoomSpotInWindow while either changes
+    function applySpot() {
         contentX = zoomSpot.x * zoom - zoomSpotInWindow.x
         contentY = zoomSpot.y * zoom - zoomSpotInWindow.y
     }
+    onZoomChanged: applySpot()
+    onZoomSpotInWindowChanged: applySpot()
 
-    // Pinching the trackpad: apart zooms in to full size, together zooms out to half size
+    // Pinching the trackpad: apart steps in, together steps out, around the component under the fingers.
+    // One step per pinch, however far it goes: the next needs the fingers lifted first.
     PinchHandler {
         target: null
+        property bool stepped: false
+        onActiveChanged: stepped = false
         onActiveScaleChanged: {
+            if (stepped || (activeScale < 1.1 && activeScale > 0.9))
+                return
+            stepped = true
             const inWindow = workspace.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
-            if (activeScale > 1.05)
-                workspace.zoomTo(1, inWindow)
-            else if (activeScale < 0.95)
-                workspace.zoomTo(0.5, inWindow)
+            workspace.stepZoom(activeScale > 1, workspace.frameNear(inWindow))
         }
     }
 
@@ -304,8 +406,9 @@ Flickable {
                 prompt.y -= prompt.textField.height / 2
                 prompt.textField.forceActiveFocus()
             }
-            // Turning the mouse wheel, anywhere, as components pass it on: up zooms in to full size, down zooms
-            // out to half size. It no longer scrolls: drag the workspace for that.
+            // Turning the mouse wheel, anywhere, as components pass it on: up steps in, down steps out, around the
+            // component under the pointer (stepZoom()). Turns while it's still gliding are ignored, so one flick
+            // is one step. It no longer scrolls: drag the workspace for that.
             // Two fingers on the trackpad still drag the workspace: those come with a scroll phase (begin, update,
             // end), a mouse wheel doesn't. They're passed on to the Flickable, which scrolls by them.
             onWheel: (wheel) => {
@@ -313,11 +416,10 @@ Flickable {
                     wheel.accepted = false
                     return
                 }
+                if (wheel.angleDelta.y === 0 || fitGlide.running)
+                    return
                 const inWindow = clickArea.mapToItem(workspace, wheel.x, wheel.y)
-                if (wheel.angleDelta.y > 0)
-                    workspace.zoomTo(1, inWindow)
-                else if (wheel.angleDelta.y < 0)
-                    workspace.zoomTo(0.5, inWindow)
+                workspace.stepZoom(wheel.angleDelta.y > 0, workspace.frameNear(inWindow))
             }
         }
 
