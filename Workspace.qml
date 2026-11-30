@@ -123,6 +123,40 @@ Flickable {
         return Qt.rect(left, top, Math.max(a.x + a.width, b.x + b.width) - left, Math.max(a.y + a.height, b.y + b.height) - top)
     }
 
+    // Components this close (edge to edge, at full size) are joined. A group is a component and everything joined
+    // to it, and everything joined to those, and so on.
+    readonly property int joinDistance: 60
+
+    // This component and every component in its group
+    function groupOf(frame) {
+        const all = frames()
+        const group = [frame]
+        // The list grows while it's walked, so the ones joined to newly added ones are found too
+        for (let i = 0; i < group.length; ++i)
+            for (const other of all)
+                if (!group.includes(other) && gap(group[i].area, other.area) <= joinDistance)
+                    group.push(other)
+        return group
+    }
+
+    // Every group on the workspace, each a list of its components. A component on its own is a group of one.
+    function allGroups() {
+        const groups = []
+        const done = []
+        for (const frame of frames()) {
+            if (done.includes(frame))
+                continue
+            const group = groupOf(frame)
+            groups.push(group)
+            done.push(...group)
+        }
+        return groups
+    }
+
+    // Every group of two or more. Updates by itself whenever a component is added, removed, moved or resized,
+    // as it reads them all.
+    readonly property var groups: allGroups().filter(g => g.length > 1)
+
     // The zoom that shows this rectangle edge to edge in the window, `margin` pixels in from each side, never above 2.5 times full size
     function fitZoom(r, margin) {
         return Math.min(2.5, Math.max(1, width - 2 * margin) / Math.max(1, r.width), Math.max(1, height - 2 * margin) / Math.max(1, r.height))
@@ -433,6 +467,21 @@ Flickable {
                 onAddDropZone: addHere("DropZoneItem", "")
                 // A picture of an open app's window, once one is chosen
                 onAddApp: addHere("AppSnapshotItem", "")
+            }
+        }
+
+        // A faint box around each group, behind the components. It takes no clicks.
+        Repeater {
+            model: workspace.groups
+            Rectangle {
+                required property var modelData
+                readonly property rect box: modelData.map(f => f.area).reduce(workspace.unite)
+                x: box.x - 16
+                y: box.y - 16
+                width: box.width + 32
+                height: box.height + 32
+                radius: 16
+                color: "#14000000"
             }
         }
 
