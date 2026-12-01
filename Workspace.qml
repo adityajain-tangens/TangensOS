@@ -253,7 +253,8 @@ Flickable {
     // The view is at a stop when it's about as close and shows about the same place. When it's between stops, zooming in
     // goes to the first one clearly closer (or about as close but elsewhere), zooming out to the nearest one clearly farther.
     // Zooming in past the last stop shows the component nearest the fingers maximized, like clicking it.
-    function stepZoom(inward, inWindow) {
+    // mayMaximize: false for the further steps of a pinch, so they stop at the last stop instead
+    function stepZoom(inward, inWindow, mayMaximize = true) {
         if (frames().length === 0)
             return
         // Where the view is, or is gliding to
@@ -271,7 +272,7 @@ Flickable {
             next = here >= 0 ? stops[here - 1] : stops.slice().reverse().find(s => s.level < level / 1.1)
         if (next !== undefined)
             fitRect(next.r, next.level)
-        else if (inward)
+        else if (inward && mayMaximize)
             componentClicked(frameNear(inWindow))
     }
 
@@ -311,18 +312,31 @@ Flickable {
     onZoomChanged: applySpot()
     onZoomSpotInWindowChanged: applySpot()
 
-    // Pinching the trackpad: apart steps in, together steps out, around the fingers.
-    // One step per pinch, however far it goes: the next needs the fingers lifted first.
+    // Pinching the trackpad: apart steps in, together steps out, around the fingers. The farther a pinch goes, the
+    // more steps: the first after a small pinch (10%), each further one in the same direction after a lot more (about
+    // 70% more than at the step before, like the prototype). Turning back steps the other way after a small pinch again.
+    // Only a pinch's first step can show a component maximized, so a long pinch stops at the closest stop instead.
     PinchHandler {
         target: null
-        property bool stepped: false
-        onActiveChanged: stepped = false
+        // How far the pinch was at its last step (1 before any), how many steps it has made, and which way the last went
+        property real stepScale: 1
+        property int steps: 0
+        property bool lastInward: true
+        onActiveChanged: {
+            stepScale = 1
+            steps = 0
+        }
         onActiveScaleChanged: {
-            if (stepped || (activeScale < 1.1 && activeScale > 0.9))
+            const moved = Math.log(activeScale / stepScale)
+            const inward = moved > 0
+            const need = steps > 0 && inward === lastInward ? 0.55 : 0.1
+            if (Math.abs(moved) < need)
                 return
-            stepped = true
             const inWindow = workspace.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
-            workspace.stepZoom(activeScale > 1, inWindow)
+            workspace.stepZoom(inward, inWindow, steps === 0)
+            stepScale = activeScale
+            lastInward = inward
+            ++steps
         }
     }
 
