@@ -7,8 +7,8 @@ import QtQuick.Controls
 // and is dragged to scroll in every direction. There's always some empty space around the
 // components on every side. Its layout doesn't depend on the window's size.
 // Pinching the trackpad or turning the mouse wheel zooms one step in or out around the pointer (see stepZoom()):
-// each step zooms just far enough for one component to leave the screen or come onto it, then fits what's on screen.
-// One step in past a single component shows it maximized.
+// from the whole space, to everything, down through the groups nearest the pointer, to one component of a group.
+// One step in past that shows it maximized.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
     id: workspace
@@ -175,47 +175,104 @@ Flickable {
         return best
     }
 
-    // One step in or out around the spot under the fingers, in window coordinates.
-    // Like a camera: zooming in shrinks what's on screen toward the fingers a little at a time, until a component
-    // leaves it, and zooming out grows it until a component comes into it. Then whatever is on screen is fitted
-    // edge to edge. Components far from the fingers leave first, so where the pinch is decides what stays.
-    // A component counts as on screen when its middle is.
-    // Zooming in with only one left shows it maximized, like clicking it. Zooming out with everything already
-    // on screen shows the whole space that can be scrolled over.
-    function stepZoom(inward, inWindow) {
-        const fs = frames()
-        if (fs.length === 0)
-            return
-        // What's on screen now, and the spot under the fingers, at full size
-        const view = Qt.rect(contentX / zoom, contentY / zoom, width / zoom, height / zoom)
-        const finger = Qt.point((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom)
-        const inside = (r, f) => {
-            const x = f.area.x + f.area.width / 2, y = f.area.y + f.area.height / 2
-            return x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height
-        }
-        const shown = fs.filter(f => inside(view, f)).length
+    // Zooming goes from one stop to the next, like the prototype's frames.js. The stops are worked out from the groups
+    // (allGroups()) and the spot under the fingers each time: the whole space, everything, then down a tree of the groups
+    // toward the fingers, then the one component of the group nearest them. One step in past that shows it maximized.
 
-        // Shrink or grow the view around the fingers by 20% at a time, until a component leaves or comes in
-        const step = inward ? 0.8 : 1.25
-        for (let s = step; s > 0.01 && s < 100; s *= step) {
-            const area = Qt.rect(finger.x - (finger.x - view.x) * s, finger.y - (finger.y - view.y) * s,
-                                 view.width * s, view.height * s)
-            let picks = fs.filter(f => inside(area, f))
-            // Zoomed into empty space: the component nearest the fingers
-            if (picks.length === 0)
-                picks = [frameNear(inWindow)]
-            if (picks.length !== shown) {
-                const box = picks.map(f => f.area).reduce(unite)
-                fitRect(box, fitZoom(box, 60))
-                return
+    // The groups nested by distance: the two closest become one, again and again. When two clusters are about as far
+    // apart as the ones inside them, they become one level side by side instead of one inside the other (three groups in
+    // a triangle are one level of three). Each node: { r: the rectangle holding it, kids: what's inside, members: a group's }
+    function zoomTree() {
+        let list = allGroups().map(g => ({ r: g.map(f => f.area).reduce(unite), members: g, gap: 0 }))
+        while (list.length > 1) {
+            let best = null
+            for (let i = 0; i < list.length; ++i)
+                for (let j = i + 1; j < list.length; ++j) {
+                    const d = gap(list[i].r, list[j].r)
+                    if (best === null || d < best.d)
+                        best = { d: d, i: i, j: j }
+                }
+            const a = list[best.i], b = list[best.j]
+            const kids = []
+            for (const n of [a, b]) {
+                if (n.kids && n.gap * 1.7 + 60 >= best.d)
+                    kids.push(...n.kids)
+                else
+                    kids.push(n)
             }
+            list = list.filter((_, k) => k !== best.i && k !== best.j)
+            list.push({ r: unite(a.r, b.r), kids: kids, gap: best.d })
         }
+        return list.length > 0 ? list[0] : null
+    }
+
+    // The nodes from the top of the tree down toward the spot p (at full size). At each level, when p is between some of
+    // what's inside (about as near as the nearest one, but not all of them), those together come first. Then the nearest
+    // one, and so on down to a group, then its component nearest p.
+    function zoomPath(top, p) {
+        const spot = Qt.rect(p.x, p.y, 0, 0)
+        const out = []
+        let n = top
+        while (n) {
+            out.push(n)
+            if (!n.kids)
+                break
+            const near = n.kids.map(q => ({ q: q, d: gap(q.r, spot) })).sort((x, y) => x.d - y.d)
+            const close = near.filter(e => e.d <= near[0].d * 1.6 + Math.max(n.r.width, n.r.height) * 0.02)
+            if (near[0].d > 0 && close.length > 1 && close.length < near.length)
+                out.push({ r: close.map(e => e.q.r).reduce(unite) })
+            n = near[0].q
+        }
+        const group = out[out.length - 1].members
+        if (group && group.length > 1)
+            out.push({ r: group.reduce((x, y) => gap(y.area, spot) < gap(x.area, spot) ? y : x).area })
+        return out
+    }
+
+    // The stops around the spot p, farthest first: the whole space, then each node of zoomPath() fitted to the window.
+    // A node that isn't at least 18% closer than the stop before is left out, except the last one, which takes that
+    // stop's place, so zooming always ends at the closest one.
+    function zoomStops(p) {
+        const whole = Qt.rect(-spaceLeft, -spaceTop, spaceLeft + spaceRight, spaceTop + spaceBottom)
+        const stops = [{ r: whole, level: fitZoom(whole, 0) }]
+        const top = zoomTree()
+        if (top === null)
+            return stops
+        const nodes = zoomPath(top, p)
+        nodes.forEach((n, i) => {
+            const stop = { r: n.r, level: fitZoom(n.r, 60) }
+            if (stop.level >= stops[stops.length - 1].level * 1.18)
+                stops.push(stop)
+            else if (i === nodes.length - 1 && stops.length > 1)
+                stops[stops.length - 1] = stop
+        })
+        return stops
+    }
+
+    // One step in or out around the spot under the fingers (in window coordinates): to the next stop (zoomStops()).
+    // The view is at a stop when it's about as close and shows about the same place. When it's between stops, zooming in
+    // goes to the first one clearly closer (or about as close but elsewhere), zooming out to the nearest one clearly farther.
+    // Zooming in past the last stop shows the component nearest the fingers maximized, like clicking it.
+    function stepZoom(inward, inWindow) {
+        if (frames().length === 0)
+            return
+        // Where the view is, or is gliding to
+        const level = fitGlide.running ? zoomGlide.to : zoom
+        const middle = fitGlide.running ? zoomSpot : Qt.point((contentX + width / 2) / zoom, (contentY + height / 2) / zoom)
+        const stops = zoomStops(Qt.point((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom))
+        // How far a stop's middle is from the view's, as a share of the window
+        const off = (s) => Math.hypot((s.r.x + s.r.width / 2 - middle.x) / width, (s.r.y + s.r.height / 2 - middle.y) / height)
+                           * Math.max(s.level, level)
+        const here = stops.findIndex(s => Math.abs(Math.log(s.level / level)) < 0.1 && off(s) < 0.12)
+        let next
         if (inward)
+            next = here >= 0 ? stops[here + 1] : stops.find(s => s.level > level * 1.1 || (s.level > level * 0.86 && off(s) > 0.12))
+        else
+            next = here >= 0 ? stops[here - 1] : stops.slice().reverse().find(s => s.level < level / 1.1)
+        if (next !== undefined)
+            fitRect(next.r, next.level)
+        else if (inward)
             componentClicked(frameNear(inWindow))
-        else {
-            const all = Qt.rect(-spaceLeft, -spaceTop, spaceLeft + spaceRight, spaceTop + spaceBottom)
-            fitRect(all, fitZoom(all, 0))
-        }
     }
 
     // Glides to this zoom level with this rectangle (at full size) in the middle of the window.
