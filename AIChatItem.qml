@@ -11,12 +11,18 @@ Item {
     property string text
     onTextChanged: send(text)
 
+    // The first question asked in it, from either place, for its title on the workspace (Workspace.qml componentTitle())
+    property string firstQuestion
+    readonly property string title: firstQuestion !== "" ? firstQuestion : "AI chat"
+
     // Adds the question to the chat and asks the AI, with the whole chat so it knows what came before.
     // True if it was sent: not while the AI is still answering.
     function send(question) {
         question = question.trim()
         if (question === "" || ai.busy)
             return false
+        if (firstQuestion === "")
+            firstQuestion = question
         TextFormatter.addMessage(history.textDocument, question, true)
         ai.ask(history.getText(0, history.length))
         return true

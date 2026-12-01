@@ -11,6 +11,8 @@ Item {
     // What to open first, opened like what's typed in the address field. ComponentFrame fills it in.
     // Afterwards it follows the page that's open, so it can be saved.
     property string text
+    // The page's own title, for the component's title on the workspace (Workspace.qml componentTitle())
+    readonly property string title: page.title
     onTextChanged: if (text !== page.url.toString()) go(text)
 
     // How far the page is scrolled, in the page's own pixels. Until the page has been scrolled back to

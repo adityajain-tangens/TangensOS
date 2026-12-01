@@ -210,9 +210,73 @@ Flickable {
         return groups
     }
 
-    // Every group of two or more. Updates by itself whenever a component is added, removed, moved or resized,
-    // as it reads them all.
-    readonly property var groups: allGroups().filter(g => g.length > 1)
+    // Every group, a component on its own included. Updates by itself whenever a component is added, removed,
+    // moved or resized, as it reads them all.
+    readonly property var groups: allGroups()
+
+    // What a component is called: what its item calls itself (a web page's title, an AI chat's first question, an
+    // app's name), else its file's name (the first, for a grid), else a web page's site until its title has loaded,
+    // else the first line of its text (a note). Empty when it has none yet, like an empty drop zone.
+    function componentTitle(frame) {
+        if (frame.title !== "")
+            return frame.title
+        if (frame.file !== "")
+            return decodeURIComponent(frame.file.split("\n")[0].split("/").pop()).replace(/\.[^.]+$/, "")
+        if (frame.item === "WebViewItem") {
+            const site = frame.text.match(/^\w+:\/\/([^\/?#]+)/)
+            return site ? site[1].replace(/^www\./, "") : frame.text
+        }
+        // Rich text: its head and styles left out, then the tags, then the first line that has something
+        const plain = frame.text.replace(/<head>[\s\S]*?<\/head>/i, "").replace(/<br\s*\/?>|<\/p>/gi, "\n")
+                                .replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<")
+                                .replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+        return plain.split("\n").map(line => line.trim()).find(line => line !== "") ?? ""
+    }
+
+    // Words too common to say what a group is about
+    readonly property var fillerWords: ["the", "and", "are", "for", "from", "how", "this", "that", "with", "your", "you",
+        "new", "home", "page", "official", "site", "welcome", "com", "www", "note", "notes", "image", "images", "picture",
+        "pictures", "video", "videos", "untitled", "google", "search", "maps", "claude", "web", "app", "pdf"]
+
+    // A short title, at most 28 letters, made at once from the titles of what's in a group, like the prototype's:
+    // with one title, that one. With a word at least half of them share, that word. Else the two shortest, "A & B",
+    // or just the shortest when both don't fit. A title loses what comes after a " | ", " – " or " - " (a site's name).
+    function autoTitle(titles) {
+        const most = 28
+        const plain = (t) => t.replace(/[“”"«»]/g, "").replace(/\s*[|·•—–].*$|\s+-\s+.*$/, "").replace(/\s+/g, " ").trim()
+        const cut = (t, n) => {
+            if (t.length <= n)
+                return t
+            const space = t.slice(0, n + 1).lastIndexOf(" ")
+            return (space > n * 0.5 ? t.slice(0, space) : t.slice(0, n)).replace(/[\s,&-]+$/, "")
+        }
+        const words = (t) => (t.toLowerCase().match(/[a-z0-9\u00c0-\u024f]{3,}/g) ?? []).filter(w => !fillerWords.includes(w))
+
+        const all = [...new Set(titles.map(plain).filter(t => t !== ""))]
+        if (all.length === 0)
+            return ""
+        if (all.length === 1)
+            return cut(all[0], most)
+
+        const count = {}
+        for (const t of all)
+            for (const w of new Set(words(t)))
+                count[w] = (count[w] ?? 0) + 1
+        const shared = Object.keys(count).sort((a, b) => count[b] - count[a] || b.length - a.length)[0]
+        if (shared !== undefined && count[shared] >= Math.max(2, all.length / 2))
+            return cut(shared[0].toUpperCase() + shared.slice(1), most)
+
+        const meaningful = all.filter(t => words(t).length > 0)
+        const shortest = (meaningful.length > 0 ? meaningful : all).sort((a, b) => a.length - b.length)
+        const first = cut(shortest[0], Math.floor(most * 0.6))
+        const second = shortest.length > 1 ? cut(shortest[1], most - first.length - 3) : ""
+        return second !== "" && first.length + second.length + 3 <= most ? first + " & " + second : first
+    }
+
+    // A group's title: made from the titles of what's in it. For one on its own, its own title, shortened.
+    function titleOf(group) {
+        return autoTitle(group.map(componentTitle))
+    }
 
     // The zoom that shows this rectangle edge to edge in the window, `margin` pixels in from each side, never above 2.5 times full size
     function fitZoom(r, margin) {
@@ -623,18 +687,40 @@ Flickable {
             }
         }
 
-        // A faint box around each group, behind the components. It takes no clicks.
+        // Each group's title above it, and a faint box around the ones of two or more, behind the components.
+        // They take no clicks.
         Repeater {
             model: workspace.groups
-            Rectangle {
+            Item {
+                id: groupView
                 required property var modelData
+                // What it covers, and how far the box reaches past that
                 readonly property rect box: modelData.map(f => f.area).reduce(workspace.unite)
-                x: box.x - 16
-                y: box.y - 16
-                width: box.width + 32
-                height: box.height + 32
-                radius: 16
-                color: "#14000000"
+                readonly property real pad: modelData.length > 1 ? 16 : 0
+
+                Rectangle {
+                    visible: groupView.modelData.length > 1
+                    x: groupView.box.x - groupView.pad
+                    y: groupView.box.y - groupView.pad
+                    width: groupView.box.width + groupView.pad * 2
+                    height: groupView.box.height + groupView.pad * 2
+                    radius: 16
+                    color: "#14000000"
+                }
+
+                // Its size follows how wide the group is, at full size, so it zooms with everything:
+                // 6% of the width, from 22 to 120 pixels. A little space under it.
+                Text {
+                    readonly property real size: Math.max(22, Math.min(120, groupView.box.width * 0.06))
+                    x: groupView.box.x - groupView.pad
+                    y: groupView.box.y - groupView.pad - height - size * 0.3
+                    width: groupView.box.width + groupView.pad * 2
+                    text: workspace.titleOf(groupView.modelData)
+                    font.pixelSize: size
+                    font.bold: true
+                    color: "#5b5bd6"
+                    elide: Text.ElideRight
+                }
             }
         }
 

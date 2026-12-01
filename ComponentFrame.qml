@@ -19,6 +19,8 @@ Rectangle {
     required property var scroll
     // Its id: unlike index, it stays the same while it exists, and after the app is started again (WorkspaceModel.h)
     required property string componentId
+    // What the item inside calls itself, for items that know it, like a web page's title. Empty for the others.
+    readonly property string title: content.item !== null && "title" in content.item ? content.item.title : ""
 
     // True while it's shown big in MaximizedViewItem: what's inside can be used,
     // and it can't be dragged or deleted

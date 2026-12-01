@@ -20,6 +20,8 @@ Item {
     property int windowId: 0
     // The app's name, to make the saved window easy to tell apart
     property string appName
+    // Its title on the workspace (Workspace.qml componentTitle()): the app's name, as soon as one is chosen
+    readonly property string title: appName
     // True while it's taking a picture of a window it was showing before Tangens started again
     property bool restoring: false
     // True while the component is maximized. ComponentFrame fills it in.
