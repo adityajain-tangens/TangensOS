@@ -253,8 +253,9 @@ Flickable {
     // The view is at a stop when it's about as close and shows about the same place. When it's between stops, zooming in
     // goes to the first one clearly closer (or about as close but elsewhere), zooming out to the nearest one clearly farther.
     // Zooming in past the last stop shows the component nearest the fingers maximized, like clicking it.
-    // mayMaximize: false for the further steps of a pinch, so they stop at the last stop instead
-    function stepZoom(inward, inWindow, mayMaximize = true) {
+    // mayMaximize: false for the further steps of a pinch, so they stop at the last stop instead.
+    // jump: how many stops to go on at once (Infinity: as far as there are), for a fast pinch.
+    function stepZoom(inward, inWindow, mayMaximize = true, jump = 1) {
         if (frames().length === 0)
             return
         // Where the view is, or is gliding to
@@ -265,11 +266,13 @@ Flickable {
         const off = (s) => Math.hypot((s.r.x + s.r.width / 2 - middle.x) / width, (s.r.y + s.r.height / 2 - middle.y) / height)
                            * Math.max(s.level, level)
         const here = stops.findIndex(s => Math.abs(Math.log(s.level / level)) < 0.1 && off(s) < 0.12)
-        let next
+        // The stops it could go to, nearest first
+        let ahead
         if (inward)
-            next = here >= 0 ? stops[here + 1] : stops.find(s => s.level > level * 1.1 || (s.level > level * 0.86 && off(s) > 0.12))
+            ahead = here >= 0 ? stops.slice(here + 1) : stops.filter(s => s.level > level * 1.1 || (s.level > level * 0.86 && off(s) > 0.12))
         else
-            next = here >= 0 ? stops[here - 1] : stops.slice().reverse().find(s => s.level < level / 1.1)
+            ahead = (here >= 0 ? stops.slice(0, here) : stops.filter(s => s.level < level / 1.1)).reverse()
+        const next = ahead[Math.min(ahead.length, jump) - 1]
         if (next !== undefined)
             fitRect(next.r, next.level)
         else if (inward && mayMaximize)
@@ -316,24 +319,46 @@ Flickable {
     // more steps: the first after a small pinch (10%), each further one in the same direction after a lot more (about
     // 70% more than at the step before, like the prototype). Turning back steps the other way after a small pinch again.
     // Only a pinch's first step can show a component maximized, so a long pinch stops at the closest stop instead.
+    // How fast it goes says how far each step goes, like the prototype: the fastest it has been so far in this
+    // direction, above 3.4 two stops at once, above 6.5 as far as there are (zoom per second, as a logarithm).
     PinchHandler {
         target: null
         // How far the pinch was at its last step (1 before any), how many steps it has made, and which way the last went
         property real stepScale: 1
         property int steps: 0
         property bool lastInward: true
+        // How fast it's going now (smoothed) and the fastest so far, and when and how far it was at the last change
+        property real speed: 0
+        property real fastest: 0
+        property real lastTime: 0
+        property real lastScale: 1
         onActiveChanged: {
             stepScale = 1
             steps = 0
+            speed = 0
+            fastest = 0
+            lastTime = Date.now()
+            lastScale = 1
         }
         onActiveScaleChanged: {
+            const now = Date.now()
+            const current = Math.abs(Math.log(activeScale / lastScale)) / Math.max(8, Math.min(now - lastTime, 60)) * 1000
+            speed += (current - speed) * 0.35
+            fastest = Math.max(fastest, speed)
+            lastTime = now
+            lastScale = activeScale
+
             const moved = Math.log(activeScale / stepScale)
             const inward = moved > 0
             const need = steps > 0 && inward === lastInward ? 0.55 : 0.1
             if (Math.abs(moved) < need)
                 return
+            // Turned back: how fast it went the other way doesn't count
+            if (steps > 0 && inward !== lastInward)
+                fastest = speed
+            const jump = fastest > 6.5 ? Infinity : fastest > 3.4 ? 2 : 1
             const inWindow = workspace.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
-            workspace.stepZoom(inward, inWindow, steps === 0)
+            workspace.stepZoom(inward, inWindow, steps === 0, jump)
             stepScale = activeScale
             lastInward = inward
             ++steps
