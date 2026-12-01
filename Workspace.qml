@@ -214,10 +214,12 @@ Flickable {
     // moved or resized, as it reads them all.
     readonly property var groups: allGroups()
 
-    // What a component is called: what its item calls itself (a web page's title, an AI chat's first question, an
+    // What a component is called: the name typed for it, else what its item calls itself (a web page's title, an AI chat's first question, an
     // app's name), else its file's name (the first, for a grid), else a web page's site until its title has loaded,
     // else the first line of its text (a note). Empty when it has none yet, like an empty drop zone.
     function componentTitle(frame) {
+        if (frame.customName !== "")
+            return frame.customName
         if (frame.title !== "")
             return frame.title
         if (frame.file !== "")
@@ -273,9 +275,62 @@ Flickable {
         return second !== "" && first.length + second.length + 3 <= most ? first + " & " + second : first
     }
 
-    // A group's title: made from the titles of what's in it. For one on its own, its own title, shortened.
+    // The name typed for this group, from these (components.groupNames), or null: of the names given to at least two
+    // of its components, the one the biggest share of whose components are in it, then the one with the most in it
+    function groupNameOf(group, entries) {
+        const ids = group.map(f => f.componentId)
+        let best = null
+        for (const entry of entries) {
+            const inIt = entry.ids.filter(id => ids.includes(id)).length
+            const share = inIt / entry.ids.length
+            if (inIt >= 2 && (best === null || share > best.share || (share === best.share && inIt > best.inIt)))
+                best = { entry: entry, share: share, inIt: inIt }
+        }
+        return best !== null ? best.entry : null
+    }
+
+    // A group's title: the name typed for it, else made from the titles of what's in it.
+    // For one on its own, its own title (with the name typed for it), shortened.
     function titleOf(group) {
-        return autoTitle(group.map(componentTitle))
+        const named = group.length > 1 ? groupNameOf(group, components.groupNames) : null
+        return named !== null ? named.name : autoTitle(group.map(componentTitle))
+    }
+
+    // Gives a group the name typed for it, in place of the one it had. Empty: none, so its title is made again.
+    function nameGroup(group, name) {
+        const entries = components.groupNames
+        const had = groupNameOf(group, entries)
+        const names = entries.filter(e => e !== had)
+        if (name.trim() !== "")
+            names.push({ name: name.trim(), ids: group.map(f => f.componentId) })
+        components.groupNames = names
+    }
+
+    // Keeps the names typed for groups with their groups, after anything that can change which components are
+    // together (a drop, a component taken away, two merged in a grid): a name goes on meaning the group it names
+    // now, those that joined it included and those that left not. A name whose group was merged with another named
+    // one is kept as it was, to name its part again once they're apart. Once no two of a name's components are
+    // together any more, the group is gone, and so is its name.
+    function syncGroupNames() {
+        const entries = components.groupNames
+        if (entries.length === 0)
+            return
+        const groups = allGroups().filter(g => g.length > 1)
+        const names = []
+        const used = []
+        for (const group of groups) {
+            const entry = groupNameOf(group, entries)
+            if (entry === null || used.includes(entry))
+                continue
+            used.push(entry)
+            names.push({ name: entry.name, ids: group.map(f => f.componentId) })
+        }
+        for (const entry of entries) {
+            if (!used.includes(entry) && groups.some(g => g.filter(f => entry.ids.includes(f.componentId)).length >= 2))
+                names.push(entry)
+        }
+        if (JSON.stringify(names) !== JSON.stringify(entries))
+            components.groupNames = names
     }
 
     // The zoom that shows this rectangle edge to edge in the window, `margin` pixels in from each side, never above 2.5 times full size
@@ -688,7 +743,7 @@ Flickable {
         }
 
         // Each group's title above it, and a faint box around the ones of two or more, behind the components.
-        // They take no clicks.
+        // The box takes no clicks. Clicking a title edits it (in front of clickArea, so it doesn't add a prompt).
         Repeater {
             model: workspace.groups
             Item {
@@ -710,7 +765,10 @@ Flickable {
 
                 // Its size follows how wide the group is, at full size, so it zooms with everything:
                 // 6% of the width, from 22 to 120 pixels. A little space under it.
-                Text {
+                // Click it to type a name. Enter or clicking away keeps it: for one on its own, its own name; for a
+                // group, the group's (nameGroup()). Emptied, it's made again. Esc leaves it as it was.
+                TextInput {
+                    id: title
                     readonly property real size: Math.max(22, Math.min(120, groupView.box.width * 0.06))
                     x: groupView.box.x - groupView.pad
                     y: groupView.box.y - groupView.pad - height - size * 0.3
@@ -719,7 +777,28 @@ Flickable {
                     font.pixelSize: size
                     font.bold: true
                     color: "#5b5bd6"
-                    elide: Text.ElideRight
+                    clip: true
+                    selectByMouse: true
+
+                    // Typing breaks its link to the title: this puts it back
+                    function showTitle() {
+                        text = Qt.binding(() => workspace.titleOf(groupView.modelData))
+                    }
+                    onEditingFinished: {
+                        const typed = text.trim()
+                        // Left as it was: nothing to keep, so a made title isn't kept as a name
+                        if (typed !== workspace.titleOf(groupView.modelData)) {
+                            if (groupView.modelData.length === 1)
+                                workspace.components.setName(groupView.modelData[0].index, typed)
+                            else
+                                workspace.nameGroup(groupView.modelData, typed)
+                        }
+                        showTitle()
+                    }
+                    Keys.onEscapePressed: {
+                        showTitle()
+                        focus = false
+                    }
                 }
             }
         }
@@ -762,6 +841,7 @@ Flickable {
                             workspace.mergeTarget = null
                             workspace.movingFrame = null
                             workspace.merge(frame, target)
+                            Qt.callLater(workspace.syncGroupNames)
                         } else {
                             // Dropped near another component: it and what moved with it snap against it, one more move
                             // from where they were when the drag started (snapOffset())
@@ -774,9 +854,14 @@ Flickable {
                             // Dropped: follow its place in the model again
                             workspace.followArea(frame)
                             workspace.movingFrame = null
+                            // The groups may have changed: their names follow them
+                            Qt.callLater(workspace.syncGroupNames)
                         }
                     }
-                    onCloseClicked: workspace.components.removeComponent(index)
+                    onCloseClicked: {
+                        Qt.callLater(workspace.syncGroupNames)
+                        workspace.components.removeComponent(index)
+                    }
                     onTextEdited: (text) => workspace.components.setText(index, text)
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
                     onClicked: workspace.componentClicked(frame)

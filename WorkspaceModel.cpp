@@ -28,6 +28,7 @@ QVariant WorkspaceModel::data(const QModelIndex &index, int role) const
     case TextRole: return m_texts.at(index.row());
     case ScrollRole: return m_scrolls.at(index.row());
     case IdRole: return m_ids.at(index.row());
+    case NameRole: return m_names.at(index.row());
     }
     return {};
 }
@@ -36,7 +37,7 @@ QVariant WorkspaceModel::data(const QModelIndex &index, int role) const
 QHash<int, QByteArray> WorkspaceModel::roleNames() const
 {
     return { { AreaRole, "area" }, { ItemRole, "item" }, { FileRole, "file" }, { TextRole, "text" }, { ScrollRole, "scroll" },
-             { IdRole, "componentId" } };
+             { IdRole, "componentId" }, { NameRole, "customName" } };
 }
 
 bool WorkspaceModel::addComponent(const QString &item, const QString &file, int x, int y, const QString &text,
@@ -59,6 +60,7 @@ bool WorkspaceModel::addComponent(const QString &item, const QString &file, int 
     m_texts.append(text);
     m_scrolls.append(scroll);
     m_ids.append(newId());
+    m_names.append(QString());
     endInsertRows();
     emit boundsChanged();
     return true;
@@ -93,6 +95,22 @@ void WorkspaceModel::setScroll(int component, const QVariant &scroll)
     emit dataChanged(index(component), index(component), { ScrollRole });
 }
 
+void WorkspaceModel::setName(int component, const QString &name)
+{
+    if (m_names.at(component) == name)
+        return;
+    m_names[component] = name;
+    emit dataChanged(index(component), index(component), { NameRole });
+}
+
+void WorkspaceModel::setGroupNames(const QVariantList &names)
+{
+    if (m_groupNames == names)
+        return;
+    m_groupNames = names;
+    emit groupNamesChanged();
+}
+
 void WorkspaceModel::removeComponent(int component)
 {
     beginRemoveRows({}, component, component);
@@ -102,6 +120,7 @@ void WorkspaceModel::removeComponent(int component)
     m_texts.removeAt(component);
     m_scrolls.removeAt(component);
     m_ids.removeAt(component);
+    m_names.removeAt(component);
     endRemoveRows();
     emit boundsChanged();
 }

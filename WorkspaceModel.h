@@ -17,9 +17,13 @@ class WorkspaceModel : public QAbstractListModel
     Q_PROPERTY(QRect bounds READ bounds NOTIFY boundsChanged)
     // The space kept between components, for QML to snap them together with (Workspace.qml)
     Q_PROPERTY(int componentGap READ componentGap CONSTANT)
+    // The names typed for groups, each with the ids of the components it was given to, like
+    // [{ "name": "Video chat", "ids": ["1b4e…", "9c2f…"] }]. Groups aren't kept here (they're worked out from where
+    // components are), so Workspace.qml decides which group each name belongs to, and keeps this up to date.
+    Q_PROPERTY(QVariantList groupNames READ groupNames WRITE setGroupNames NOTIFY groupNamesChanged)
 
 public:
-    enum Role { AreaRole = Qt::UserRole, ItemRole, FileRole, TextRole, ScrollRole, IdRole };
+    enum Role { AreaRole = Qt::UserRole, ItemRole, FileRole, TextRole, ScrollRole, IdRole, NameRole };
 
     explicit WorkspaceModel(QObject *parent = nullptr);
 
@@ -52,12 +56,18 @@ public:
     // or for a GridItem, a point for each of its files that has one, by the file's URL.
     Q_INVOKABLE void setText(int component, const QString &text);
     Q_INVOKABLE void setScroll(int component, const QVariant &scroll);
+    // Called from QML when a component on its own has its title edited: its own name. Empty for none.
+    Q_INVOKABLE void setName(int component, const QString &name);
+
+    QVariantList groupNames() const { return m_groupNames; }
+    void setGroupNames(const QVariantList &names);
 
     QRect bounds() const;
     int componentGap() const { return gap; }
 
 signals:
     void boundsChanged();
+    void groupNamesChanged();
 
 private:
     // Reads and writes the lists below when saving and loading
@@ -94,4 +104,7 @@ private:
     // reused. Unlike its index, it doesn't change when others are added or removed, so it can be remembered.
     QList<QString> m_ids;
     static QString newId();
+    // The name typed for each component, in the same order. Empty for none.
+    QList<QString> m_names;
+    QVariantList m_groupNames;
 };

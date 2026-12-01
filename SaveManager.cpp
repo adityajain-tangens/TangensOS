@@ -66,6 +66,7 @@ void SaveManager::watch(WorkspaceModel *model)
     connect(model, &QAbstractItemModel::dataChanged, this, &SaveManager::saveLater);
     connect(model, &QAbstractItemModel::rowsInserted, this, &SaveManager::saveLater);
     connect(model, &QAbstractItemModel::rowsRemoved, this, &SaveManager::saveLater);
+    connect(model, &WorkspaceModel::groupNamesChanged, this, &SaveManager::saveLater);
 }
 
 void SaveManager::saveLater()
@@ -94,6 +95,7 @@ void SaveManager::save()
 // The whole workspace as JSON, like:
 // { "components": [
 //     { "type": "WebViewItem", "id": "1b4e28ba-2fa1-...", "x": 0, "y": 0, "width": 366, "height": 366,
+//       "name": "My page",   (only when one was typed)
 //       "url": "https://qt.io", "scroll": { "x": 0, "y": 120 } },
 //     { "type": "TextFieldItem", ..., "text": "<html>...", "scroll": { "x": 0, "y": 0 } },
 //     { "type": "ImageItem", ..., "path": "/Users/me/photo.png" },
@@ -145,9 +147,12 @@ QJsonObject SaveManager::toJson() const
         } else if (!file.isEmpty()) {
             writeFile(component, file, scroll);
         }
+        if (!model.m_names.at(i).isEmpty())
+            component["name"] = model.m_names.at(i);
         components.append(component);
     }
-    return { { "components", components } };
+    // The names typed for groups (WorkspaceModel.h groupNames)
+    return { { "components", components }, { "groupNames", QJsonArray::fromVariantList(model.m_groupNames) } };
 }
 
 // Puts a file's path in `json`, and how far it has played (a video) or is scrolled (a PDF), if it's known
@@ -184,8 +189,10 @@ void SaveManager::fromJson(const QJsonObject &json)
     model.m_texts.clear();
     model.m_scrolls.clear();
     model.m_ids.clear();
+    model.m_names.clear();
     for (const QJsonValue &value : json["components"].toArray()) {
         const QJsonObject component = value.toObject();
+        model.m_names.append(component["name"].toString());
         // Saved before components had ids: a new one
         const QString id = component["id"].toString();
         model.m_ids.append(id.isEmpty() ? WorkspaceModel::newId() : id);
@@ -218,6 +225,8 @@ void SaveManager::fromJson(const QJsonObject &json)
         }
     }
     model.m_atStart = model.m_components;
+    model.m_groupNames = json["groupNames"].toArray().toVariantList();
     model.endResetModel();
     emit model.boundsChanged();
+    emit model.groupNamesChanged();
 }
