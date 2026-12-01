@@ -32,6 +32,11 @@ Rectangle {
     // Back to false when it's let go.
     property bool solo: false
 
+    // True while it's held: moving with the pointer as part of what's dragged (Workspace.qml fills it in), or being
+    // resized by a corner. Then it follows the pointer exactly, without gliding.
+    property bool held: false
+    property bool resizing: false
+
     // True while it's being dragged
     readonly property bool dragging: grab.active
     // True while it's being moved by its top bar while maximized
@@ -85,11 +90,12 @@ Rectangle {
     z: dragging || (content.item?.dragging ?? false) ? 1 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
+    // Not while it's held (dragged or resized): then it follows the pointer exactly.
     // A maximized one is moved by MaximizedViewItem's own animations instead.
-    Behavior on x { enabled: !frame.maximized; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on y { enabled: !frame.maximized; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on width { enabled: !frame.maximized; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on height { enabled: !frame.maximized; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on x { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on y { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on width { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on height { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
     onDraggingChanged: if (dragging) forceActiveFocus()
 
@@ -255,7 +261,11 @@ Rectangle {
 
             DragHandler {
                 target: null
-                onActiveChanged: if (active) frame.resizeStarted()
+                onActiveChanged: {
+                    frame.resizing = active
+                    if (active)
+                        frame.resizeStarted()
+                }
                 onCentroidChanged: if (active) frame.resizeMoved(corner.atLeft, corner.atTop,
                     Qt.point(centroid.scenePosition.x - centroid.scenePressPosition.x, centroid.scenePosition.y - centroid.scenePressPosition.y))
             }

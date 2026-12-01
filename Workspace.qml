@@ -819,6 +819,8 @@ Flickable {
 
                     // Outlined while the dragged component would merge into it, or while it's solo (held still,
                     // so the next drag moves just it)
+                    // Part of what's being dragged: follows the pointer exactly, without gliding
+                    held: workspace.dragGroup.includes(frame)
                     border.color: workspace.mergeTarget === frame || solo ? "#5b5bd6" : "#dddad3"
                     border.width: workspace.mergeTarget === frame || solo ? 3 : 1
 
