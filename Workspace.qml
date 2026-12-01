@@ -116,8 +116,65 @@ Flickable {
     // How far apart two rectangles are: the larger of the space between them across and up and down,
     // or 0 when they touch or overlap
     function gap(a, b) {
-        return Math.max(0, a.x - (b.x + b.width), b.x - (a.x + a.width),
-                           a.y - (b.y + b.height), b.y - (a.y + a.height))
+        return Math.max(0, gapX(a, b), gapY(a, b))
+    }
+
+    // The space between two rectangles across, and up and down. Below 0 when they overlap that way, by that much.
+    function gapX(a, b) {
+        return Math.max(a.x - (b.x + b.width), b.x - (a.x + a.width))
+    }
+    function gapY(a, b) {
+        return Math.max(a.y - (b.y + b.height), b.y - (a.y + a.height))
+    }
+
+    // Joined, like the prototype's "attached": one gap apart one way (the space the model keeps between components),
+    // and side by side the other way, sharing more than 8 pixels of that side, not just meeting at a corner
+    function touching(a, b) {
+        const x = gapX(a, b), y = gapY(a, b)
+        return Math.max(x, y) <= components.componentGap + 1 && Math.min(x, y) < -8
+    }
+
+    // Where to slide the rectangles being let go, so they snap against what's near, like the prototype's snap():
+    // edge to edge, one gap apart, lining up edges that are nearly level, into a corner where there is one.
+    // Returns how far, { dx, dy }, or null to stay where they were let go: nothing within 40 pixels on screen
+    // (34 to 170 at full size), or nowhere near that fits.
+    function snapOffset(moving, others) {
+        const g = components.componentGap
+        const reach = Math.min(170, Math.max(34, 40 / zoom))
+        const near = others.filter(o => moving.some(m => gap(m, o) <= reach))
+        if (near.length === 0)
+            return null
+
+        // The slides across, and up and down, that put an edge one gap from another's (kind 1)
+        // or level with it (kind 2). And not sliding (kind 0).
+        const xs = [{ d: 0, kind: 0 }], ys = [{ d: 0, kind: 0 }]
+        const add = (list, d, kind) => { if (Math.abs(d) <= reach * 2) list.push({ d: d, kind: kind }) }
+        for (const m of moving)
+            for (const o of near) {
+                add(xs, o.x - g - m.width - m.x, 1)
+                add(xs, o.x + o.width + g - m.x, 1)
+                add(xs, o.x - m.x, 2)
+                add(xs, o.x + o.width - m.width - m.x, 2)
+                add(ys, o.y - g - m.height - m.y, 1)
+                add(ys, o.y + o.height + g - m.y, 1)
+                add(ys, o.y - m.y, 2)
+                add(ys, o.y + o.height - m.height - m.y, 2)
+            }
+
+        // The shortest slide that fits and touches something. Each way that meets or lines up with an edge counts
+        // as 22 pixels shorter, so lining up and corners win over a slightly shorter slide.
+        let best = null
+        for (const sx of xs)
+            for (const sy of ys) {
+                const cost = Math.hypot(sx.d, sy.d) - (sx.kind ? 22 : 0) - (sy.kind ? 22 : 0)
+                if (best !== null && cost >= best.cost)
+                    continue
+                const moved = moving.map(m => Qt.rect(m.x + sx.d, m.y + sy.d, m.width, m.height))
+                const fits = !moved.some(m => others.some(o => gapX(m, o) < g && gapY(m, o) < g))
+                if (fits && moved.some(m => near.some(o => touching(m, o))))
+                    best = { dx: sx.d, dy: sy.d, cost: cost }
+            }
+        return best
     }
 
     // The smallest rectangle holding both
@@ -126,10 +183,7 @@ Flickable {
         return Qt.rect(left, top, Math.max(a.x + a.width, b.x + b.width) - left, Math.max(a.y + a.height, b.y + b.height) - top)
     }
 
-    // Components this close (edge to edge, at full size) are joined. A group is a component and everything joined
-    // to it, and everything joined to those, and so on.
-    readonly property int joinDistance: 60
-
+    // A group is a component and everything joined to it (touching()), and everything joined to those, and so on.
     // This component and every component in its group
     function groupOf(frame) {
         const all = frames()
@@ -137,7 +191,7 @@ Flickable {
         // The list grows while it's walked, so the ones joined to newly added ones are found too
         for (let i = 0; i < group.length; ++i)
             for (const other of all)
-                if (!group.includes(other) && gap(group[i].area, other.area) <= joinDistance)
+                if (!group.includes(other) && touching(group[i].area, other.area))
                     group.push(other)
         return group
     }
@@ -613,6 +667,7 @@ Flickable {
                             workspace.dragGroup = solo ? [frame] : workspace.groupOf(frame)
                             return
                         }
+                        const group = workspace.dragGroup
                         workspace.dragGroup = []
                         solo = false
                         if (workspace.mergeTarget !== null) {
@@ -622,6 +677,14 @@ Flickable {
                             workspace.movingFrame = null
                             workspace.merge(frame, target)
                         } else {
+                            // Dropped near another component: it and what moved with it snap against it, one more move
+                            // from where they were when the drag started (snapOffset())
+                            const others = workspace.frames().filter(f => !group.includes(f)).map(f => f.area)
+                            const snap = workspace.snapOffset(group.map(f => f.area), others)
+                            if (snap !== null)
+                                workspace.components.moveComponents(group.map(f => f.index),
+                                                                    area.x - workspace.dragStart.x + snap.dx,
+                                                                    area.y - workspace.dragStart.y + snap.dy)
                             // Dropped: follow its place in the model again
                             workspace.followArea(frame)
                             workspace.movingFrame = null

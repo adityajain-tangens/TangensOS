@@ -15,6 +15,8 @@ class WorkspaceModel : public QAbstractListModel
     QML_ELEMENT
     // The smallest rectangle holding every component
     Q_PROPERTY(QRect bounds READ bounds NOTIFY boundsChanged)
+    // The space kept between components, for QML to snap them together with (Workspace.qml)
+    Q_PROPERTY(int componentGap READ componentGap CONSTANT)
 
 public:
     enum Role { AreaRole = Qt::UserRole, ItemRole, FileRole, TextRole, ScrollRole };
@@ -52,6 +54,7 @@ public:
     Q_INVOKABLE void setScroll(int component, const QVariant &scroll);
 
     QRect bounds() const;
+    int componentGap() const { return gap; }
 
 signals:
     void boundsChanged();
