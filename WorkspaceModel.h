@@ -19,7 +19,7 @@ class WorkspaceModel : public QAbstractListModel
     Q_PROPERTY(int componentGap READ componentGap CONSTANT)
 
 public:
-    enum Role { AreaRole = Qt::UserRole, ItemRole, FileRole, TextRole, ScrollRole };
+    enum Role { AreaRole = Qt::UserRole, ItemRole, FileRole, TextRole, ScrollRole, IdRole };
 
     explicit WorkspaceModel(QObject *parent = nullptr);
 
@@ -90,4 +90,8 @@ private:
     // For a VideoItem, how far it has played in milliseconds, as y. For a GridItem, a map from each
     // file's URL to its own. Empty when there's none.
     QList<QVariant> m_scrolls;
+    // Each component's id, in the same order: made when it's added, kept while it exists and saved with it, never
+    // reused. Unlike its index, it doesn't change when others are added or removed, so it can be remembered.
+    QList<QString> m_ids;
+    static QString newId();
 };

@@ -93,7 +93,7 @@ void SaveManager::save()
 
 // The whole workspace as JSON, like:
 // { "components": [
-//     { "type": "WebViewItem", "x": 0, "y": 0, "width": 366, "height": 366,
+//     { "type": "WebViewItem", "id": "1b4e28ba-2fa1-...", "x": 0, "y": 0, "width": 366, "height": 366,
 //       "url": "https://qt.io", "scroll": { "x": 0, "y": 120 } },
 //     { "type": "TextFieldItem", ..., "text": "<html>...", "scroll": { "x": 0, "y": 0 } },
 //     { "type": "ImageItem", ..., "path": "/Users/me/photo.png" },
@@ -117,6 +117,7 @@ QJsonObject SaveManager::toJson() const
         const QVariant scroll = model.m_scrolls.at(i);
         QJsonObject component {
             { "type", item },
+            { "id", model.m_ids.at(i) },
             { "x", area.x() }, { "y", area.y() }, { "width", area.width() }, { "height", area.height() },
         };
         const QJsonObject point { { "x", scroll.toPointF().x() }, { "y", scroll.toPointF().y() } };
@@ -182,8 +183,12 @@ void SaveManager::fromJson(const QJsonObject &json)
     model.m_files.clear();
     model.m_texts.clear();
     model.m_scrolls.clear();
+    model.m_ids.clear();
     for (const QJsonValue &value : json["components"].toArray()) {
         const QJsonObject component = value.toObject();
+        // Saved before components had ids: a new one
+        const QString id = component["id"].toString();
+        model.m_ids.append(id.isEmpty() ? WorkspaceModel::newId() : id);
         model.m_components.append(QRect(component["x"].toInt(), component["y"].toInt(),
                                         component["width"].toInt(), component["height"].toInt()));
         model.m_items.append(component["type"].toString());

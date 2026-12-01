@@ -2,6 +2,8 @@
 
 #include "SaveManager.h"
 
+#include <QUuid>
+
 #include <algorithm>
 #include <limits>
 
@@ -25,6 +27,7 @@ QVariant WorkspaceModel::data(const QModelIndex &index, int role) const
     case FileRole: return m_files.at(index.row());
     case TextRole: return m_texts.at(index.row());
     case ScrollRole: return m_scrolls.at(index.row());
+    case IdRole: return m_ids.at(index.row());
     }
     return {};
 }
@@ -32,7 +35,8 @@ QVariant WorkspaceModel::data(const QModelIndex &index, int role) const
 // The names QML uses for each value
 QHash<int, QByteArray> WorkspaceModel::roleNames() const
 {
-    return { { AreaRole, "area" }, { ItemRole, "item" }, { FileRole, "file" }, { TextRole, "text" }, { ScrollRole, "scroll" } };
+    return { { AreaRole, "area" }, { ItemRole, "item" }, { FileRole, "file" }, { TextRole, "text" }, { ScrollRole, "scroll" },
+             { IdRole, "componentId" } };
 }
 
 bool WorkspaceModel::addComponent(const QString &item, const QString &file, int x, int y, const QString &text,
@@ -54,9 +58,16 @@ bool WorkspaceModel::addComponent(const QString &item, const QString &file, int 
     m_files.append(file);
     m_texts.append(text);
     m_scrolls.append(scroll);
+    m_ids.append(newId());
     endInsertRows();
     emit boundsChanged();
     return true;
+}
+
+// A new component's id, unlike any other
+QString WorkspaceModel::newId()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
 void WorkspaceModel::replaceItem(int component, const QString &item, const QString &file)
@@ -90,6 +101,7 @@ void WorkspaceModel::removeComponent(int component)
     m_files.removeAt(component);
     m_texts.removeAt(component);
     m_scrolls.removeAt(component);
+    m_ids.removeAt(component);
     endRemoveRows();
     emit boundsChanged();
 }

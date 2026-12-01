@@ -17,6 +17,8 @@ Rectangle {
     // How far what's inside is scrolled, for items that scroll (like WebViewItem): a point, or undefined.
     // For a GridItem, a point for each of its files that has one, by the file's URL.
     required property var scroll
+    // Its id: unlike index, it stays the same while it exists, and after the app is started again (WorkspaceModel.h)
+    required property string componentId
 
     // True while it's shown big in MaximizedViewItem: what's inside can be used,
     // and it can't be dragged or deleted
