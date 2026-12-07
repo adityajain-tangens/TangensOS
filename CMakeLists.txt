@@ -65,3 +65,14 @@ target_link_libraries(appTangens
     PRIVATE Qt6::Quick Qt6::Multimedia Qt6::PdfQuick Qt6::WebEngineQuick
     "-framework AppKit" "-framework ApplicationServices" "-framework ScreenCaptureKit"
 )
+
+# Signs the app after every build with the same certificate (an "Apple Development" one, from Xcode), so macOS sees
+# every build as the same app and keeps its Screen Recording and Accessibility permissions. Without it, each build has
+# a different fingerprint and macOS asks again. Its full name, as there are two on this Mac. Changing it means
+# allowing the permissions once more.
+set(TANGENS_SIGN_IDENTITY "Apple Development: aditya.jain@tangensinc.com (SDM5Q6JHR9)")
+add_custom_command(TARGET appTangens POST_BUILD
+    COMMAND codesign --force --sign "${TANGENS_SIGN_IDENTITY}" "$<TARGET_BUNDLE_DIR:appTangens>"
+    COMMENT "Signing appTangens.app with ${TANGENS_SIGN_IDENTITY}"
+    VERBATIM
+)

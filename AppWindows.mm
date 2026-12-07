@@ -45,15 +45,18 @@ void AppWindows::capture(int pid, int windowId)
     };
 
     // Asks for the Screen Recording permission the first time, and fails until it's given.
-    // A window asked for by its id is looked for off screen too, like on another desktop.
-    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:windowId == 0
+    // Windows off screen count too: Tangens is full screen, on a desktop of its own, so every other app's
+    // windows are on another desktop.
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:NO
         completionHandler:^(SCShareableContent *content, NSError *error) {
         if (error) {
             fail("Allow Tangens in System Settings › Privacy & Security › Screen Recording, then try again.");
             return;
         }
 
-        // The window with that id, or else the app's biggest normal window
+        // The window with that id, or else the app's biggest window on screen, or else its biggest one.
+        // Small ones (palettes, tooltips) don't count, like the prototype (apps.js pickWindow).
+        auto area = [](SCWindow *w) { return w.frame.size.width * w.frame.size.height; };
         SCWindow *window = nil;
         for (SCWindow *w in content.windows) {
             if (w.owningApplication.processID != pid || w.windowLayer != 0)
@@ -61,9 +64,12 @@ void AppWindows::capture(int pid, int windowId)
             if (windowId != 0) {
                 if (w.windowID == (CGWindowID)windowId)
                     window = w;
-            } else if (!window || w.frame.size.width * w.frame.size.height > window.frame.size.width * window.frame.size.height) {
-                window = w;
+                continue;
             }
+            if (w.frame.size.width < 200 || w.frame.size.height < 120)
+                continue;
+            if (!window || (w.onScreen && !window.onScreen) || (w.onScreen == window.onScreen && area(w) > area(window)))
+                window = w;
         }
         if (!window) {
             fail(windowId != 0 ? "This window isn't open anymore." : "This app has no window open.");
