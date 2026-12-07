@@ -452,14 +452,14 @@ Flickable {
             componentClicked(frameNear(inWindow))
     }
 
-    // Glides to this zoom level with this rectangle (at full size) in the middle of the window.
-    // The rectangle's middle starts where it's drawn now and slides to the window's middle while the zoom changes.
-    function fitRect(r, level) {
+    // Glides to this zoom level with this rectangle's (at full size) middle at `inWindow`: in the middle of the window
+    // when not given. The rectangle's middle starts where it's drawn now and slides there while the zoom changes.
+    function fitRect(r, level, inWindow) {
         fitGlide.stop()
         zoomSpot = Qt.point(r.x + r.width / 2, r.y + r.height / 2)
         zoomSpotInWindow = Qt.point(zoomSpot.x * zoom - contentX, zoomSpot.y * zoom - contentY)
         zoomGlide.to = level
-        spotGlide.to = Qt.point(width / 2, height / 2)
+        spotGlide.to = inWindow ?? Qt.point(width / 2, height / 2)
         fitGlide.start()
     }
     ParallelAnimation {

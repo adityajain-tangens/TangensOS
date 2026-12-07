@@ -4,12 +4,15 @@ import QtQuick
 
 // Shows components big and usable, in front of the workspace and OverlayView.
 // show() moves a component's frame itself in here, out of the workspace, and grows it from where it was.
+// The workspace behind flies in with the first one, as if the camera went to it (like the prototype): its place on the
+// workspace grows and slides exactly as it does here, so the two stay together and the others move out of the way.
 // The other components are shown small around them (MaximizedComponentsViewItem). Tapping one of those shows
 // it here too. They're laid out in rows of two, the last one in the middle when there's an odd number,
 // placed like on the workspace: higher ones in higher rows, left ones on the left,
 // as big as fits in 80% of the window's width and 90% of its height, each keeping its shape.
 // Their corners resize them, like on the workspace, and their top bars move them around the window.
-// Clicking outside them shrinks them all back to their places and hands them back to the workspace. Being the
+// Clicking outside them shrinks them all back to their places and hands them back to the workspace, while the
+// workspace flies back out to where it was. Being the
 // same frames, they keep everything done to them, like a note's edits or the page a web view is on.
 // One resized here takes its new shape in its place on the workspace, keeping about the same size.
 Item {
@@ -23,6 +26,10 @@ Item {
     property list<ComponentFrame> resizedFrames
     // True while they shrink back
     property bool shrinking: false
+    // The workspace's view before the first one was shown here: its zoom, and how far it was scrolled.
+    // It flies back there when they shrink back.
+    property real viewZoom: 1
+    property point viewScroll
 
     // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
@@ -74,6 +81,14 @@ Item {
         // Each keeps the shape it has now: the ones already shown even if resized, the new one its shape on the workspace
         aspects = ordered.map(f => f.aspect)
         frames = ordered
+        // The first one: the workspace flies in with it, its place there ending up exactly where it's shown here
+        if (frames.length === 1) {
+            viewZoom = workspace.zoom
+            viewScroll = Qt.point(workspace.contentX, workspace.contentY)
+            const to = layout[0]
+            workspace.fitRect(component.area, to.width / component.area.width,
+                              Qt.point(to.x + to.width / 2, to.y + to.height / 2))
+        }
         glideTo(layout)
     }
 
@@ -95,7 +110,12 @@ Item {
         shrinking = true
         for (const frame of resizedFrames)
             workspace.reshape(frame, frame.aspect)
-        glideTo(frames.map(f => workspace.areaIn(f, view)))
+        // The workspace flies back out to its view from before, and each one shrinks to where it's drawn there
+        const zoom = viewZoom, scroll = viewScroll
+        const drawn = (r) => Qt.rect(r.x * zoom - scroll.x, r.y * zoom - scroll.y, r.width * zoom, r.height * zoom)
+        const first = drawn(frames[0].area)
+        workspace.fitRect(frames[0].area, zoom, Qt.point(first.x + first.width / 2, first.y + first.height / 2))
+        glideTo(frames.map(f => drawn(f.area)))
     }
 
     // Moves and sizes each shown component to the rectangle at the same place in `rects`,
@@ -125,7 +145,8 @@ Item {
         property: "glided"
         from: 0
         to: 1
-        duration: 250
+        // As long as the workspace's glide (Workspace.qml fitGlide), and eased the same way, so they move as one
+        duration: 300
         easing.type: Easing.OutCubic
 
         onFinished: {
@@ -223,14 +244,10 @@ Item {
         onTapped: (component, from) => view.show(component, from)
     }
 
-    // Dims what's behind them while they're shown. Clicks anywhere outside them shrink them back,
-    // and nothing behind gets clicks or wheel turns meanwhile.
-    Rectangle {
+    // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile
+    Item {
         anchors.fill: parent
         visible: view.frames.length > 0
-        color: "black"
-        opacity: view.frames.length > 0 && !view.shrinking ? 0.25 : 0
-        Behavior on opacity { NumberAnimation { duration: 250 } }
 
         MouseArea {
             id: outside
