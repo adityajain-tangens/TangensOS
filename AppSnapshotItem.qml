@@ -168,8 +168,11 @@ Item {
 
         onRunningChanged: placed = false
         onTriggered: {
+            // Where it is on screen, as shown: it may be shrunk (ComponentFrame), so by its corners, not its size
             const topLeft = snapshot.mapToGlobal(0, 0)
-            const now = Qt.rect(Math.round(topLeft.x), Math.round(topLeft.y), Math.round(snapshot.width), Math.round(snapshot.height))
+            const bottomRight = snapshot.mapToGlobal(snapshot.width, snapshot.height)
+            const now = Qt.rect(Math.round(topLeft.x), Math.round(topLeft.y),
+                                Math.round(bottomRight.x - topLeft.x), Math.round(bottomRight.y - topLeft.y))
             const same = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
             if (placed) {
                 const window = apps.windowRect(snapshot.pid)

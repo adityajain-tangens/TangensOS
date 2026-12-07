@@ -24,34 +24,30 @@ Item {
     // True while they shrink back
     property bool shrinking: false
 
-    // The shape (width divided by height) of what's inside each shown component, in the same order as frames
+    // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
 
     // Where each shown component sits once grown, in the same order as frames: in rows of two, the last one
     // in the middle when there's an odd number. All rows are as tall as each other, as tall as fits 80% of
-    // the window's width and 90% of its height, with 20 pixels between them. Each keeps the shape of
-    // what's inside, with its top bar and margins added around it.
+    // the window's width and 90% of its height, with 20 pixels between them. Each keeps its shape: everything in
+    // a component is shrunk as one (ComponentFrame), so it only grows, nothing in it is laid out again.
     readonly property list<rect> layout: {
         const gap = 20
-        const chrome = frames.length > 0 ? frames[0].chrome : Qt.size(0, 0)
         const rows = []
         for (let i = 0; i < aspects.length; i += 2)
             rows.push(aspects.slice(i, i + 2))
         const sum = (row) => row.reduce((a, b) => a + b, 0)
-        // How tall what's inside is, in every row
-        let inside = (height * 0.9 - gap * (rows.length - 1)) / rows.length - chrome.height
+        let rowHeight = (height * 0.9 - gap * (rows.length - 1)) / rows.length
         for (const row of rows)
-            inside = Math.min(inside, (width * 0.8 - gap * (row.length - 1) - chrome.width * row.length) / sum(row))
-        const rowHeight = inside + chrome.height
+            rowHeight = Math.min(rowHeight, (width * 0.8 - gap * (row.length - 1)) / sum(row))
         const top = (height - rowHeight * rows.length - gap * (rows.length - 1)) / 2
         const rects = []
         rows.forEach((row, r) => {
-            const rowWidth = inside * sum(row) + chrome.width * row.length + gap * (row.length - 1)
+            const rowWidth = rowHeight * sum(row) + gap * (row.length - 1)
             let x = (width - rowWidth) / 2
             for (const aspect of row) {
-                const frameWidth = inside * aspect + chrome.width
-                rects.push(Qt.rect(x, top + r * (rowHeight + gap), frameWidth, rowHeight))
-                x += frameWidth + gap
+                rects.push(Qt.rect(x, top + r * (rowHeight + gap), rowHeight * aspect, rowHeight))
+                x += rowHeight * aspect + gap
             }
         })
         return rects
@@ -76,12 +72,14 @@ Item {
         for (let i = 0; i < byHeight.length; i += 2)
             ordered.push(...byHeight.slice(i, i + 2).sort((a, b) => middle(a).x - middle(b).x))
         // Each keeps the shape it has now: the ones already shown even if resized, the new one its shape on the workspace
-        aspects = ordered.map(f => f.contentAspect)
+        aspects = ordered.map(f => f.aspect)
         frames = ordered
         glideTo(layout)
     }
 
-    // Gives what's inside a shown component this shape (width divided by height), here and back on the workspace
+    // Gives a shown component this shape (width divided by height), here and back on the workspace. An item asks for the
+    // shape of what's inside it (AppSnapshotItem, its picture's); its margins and top bar are shrunk with it, so that's
+    // close enough to the whole component's.
     function reshape(frame, aspect) {
         const changed = Array.from(aspects)
         changed[frames.indexOf(frame)] = aspect
@@ -96,7 +94,7 @@ Item {
             return
         shrinking = true
         for (const frame of resizedFrames)
-            workspace.reshape(frame, frame.contentAspect)
+            workspace.reshape(frame, frame.aspect)
         glideTo(frames.map(f => workspace.areaIn(f, view)))
     }
 
