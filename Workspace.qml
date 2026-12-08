@@ -634,13 +634,13 @@ Flickable {
         scale: workspace.zoom
         transformOrigin: Item.TopLeft
 
-        // The background, drawn behind everything
+        // The background, drawn behind everything: the prototype's cool light grey (style.css --base)
         Rectangle {
             x: workspace.areaX
             y: workspace.areaY
             width: workspace.areaWidth
             height: workspace.areaHeight
-            color: "#f2f1ee"
+            color: "#ebeef0"
         }
 
         // Dropping an image, video or PDF file on an empty spot adds a component that shows it
@@ -818,12 +818,12 @@ Flickable {
                     width: area.width
                     height: area.height
 
-                    // Outlined while the dragged component would merge into it, or while it's solo (held still,
-                    // so the next drag moves just it)
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
-                    border.color: workspace.mergeTarget === frame || solo ? "#5b5bd6" : "#dddad3"
-                    border.width: workspace.mergeTarget === frame || solo ? 3 : 1
+                    // Outlined only while the dragged component would merge into it, or while it's solo (held still,
+                    // so the next drag moves just it). No border otherwise, like the prototype.
+                    border.color: "#5b5bd6"
+                    border.width: workspace.mergeTarget === frame || solo ? 3 : 0
 
                     onDraggingChanged: {
                         if (dragging) {

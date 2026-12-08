@@ -92,8 +92,9 @@ Rectangle {
     signal askAbout(var context, point scenePosition)
 
     radius: 12 * shrink
-    color: "white"
-    border.color: "#dddad3"
+    // The prototype's card colour (style.css --card), and no border: a card is just its background
+    color: "#f5f7f9"
+    border.width: 0
     // In front of the others while it, or something in it, is dragged
     z: dragging || (content.item?.dragging ?? false) ? 1 : 0
 
