@@ -24,22 +24,22 @@ Item {
     property real orbSize: 38
     property real contentPaddingX: 0
     property real contentPaddingY: 0
-    property real contentPaddingHoverX: 0.235
-    property real contentPaddingHoverY: 0.235
+    property real contentPaddingHoverX: 0.19
+    property real contentPaddingHoverY: 0.19
     property real magnificationX: 1
     property real magnificationY: 1
-    property real magnificationHoverX: 1.605
-    property real magnificationHoverY: 1.605
+    property real magnificationHoverX: 1.23
+    property real magnificationHoverY: 1.23
     property real edgeDistortionX: -0.13
     property real edgeDistortionY: -0.13
-    property real edgeDistortionHoverX: 0.39
-    property real edgeDistortionHoverY: 0.39
+    property real edgeDistortionHoverX: 0.43
+    property real edgeDistortionHoverY: 0.43
     property real distortionWidthX: 0.58
     property real distortionWidthY: 0.58
-    property real distortionWidthHoverX: 0.81
-    property real distortionWidthHoverY: 0.81
-    property real colorFringeX: 0.013
-    property real colorFringeY: 0.013
+    property real distortionWidthHoverX: 0.58
+    property real distortionWidthHoverY: 0.58
+    property real colorFringeX: 0.036
+    property real colorFringeY: 0.036
     property real blurAmount: 0
     property color tint: "#ffffff"
     property real tintOpacity: 0
@@ -51,7 +51,7 @@ Item {
     property real innerGlow: 0
     property real rimSheen: 0.35
     property real borderWidth: 0.5
-    property color borderColor: "#ffffff"
+    property color borderColor: "#000000"
     property real borderOpacity: 0.23
     property real borderSoftness: 1.5
     property real mouseFollowX: 0.25
