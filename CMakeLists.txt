@@ -12,6 +12,14 @@ qt_add_executable(appTangens
     main.cpp
 )
 
+# The shaders, compiled with every build into .qsb files that run on Metal (and Qt's other graphics backends),
+# bundled into the app at qrc:/shaders/. The lens's glass (LensItem.qml).
+qt_add_shaders(appTangens "shaders"
+    PREFIX "/"
+    FILES
+        shaders/glass.frag
+)
+
 # The one web profile all web pages share (WebProfile.qml)
 set_source_files_properties(WebProfile.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
@@ -44,6 +52,7 @@ qt_add_qml_module(appTangens
         CloseIcon.qml
         GlassContent.qml
         GlassTool.qml
+        LensItem.qml
     SOURCES
         WorkspaceModel.h
         WorkspaceModel.cpp
@@ -80,4 +89,15 @@ set_target_properties(appTangens PROPERTIES
 target_link_libraries(appTangens
     PRIVATE Qt6::Quick Qt6::Multimedia Qt6::PdfQuick Qt6::WebEngineQuick
     "-framework AppKit" "-framework ApplicationServices" "-framework ScreenCaptureKit"
+)
+
+# Signs the app after every build with the same certificate (an "Apple Development" one, from Xcode), so macOS sees
+# every build as the same app and keeps its Screen Recording and Accessibility permissions. Without it, each build has
+# a different fingerprint and macOS asks again. Its full name, as there are two on this Mac. Changing it means
+# allowing the permissions once more.
+set(TANGENS_SIGN_IDENTITY "Apple Development: aditya.jain@tangensinc.com (SDM5Q6JHR9)")
+add_custom_command(TARGET appTangens POST_BUILD
+    COMMAND codesign --force --sign "${TANGENS_SIGN_IDENTITY}" "$<TARGET_BUNDLE_DIR:appTangens>"
+    COMMENT "Signing appTangens.app with ${TANGENS_SIGN_IDENTITY}"
+    VERBATIM
 )

@@ -11,9 +11,9 @@ Item {
     signal undoClicked()
     signal redoClicked()
 
-    // Undo and redo, at the bottom left of the window
+    // Undo and redo, at the bottom right of the window (the bottom left is the lens's, LensItem.qml)
     Row {
-        anchors.left: parent.left
+        anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 20
         spacing: 8

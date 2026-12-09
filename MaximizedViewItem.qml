@@ -4,12 +4,15 @@ import QtQuick
 
 // Shows components big and usable, in front of the workspace and OverlayView.
 // show() moves a component's frame itself in here, out of the workspace, and grows it from where it was.
+// The workspace behind flies in with the first one, as if the camera went to it (like the prototype): its place on the
+// workspace grows and slides exactly as it does here, so the two stay together and the others move out of the way.
 // The other components are shown small around them (MaximizedComponentsViewItem). Tapping one of those shows
 // it here too. They're laid out in rows of two, the last one in the middle when there's an odd number,
 // placed like on the workspace: higher ones in higher rows, left ones on the left,
 // as big as fits in 80% of the window's width and 90% of its height, each keeping its shape.
 // Their corners resize them, like on the workspace. Above each, at the right, a glass X button deletes it.
-// Clicking outside them shrinks them all back to their places and hands them back to the workspace. Being the
+// Clicking outside them shrinks them all back to their places and hands them back to the workspace, while the
+// workspace flies back out to where it was. Being the
 // same frames, they keep everything done to them, like a note's edits or the page a web view is on.
 // One resized here takes its new shape in its place on the workspace, keeping about the same size.
 Item {
@@ -23,8 +26,17 @@ Item {
     property list<ComponentFrame> resizedFrames
     // True while they shrink back
     property bool shrinking: false
+    // The workspace's view before the first one was shown here: its zoom, and how far it was scrolled.
+    // It flies back there when they shrink back.
+    property real viewZoom: 1
+    property point viewScroll
+    // True from when the first one has finished growing until they start shrinking back. Showing more of them
+    // meanwhile doesn't change it. The lens (LensItem.qml) is there while it's true.
+    property bool arrived: false
+    // A place near the window's edges where the pointer doesn't bring the edge thumbnails out: the lens
+    property rect quietArea
 
-    // The shape (width divided by height) of what's inside each shown component, in the same order as frames
+    // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
 
     // The X button above each one, and the space left above each for it: the button, and 10 pixels below it.
@@ -36,28 +48,25 @@ Item {
     // Where each shown component sits once grown, in the same order as frames: in rows of two, the last one
     // in the middle when there's an odd number. All rows are as tall as each other, as tall as fits 80% of
     // the window's width and 90% of its height, with 20 pixels between them, counting the space for the
-    // X button above each one (closeSpace). Each keeps the shape of what's inside, with its margins added around it.
+    // X button above each one (closeSpace). Each keeps its shape: everything in a component is shrunk as one
+    // (ComponentFrame), so it only grows, nothing in it is laid out again.
     readonly property list<rect> layout: {
         const gap = 20
-        const chrome = frames.length > 0 ? frames[0].chrome : Qt.size(0, 0)
         const rows = []
         for (let i = 0; i < aspects.length; i += 2)
             rows.push(aspects.slice(i, i + 2))
         const sum = (row) => row.reduce((a, b) => a + b, 0)
-        // How tall what's inside is, in every row
-        let inside = (height * 0.9 - gap * (rows.length - 1)) / rows.length - closeSpace - chrome.height
+        let rowHeight = (height * 0.9 - gap * (rows.length - 1)) / rows.length - closeSpace
         for (const row of rows)
-            inside = Math.min(inside, (width * 0.8 - gap * (row.length - 1) - chrome.width * row.length) / sum(row))
-        const rowHeight = inside + chrome.height
+            rowHeight = Math.min(rowHeight, (width * 0.8 - gap * (row.length - 1)) / sum(row))
         const top = (height - (closeSpace + rowHeight) * rows.length - gap * (rows.length - 1)) / 2
         const rects = []
         rows.forEach((row, r) => {
-            const rowWidth = inside * sum(row) + chrome.width * row.length + gap * (row.length - 1)
+            const rowWidth = rowHeight * sum(row) + gap * (row.length - 1)
             let x = (width - rowWidth) / 2
             for (const aspect of row) {
-                const frameWidth = inside * aspect + chrome.width
-                rects.push(Qt.rect(x, top + r * (closeSpace + rowHeight + gap) + closeSpace, frameWidth, rowHeight))
-                x += frameWidth + gap
+                rects.push(Qt.rect(x, top + r * (closeSpace + rowHeight + gap) + closeSpace, rowHeight * aspect, rowHeight))
+                x += rowHeight * aspect + gap
             }
         })
         return rects
@@ -82,12 +91,22 @@ Item {
         for (let i = 0; i < byHeight.length; i += 2)
             ordered.push(...byHeight.slice(i, i + 2).sort((a, b) => middle(a).x - middle(b).x))
         // Each keeps the shape it has now: the ones already shown even if resized, the new one its shape on the workspace
-        aspects = ordered.map(f => f.contentAspect)
+        aspects = ordered.map(f => f.aspect)
         frames = ordered
+        // The first one: the workspace flies in with it, its place there ending up exactly where it's shown here
+        if (frames.length === 1) {
+            viewZoom = workspace.zoom
+            viewScroll = Qt.point(workspace.contentX, workspace.contentY)
+            const to = layout[0]
+            workspace.fitRect(component.area, to.width / component.area.width,
+                              Qt.point(to.x + to.width / 2, to.y + to.height / 2))
+        }
         glideTo(layout)
     }
 
-    // Gives what's inside a shown component this shape (width divided by height), here and back on the workspace
+    // Gives a shown component this shape (width divided by height), here and back on the workspace. An item asks for the
+    // shape of what's inside it (AppSnapshotItem, its picture's); its margins are shrunk with it, so that's
+    // close enough to the whole component's.
     function reshape(frame, aspect) {
         const changed = Array.from(aspects)
         changed[frames.indexOf(frame)] = aspect
@@ -122,9 +141,15 @@ Item {
         if (frames.length === 0 || shrinking)
             return
         shrinking = true
+        arrived = false
         for (const frame of resizedFrames)
-            workspace.reshape(frame, frame.contentAspect)
-        glideTo(frames.map(f => workspace.areaIn(f, view)))
+            workspace.reshape(frame, frame.aspect)
+        // The workspace flies back out to its view from before, and each one shrinks to where it's drawn there
+        const zoom = viewZoom, scroll = viewScroll
+        const drawn = (r) => Qt.rect(r.x * zoom - scroll.x, r.y * zoom - scroll.y, r.width * zoom, r.height * zoom)
+        const first = drawn(frames[0].area)
+        workspace.fitRect(frames[0].area, zoom, Qt.point(first.x + first.width / 2, first.y + first.height / 2))
+        glideTo(frames.map(f => drawn(f.area)))
     }
 
     // Moves and sizes each shown component to the rectangle at the same place in `rects`,
@@ -154,7 +179,8 @@ Item {
         property: "glided"
         from: 0
         to: 1
-        duration: 250
+        // As long as the workspace's glide (Workspace.qml fitGlide), and eased the same way, so they move as one
+        duration: 300
         easing.type: Easing.OutCubic
 
         onFinished: {
@@ -166,6 +192,7 @@ Item {
                 view.resizedFrames = []
                 view.shrinking = false
             } else {
+                view.arrived = true
                 // Grown: follow the window's size from now on
                 view.frames.forEach((frame, i) => {
                     frame.x = Qt.binding(() => view.layout[i].x)
@@ -185,7 +212,7 @@ Item {
         model: view.frames
         Item {
             id: watcher
-            // In front of the dimming, so its X button can be clicked
+            // In front of the click catcher below, so its X button can be clicked
             z: 1
             required property ComponentFrame modelData
             // Where it was when the current resize started
@@ -261,20 +288,17 @@ Item {
         z: 1
         workspace: view.workspace
         frames: view.frames
+        quietArea: view.quietArea
         // Only once they're done growing, and gone as soon as they start shrinking back. Hidden by opacity,
         // not visible, so it keeps following the pointer to tell when it's near the window's edges.
         opacity: !glide.running && !view.shrinking ? 1 : 0
         onTapped: (component, from) => view.show(component, from)
     }
 
-    // Dims what's behind them while they're shown. Clicks anywhere outside them shrink them back,
-    // and nothing behind gets clicks or wheel turns meanwhile.
-    Rectangle {
+    // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile
+    Item {
         anchors.fill: parent
         visible: view.frames.length > 0
-        color: "black"
-        opacity: view.frames.length > 0 && !view.shrinking ? 0.25 : 0
-        Behavior on opacity { NumberAnimation { duration: 250 } }
 
         MouseArea {
             id: outside

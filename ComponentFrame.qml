@@ -1,9 +1,13 @@
 import QtQuick
+import QtQuick.Window
 
 // The frame every component sits in. Drag it from anywhere to move it, or a corner to resize it.
 // What sits inside is a ComponentItem, named in the model (see WorkspaceModel.cpp). It's only shown:
 // it's turned off, so clicks, typing and the scroll wheel never reach it, and a web page can't be used.
 // Clicking it sends clicked(), and MaximizedViewItem shows it maximized, where it can be used.
+// Everything in it (its margins, what's inside) is laid out at the size it has when maximized on its own,
+// whatever size it's shown at, and shrunk as one to fit (shrink). So it looks the same everywhere, just smaller, and
+// maximizing it or zooming lays nothing out again: only how much it's shrunk changes. Like the prototype.
 Rectangle {
     id: frame
 
@@ -62,28 +66,33 @@ Rectangle {
     signal textEdited(string text)
     signal scrolled(var scroll)
 
-    // The frame's area that puts what's inside at `area`, in screen points
+    // The size it's laid out at: the size it has when maximized on its own (MaximizedViewItem: as large as fits in 80%
+    // of the window's width and 90% of its height, keeping its shape). Before it's in a window, its own size.
+    readonly property real layoutWidth: Window.width > 0
+        ? Math.max(1, Math.round(Math.min(Window.width * 0.8, Window.height * 0.9 * width / Math.max(1, height))))
+        : Math.max(1, width)
+    readonly property real layoutHeight: Math.max(1, Math.round(layoutWidth * height / Math.max(1, width)))
+    // How much it's shrunk to fit: 1 when it's shown at the size it's laid out at
+    readonly property real shrink: Math.max(0.01, width / layoutWidth)
+    // Its shape: width divided by height. Everything in it keeps it, as it's shrunk as one.
+    readonly property real aspect: width / Math.max(1, height)
+
+    // The frame's area that puts what's inside at `area`, in screen points: its margins around it, shrunk
     function areaFor(area) {
         const topLeft = parent.mapFromGlobal(area.x, area.y)
-        areaWanted(Qt.rect(topLeft.x - content.anchors.leftMargin, topLeft.y - content.anchors.topMargin,
-                           area.width + content.anchors.leftMargin + content.anchors.rightMargin,
-                           area.height + content.anchors.topMargin + content.anchors.bottomMargin))
+        areaWanted(Qt.rect(topLeft.x - content.anchors.leftMargin * shrink, topLeft.y - content.anchors.topMargin * shrink,
+                           area.width + (content.anchors.leftMargin + content.anchors.rightMargin) * shrink,
+                           area.height + (content.anchors.topMargin + content.anchors.bottomMargin) * shrink))
     }
-
-    // How much wider and taller the frame is than what's inside: its margins
-    readonly property size chrome: Qt.size(content.anchors.leftMargin + content.anchors.rightMargin,
-                                           content.anchors.topMargin + content.anchors.bottomMargin)
-    // The shape (width divided by height) of what's inside. Shapes are kept by this, not by the whole
-    // frame's: the margins take a bigger share of a small frame than of a big one.
-    readonly property real contentAspect: (width - chrome.width) / (height - chrome.height)
 
     // Sent when it's right-clicked to ask the AI about what's inside, with where it was clicked in the window.
     // context has the selected text, the text around it and an image, each only if there is one.
     signal askAbout(var context, point scenePosition)
 
-    radius: 12
-    color: "white"
-    border.color: "#dddad3"
+    radius: 12 * shrink
+    // The prototype's card colour (style.css --card), and no border: a card is just its background
+    color: "#f5f7f9"
+    border.width: 0
     // In front of the others while it, or something in it, is dragged
     z: dragging || (content.item?.dragging ?? false) ? 1 : 0
 
@@ -123,68 +132,79 @@ Rectangle {
         }
     }
 
-    // What's inside: loads the file the model names, like TextFieldItem.qml
-    Loader {
-        id: content
-        anchors.fill: parent
-        anchors.margins: 8
-        source: frame.item === "" ? "" : frame.item + ".qml"
-        // Turned off, so it gets no clicks, typing, hovering or scrolling: a web page can't be used.
-        // Items whose files can be dragged out, like GridItem, stay on so their files can be dragged.
-        // They turn off everything else in them themselves.
-        // When maximized, it's on and can be used.
-        enabled: frame.maximized || item !== null && "draggedOut" in item
-        // Items that show a file, like ImageItem, follow this component's file. It's a binding, not a
-        // one-time copy, because when a DropZoneItem is swapped for one (WorkspaceModel::replaceItem),
-        // the new item loads before the file arrives.
-        // Items that hold text, like TextFieldItem, start with this component's text, and say when it changes.
-        // Items that scroll start scrolled to where they were, and say when they're scrolled.
-        // A GridItem follows the positions of all its files, and says when one changes.
-        // A GridItem's positions come before its files, which are shown as soon as it has them.
-        onLoaded: {
-            if ("scrolls" in item) {
-                item.scrolls = Qt.binding(() => frame.scroll ?? {})
-                item.scrollsEdited.connect(frame.scrolled)
+    // Everything in it but its corners, laid out at layoutWidth × layoutHeight and shrunk as one to fill it,
+    // from the top left corner. Clicks, typing and scrolling reach the right spot through the shrinking.
+    Item {
+        id: inside
+        width: frame.layoutWidth
+        height: frame.layoutHeight
+        scale: frame.shrink
+        transformOrigin: Item.TopLeft
+
+        // What's inside: loads the file the model names, like TextFieldItem.qml
+        Loader {
+            id: content
+            anchors.fill: parent
+            anchors.margins: 8
+            source: frame.item === "" ? "" : frame.item + ".qml"
+            // Turned off, so it gets no clicks, typing, hovering or scrolling: a web page can't be used.
+            // Items whose files can be dragged out, like GridItem, stay on so their files can be dragged.
+            // They turn off everything else in them themselves.
+            // When maximized, it's on and can be used.
+            enabled: frame.maximized || item !== null && "draggedOut" in item
+            // Items that show a file, like ImageItem, follow this component's file. It's a binding, not a
+            // one-time copy, because when a DropZoneItem is swapped for one (WorkspaceModel::replaceItem),
+            // the new item loads before the file arrives.
+            // Items that hold text, like TextFieldItem, start with this component's text, and say when it changes.
+            // Items that scroll start scrolled to where they were, and say when they're scrolled.
+            // A GridItem follows the positions of all its files, and says when one changes.
+            // A GridItem's positions come before its files, which are shown as soon as it has them.
+            onLoaded: {
+                if ("scrolls" in item) {
+                    item.scrolls = Qt.binding(() => frame.scroll ?? {})
+                    item.scrollsEdited.connect(frame.scrolled)
+                }
+                if ("file" in item) item.file = Qt.binding(() => frame.file)
+                if ("text" in item) {
+                    item.text = frame.text
+                    item.textChanged.connect(() => frame.textEdited(item.text))
+                }
+                if ("scroll" in item) {
+                    if (frame.scroll !== undefined)
+                        item.scrollTo(frame.scroll)
+                    item.scrollChanged.connect(() => frame.scrolled(item.scroll))
+                }
+                if ("draggedOut" in item) item.draggedOut.connect(frame.fileDraggedOut)
+                if ("shaped" in item) item.shaped.connect(frame.reshapeWanted)
+                if ("screenAreaWanted" in item) item.screenAreaWanted.connect(frame.areaFor)
+                if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized)
             }
-            if ("file" in item) item.file = Qt.binding(() => frame.file)
-            if ("text" in item) {
-                item.text = frame.text
-                item.textChanged.connect(() => frame.textEdited(item.text))
-            }
-            if ("scroll" in item) {
-                if (frame.scroll !== undefined)
-                    item.scrollTo(frame.scroll)
-                item.scrollChanged.connect(() => frame.scrolled(item.scroll))
-            }
-            if ("draggedOut" in item) item.draggedOut.connect(frame.fileDraggedOut)
-            if ("shaped" in item) item.shaped.connect(frame.reshapeWanted)
-            if ("screenAreaWanted" in item) item.screenAreaWanted.connect(frame.areaFor)
-            if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized)
         }
-    }
 
-    // When it has nothing inside, a different pale colour per component, so they're easy to tell apart
-    Rectangle {
-        visible: frame.item === ""
-        anchors.fill: parent
-        anchors.margins: 8
-        radius: 8
-        color: Qt.hsla((frame.index * 0.17) % 1, 0.5, 0.85, 1)
-    }
+        // When it has nothing inside, a different pale colour per component, so they're easy to tell apart
+        Rectangle {
+            visible: frame.item === ""
+            anchors.fill: parent
+            anchors.margins: 8
+            radius: 8
+            color: Qt.hsla((frame.index * 0.17) % 1, 0.5, 0.85, 1)
+        }
 
-    // A right click asks the AI about what's inside. Items that have something to ask about give it with
-    // askContext(), like TextFieldItem, for the spot that was clicked in them.
-    // In front of what's inside, so a note or web page doesn't open its own menu instead.
-    MouseArea {
-        anchors.fill: parent
-        acceptedButtons: Qt.RightButton
-        onPressed: (mouse) => {
-            const scenePosition = mapToItem(null, mouse.x, mouse.y)
-            if (content.item !== null && "askContext" in content.item)
-                content.item.askContext(content.item.mapFromItem(frame, mouse.x, mouse.y), (found) => {
-                    if (found.around || found.image)
-                        frame.askAbout(found, scenePosition)
-                })
+        // A right click asks the AI about what's inside. Items that have something to ask about give it with
+        // askContext(), like TextFieldItem, for the spot that was clicked in them.
+        // In front of what's inside, so a note or web page doesn't open its own menu instead.
+        MouseArea {
+            id: rightClick
+            anchors.fill: parent
+            acceptedButtons: Qt.RightButton
+            onPressed: (mouse) => {
+                const scenePosition = mapToItem(null, mouse.x, mouse.y)
+                if (content.item !== null && "askContext" in content.item)
+                    content.item.askContext(content.item.mapFromItem(rightClick, mouse.x, mouse.y), (found) => {
+                        if (found.around || found.image)
+                            frame.askAbout(found, scenePosition)
+                    })
+            }
         }
     }
 

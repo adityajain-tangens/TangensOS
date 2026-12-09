@@ -452,14 +452,14 @@ Flickable {
             componentClicked(frameNear(inWindow))
     }
 
-    // Glides to this zoom level with this rectangle (at full size) in the middle of the window.
-    // The rectangle's middle starts where it's drawn now and slides to the window's middle while the zoom changes.
-    function fitRect(r, level) {
+    // Glides to this zoom level with this rectangle's (at full size) middle at `inWindow`: in the middle of the window
+    // when not given. The rectangle's middle starts where it's drawn now and slides there while the zoom changes.
+    function fitRect(r, level, inWindow) {
         fitGlide.stop()
         zoomSpot = Qt.point(r.x + r.width / 2, r.y + r.height / 2)
         zoomSpotInWindow = Qt.point(zoomSpot.x * zoom - contentX, zoomSpot.y * zoom - contentY)
         zoomGlide.to = level
-        spotGlide.to = Qt.point(width / 2, height / 2)
+        spotGlide.to = inWindow ?? Qt.point(width / 2, height / 2)
         fitGlide.start()
     }
     ParallelAnimation {
@@ -581,12 +581,13 @@ Flickable {
             components.replaceItem(frame.index, "GridItem", left.join("\n"))
     }
 
-    // Gives what's inside a component this shape (width divided by height), keeping about the same size:
-    // the same area inside, and the same top-left corner. Components in the way are pushed aside.
+    // Gives a component this shape (width divided by height), keeping about the same size: the same area, and the
+    // same top-left corner. Components in the way are pushed aside. (Its margins and top bar are shrunk with what's
+    // inside it, ComponentFrame, so the shape of what's inside, like an app's picture, is close enough to its own.)
     function reshape(frame, aspect) {
-        const size = (frame.area.width - frame.chrome.width) * (frame.area.height - frame.chrome.height)
-        const width = Math.round(Math.sqrt(size * aspect) + frame.chrome.width)
-        const height = Math.round(Math.sqrt(size / aspect) + frame.chrome.height)
+        const size = frame.area.width * frame.area.height
+        const width = Math.round(Math.sqrt(size * aspect))
+        const height = Math.round(Math.sqrt(size / aspect))
         components.startChange()
         components.resizeComponent(frame.index, false, false, width - frame.area.width, height - frame.area.height)
     }
@@ -633,13 +634,13 @@ Flickable {
         scale: workspace.zoom
         transformOrigin: Item.TopLeft
 
-        // The background, drawn behind everything
+        // The background, drawn behind everything: the prototype's cool light grey (style.css --base)
         Rectangle {
             x: workspace.areaX
             y: workspace.areaY
             width: workspace.areaWidth
             height: workspace.areaHeight
-            color: "#f2f1ee"
+            color: "#ebeef0"
         }
 
         // Dropping an image, video or PDF file on an empty spot adds a component that shows it
@@ -817,12 +818,12 @@ Flickable {
                     width: area.width
                     height: area.height
 
-                    // Outlined while the dragged component would merge into it, or while it's solo (held still,
-                    // so the next drag moves just it)
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
-                    border.color: workspace.mergeTarget === frame || solo ? "#5b5bd6" : "#dddad3"
-                    border.width: workspace.mergeTarget === frame || solo ? 3 : 1
+                    // Outlined only while the dragged component would merge into it, or while it's solo (held still,
+                    // so the next drag moves just it). No border otherwise, like the prototype.
+                    border.color: "#5b5bd6"
+                    border.width: workspace.mergeTarget === frame || solo ? 3 : 0
 
                     onDraggingChanged: {
                         if (dragging) {

@@ -41,8 +41,14 @@ Item {
         const p = edgeHover.point.position
         return edgeHover.hovered && (p.x < left || p.x > width - right || p.y < top || p.y > height - bottom)
     }
-    // Shown when the pointer comes within 100 pixels of the window's edges
-    readonly property bool nearEdge: within(100, 100, 100, 100)
+    // A place near the window's edges where the pointer doesn't bring them out: the lens (LensItem.qml)
+    property rect quietArea
+    function inQuietArea() {
+        const p = edgeHover.point.position, q = quietArea
+        return p.x >= q.x && p.x <= q.x + q.width && p.y >= q.y && p.y <= q.y + q.height
+    }
+    // Shown when the pointer comes within 100 pixels of the window's edges, unless it's on the quiet area
+    readonly property bool nearEdge: within(100, 100, 100, 100) && !inQuietArea()
     onNearEdgeChanged: if (nearEdge) open = true
     // Hidden when it's farther in than that, and than the inner edges of the thumbnails on each side
     readonly property bool nearThumbnails: within(reach.left, reach.right, reach.top, reach.bottom)
