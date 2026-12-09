@@ -391,7 +391,7 @@ ApplicationWindow {
         id: trashContent
         Rectangle {
             radius: Math.min(width, height) / 2
-            color: "#efe9e2"
+            color: "#ff4b1f"
             Shape {
                 anchors.centerIn: parent
                 width: 24
@@ -399,7 +399,7 @@ ApplicationWindow {
                 scale: Math.min(parent.width, parent.height) * 0.7 / 24
                 preferredRendererType: Shape.CurveRenderer
                 ShapePath {
-                    strokeColor: "#ff4b1f"
+                    strokeColor: "white"
                     strokeWidth: 1.8
                     fillColor: "transparent"
                     capStyle: ShapePath.RoundCap
