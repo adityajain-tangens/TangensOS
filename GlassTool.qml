@@ -18,15 +18,23 @@ ApplicationWindow {
 
     // Every setting the tool edits, in the order they're written to GlassButton.qml
     readonly property var settings: [
-        { group: "Size", name: "orbSize", type: "real", from: 40, to: 400, step: 1 },
+        { group: "Size", name: "orbSize", type: "real", from: 20, to: 400, step: 1 },
         { group: "Size", name: "contentPaddingX", pair: "contentPaddingY", type: "real", from: 0, to: 0.45, step: 0.005 },
         { group: "Size", name: "contentPaddingY", pair: "contentPaddingX", type: "real", from: 0, to: 0.45, step: 0.005 },
+        { group: "Size", name: "contentPaddingHoverX", pair: "contentPaddingHoverY", type: "real", from: 0, to: 0.45, step: 0.005 },
+        { group: "Size", name: "contentPaddingHoverY", pair: "contentPaddingHoverX", type: "real", from: 0, to: 0.45, step: 0.005 },
         { group: "Orb glass", name: "magnificationX", pair: "magnificationY", type: "real", from: 0.5, to: 3, step: 0.01 },
         { group: "Orb glass", name: "magnificationY", pair: "magnificationX", type: "real", from: 0.5, to: 3, step: 0.01 },
+        { group: "Orb glass", name: "magnificationHoverX", pair: "magnificationHoverY", type: "real", from: 0.5, to: 3, step: 0.01 },
+        { group: "Orb glass", name: "magnificationHoverY", pair: "magnificationHoverX", type: "real", from: 0.5, to: 3, step: 0.01 },
         { group: "Orb glass", name: "edgeDistortionX", pair: "edgeDistortionY", type: "real", from: -3, to: 1, step: 0.01 },
         { group: "Orb glass", name: "edgeDistortionY", pair: "edgeDistortionX", type: "real", from: -3, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "edgeDistortionHoverX", pair: "edgeDistortionHoverY", type: "real", from: -3, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "edgeDistortionHoverY", pair: "edgeDistortionHoverX", type: "real", from: -3, to: 1, step: 0.01 },
         { group: "Orb glass", name: "distortionWidthX", pair: "distortionWidthY", type: "real", from: 0.05, to: 1, step: 0.01 },
         { group: "Orb glass", name: "distortionWidthY", pair: "distortionWidthX", type: "real", from: 0.05, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "distortionWidthHoverX", pair: "distortionWidthHoverY", type: "real", from: 0.05, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "distortionWidthHoverY", pair: "distortionWidthHoverX", type: "real", from: 0.05, to: 1, step: 0.01 },
         { group: "Orb glass", name: "colorFringeX", pair: "colorFringeY", type: "real", from: 0, to: 0.15, step: 0.001 },
         { group: "Orb glass", name: "colorFringeY", pair: "colorFringeX", type: "real", from: 0, to: 0.15, step: 0.001 },
         { group: "Orb glass", name: "blurAmount", type: "real", from: 0, to: 6, step: 0.1 },
@@ -48,8 +56,7 @@ ApplicationWindow {
         { group: "Mouse", name: "followSpeed", type: "real", from: 0, to: 40, step: 0.5 },
         { group: "Mouse", name: "returnOnLeave", type: "bool" },
         { group: "Mouse", name: "pressedScale", type: "real", from: 0.8, to: 1, step: 0.01 },
-        { group: "Mouse", name: "hoverScale", type: "real", from: 1, to: 1.6, step: 0.01 },
-        { group: "Mouse", name: "contentHoverScale", type: "real", from: 1, to: 1.6, step: 0.01 }
+        { group: "Mouse", name: "hoverScale", type: "real", from: 1, to: 1.6, step: 0.01 }
     ]
 
     function valueText(setting) {
@@ -162,9 +169,19 @@ ApplicationWindow {
                 height: customSize.checked ? previewHeight.value : orbSize
                 onClicked: clickCount.count++
 
-                Loader {
-                    anchors.fill: parent
-                    sourceComponent: [closeContent, labelContent, stripesContent][contentChoice.currentIndex]
+                // The test content picked above. Hovering is passed on to it, for the ones that change on hover.
+                GlassContent {
+                    function orbHovered(hovered: bool) {
+                        if (testContent.item && "orbHovered" in testContent.item)
+                            testContent.item.orbHovered(hovered)
+                    }
+                    Loader {
+                        id: testContent
+                        anchors.fill: parent
+                        sourceComponent: [closeContent, labelContent, stripesContent][contentChoice.currentIndex]
+                        // A newly picked one starts out hovered if the button is
+                        onLoaded: if ("orbHovered" in item) item.orbHovered(glass.isHovered)
+                    }
                 }
             }
 
@@ -227,6 +244,10 @@ ApplicationWindow {
                             id: linkXY
                             text: "Link X and Y (moving one moves both)"
                             checked: true
+                        }
+                        CheckBox {
+                            text: "Show as hovered (to tune the Hover values)"
+                            onToggled: glass.previewHovered = checked
                         }
                         CheckBox {
                             id: customSize

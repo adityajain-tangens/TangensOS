@@ -1,7 +1,8 @@
 import QtQuick
 
-// A button that looks like a ball of glass sitting on its content. Put any item inside it as the
+// A button that looks like a ball of glass sitting on its content. Put a GlassContent inside it as the
 // content; it's drawn a little smaller than the orb, and the orb magnifies and bends it (GlassOrb.frag).
+// The content's orbHovered() is called when the mouse comes over the button and leaves it.
 // Where the orb looks past the content, it's see-through. The orb leans toward the mouse.
 //
 // The look is set by the properties between the "glass-tool" lines. For the ones with an X and a Y,
@@ -10,21 +11,33 @@ import QtQuick
 Item {
     id: button
 
-    // The bottom layer: any item put inside the button, like CloseIcon. It's made to fill the space
-    // inside the padding, so it needs no size of its own.
-    default property alias content: contentHolder.data
+    // The bottom layer: the GlassContent put inside the button, like CloseIcon. It's made to fill the
+    // space inside the padding, so it needs no size of its own.
+    default property GlassContent content
+    onContentChanged: if (content) {
+        content.parent = contentHolder
+        content.anchors.fill = contentHolder
+    }
     signal clicked()
 
     // glass-tool: begin
     property real orbSize: 38
-    property real contentPaddingX: 0.235
-    property real contentPaddingY: 0.235
-    property real magnificationX: 1.5
-    property real magnificationY: 1.5
-    property real edgeDistortionX: 0.39
-    property real edgeDistortionY: 0.39
+    property real contentPaddingX: 0.09
+    property real contentPaddingY: 0.09
+    property real contentPaddingHoverX: 0.235
+    property real contentPaddingHoverY: 0.235
+    property real magnificationX: 1
+    property real magnificationY: 1
+    property real magnificationHoverX: 1.605
+    property real magnificationHoverY: 1.605
+    property real edgeDistortionX: -0.01
+    property real edgeDistortionY: -0.01
+    property real edgeDistortionHoverX: 0.39
+    property real edgeDistortionHoverY: 0.39
     property real distortionWidthX: 0.58
     property real distortionWidthY: 0.58
+    property real distortionWidthHoverX: 0.81
+    property real distortionWidthHoverY: 0.81
     property real colorFringeX: 0.013
     property real colorFringeY: 0.013
     property real blurAmount: 0
@@ -47,7 +60,6 @@ Item {
     property bool returnOnLeave: true
     property real pressedScale: 0.96
     property real hoverScale: 1.2
-    property real contentHoverScale: 1.07
     // glass-tool: end
 
     // Square by default; give it a different width and height for a pill-shaped orb
@@ -65,16 +77,28 @@ Item {
     // What the X/Y pairs come to. Lengths are worked out in pixels for each direction, and the smaller
     // is used all round, so a wide button keeps an even gap and an even rim at any size. Strengths use
     // the smaller of X and Y, so the effect is the same in every direction.
-    readonly property real paddingPixels: Math.min(contentPaddingX * width, contentPaddingY * height)
-    readonly property real distortionWidthPixels: Math.min(distortionWidthX * width / 2, distortionWidthY * height / 2)
+    // The ones with a Hover version move from the normal value to it as the mouse comes over (hoverAmount).
+    function hovered(normal, hover) { return normal + (hover - normal) * hoverAmount }
+    readonly property real paddingPixels: Math.min(hovered(contentPaddingX, contentPaddingHoverX) * width,
+                                                   hovered(contentPaddingY, contentPaddingHoverY) * height)
+    readonly property real distortionWidthPixels: Math.min(hovered(distortionWidthX, distortionWidthHoverX) * width / 2,
+                                                           hovered(distortionWidthY, distortionWidthHoverY) * height / 2)
     readonly property real highlightSizePixels: Math.min(highlightSizeX * width / 2, highlightSizeY * height / 2)
-    readonly property real magnification: Math.max(0.05, Math.min(magnificationX, magnificationY))
-    readonly property real edgeDistortion: Math.min(edgeDistortionX, edgeDistortionY)
+    readonly property real magnification: Math.max(0.05, Math.min(hovered(magnificationX, magnificationHoverX),
+                                                                  hovered(magnificationY, magnificationHoverY)))
+    readonly property real edgeDistortion: Math.min(hovered(edgeDistortionX, edgeDistortionHoverX),
+                                                    hovered(edgeDistortionY, edgeDistortionHoverY))
     readonly property real colorFringe: Math.min(colorFringeX, colorFringeY)
     readonly property real mouseFollow: Math.min(mouseFollowX, mouseFollowY)
 
-    // 0 to 1 as the mouse comes over it, for the hover growth
-    property real hoverAmount: hover.hovered ? 1 : 0
+    // True to show it as hovered without the mouse over it, like the glass tool does to tune the Hover values
+    property bool previewHovered: false
+    // True while the mouse is over it, or previewHovered
+    readonly property bool isHovered: hover.hovered || previewHovered
+    onIsHoveredChanged: if (content) content.orbHovered(isHovered)
+
+    // 0 to 1 as the mouse comes over it, for the hover growth and the Hover values
+    property real hoverAmount: isHovered ? 1 : 0
     Behavior on hoverAmount { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
     // Each frame, read where the pointer is and glide the orb toward it. Reading it every frame,
@@ -121,7 +145,6 @@ Item {
         // The same gap on every side (paddingPixels)
         width: Math.max(1, button.width - 2 * button.paddingPixels)
         height: Math.max(1, button.height - 2 * button.paddingPixels)
-        onChildrenChanged: { for (const child of children) child.anchors.fill = contentHolder }
     }
 
     ShaderEffectSource {
@@ -149,9 +172,9 @@ Item {
         property size orbSize: Qt.size(width, height)
         property point contentOrigin: Qt.point(contentHolder.x - x, contentHolder.y - y)
         property size contentSize: Qt.size(contentHolder.width, contentHolder.height)
-        // Growing the orb would grow the content inside it just as much; this makes the content grow
-        // by contentHoverScale instead
-        property real magnification: button.magnification * (1 + (button.contentHoverScale - 1) * button.hoverAmount) / scale
+        // Growing the orb would grow the content inside it just as much; this takes that back out, so the
+        // content's size is set by magnification alone
+        property real magnification: button.magnification / scale
         property real edgeDistortion: button.edgeDistortion
         property real distortionWidth: button.distortionWidthPixels
         property real colorFringe: button.colorFringe
