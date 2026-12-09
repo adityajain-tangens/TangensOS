@@ -4,7 +4,7 @@ project(Tangens VERSION 0.1 LANGUAGES CXX OBJCXX)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick Multimedia PdfQuick WebEngineQuick Network)
+find_package(Qt6 REQUIRED COMPONENTS Quick Multimedia PdfQuick WebEngineQuick Network ShaderTools)
 
 qt_standard_project_setup(REQUIRES 6.10)
 
@@ -40,6 +40,8 @@ qt_add_qml_module(appTangens
         WebProfile.qml
         AppSnapshotItem.qml
         TopMostViewItem.qml
+        GlassButton.qml
+        GlassTool.qml
     SOURCES
         WorkspaceModel.h
         WorkspaceModel.cpp
@@ -51,7 +53,19 @@ qt_add_qml_module(appTangens
         AppWindows.mm
         AIClient.h
         AIClient.cpp
+        GlassToolFile.h
+        GlassToolFile.cpp
 )
+
+# The glass orb of GlassButton.qml, compiled to qrc:/GlassOrb.frag.qsb
+qt_add_shaders(appTangens "shaders"
+    PREFIX "/"
+    FILES GlassOrb.frag
+)
+
+# Where the glass tool (GlassTool.qml) saves its settings
+target_compile_definitions(appTangens PRIVATE
+    GLASS_BUTTON_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/GlassButton.qml")
 
 # AppWindows.mm lists the open apps and takes pictures of their windows
 set_source_files_properties(AppWindows.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)

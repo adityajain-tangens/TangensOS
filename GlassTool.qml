@@ -1,0 +1,397 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Dialogs
+import QtQuick.Shapes
+
+// A tool for tuning the look of GlassButton.qml. Opens instead of Tangens when the app is started
+// with --glass-tool. It starts from the settings saved in GlassButton.qml, shows a live button,
+// and can copy the settings as QML or write them back into GlassButton.qml.
+ApplicationWindow {
+    id: tool
+    width: 1280
+    height: 820
+    visible: true
+    title: "Glass button tool"
+
+    // Every setting the tool edits, in the order they're written to GlassButton.qml
+    readonly property var settings: [
+        { group: "Size", name: "orbSize", type: "real", from: 40, to: 400, step: 1 },
+        { group: "Size", name: "contentPadding", type: "real", from: 0, to: 100, step: 1 },
+        { group: "Orb glass", name: "magnification", type: "real", from: 0.5, to: 3, step: 0.01 },
+        { group: "Orb glass", name: "edgeDistortion", type: "real", from: 0, to: 3, step: 0.01 },
+        { group: "Orb glass", name: "distortionWidth", type: "real", from: 0.05, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "colorFringe", type: "real", from: 0, to: 0.15, step: 0.001 },
+        { group: "Orb glass", name: "blurAmount", type: "real", from: 0, to: 6, step: 0.1 },
+        { group: "Orb glass", name: "tint", type: "color" },
+        { group: "Orb glass", name: "tintOpacity", type: "real", from: 0, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "highlightStrength", type: "real", from: 0, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "highlightSize", type: "real", from: 0.02, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "highlightX", type: "real", from: -1, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "highlightY", type: "real", from: -1, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "innerGlow", type: "real", from: 0, to: 1, step: 0.01 },
+        { group: "Border", name: "borderWidth", type: "real", from: 0, to: 20, step: 0.5 },
+        { group: "Border", name: "borderColor", type: "color" },
+        { group: "Border", name: "borderOpacity", type: "real", from: 0, to: 1, step: 0.01 },
+        { group: "Border", name: "borderSoftness", type: "real", from: 0, to: 10, step: 0.1 },
+        { group: "Mouse", name: "mouseFollow", type: "real", from: 0, to: 1, step: 0.01 },
+        { group: "Mouse", name: "maxMove", type: "real", from: 0, to: 100, step: 1 },
+        { group: "Mouse", name: "followSpeed", type: "real", from: 0, to: 40, step: 0.5 },
+        { group: "Mouse", name: "returnOnLeave", type: "bool" },
+        { group: "Mouse", name: "pressedScale", type: "real", from: 0.8, to: 1, step: 0.01 }
+    ]
+
+    function valueText(setting) {
+        const value = glass[setting.name]
+        if (setting.type === "color")
+            return '"' + value.toString() + '"'
+        if (setting.type === "bool")
+            return value ? "true" : "false"
+        return String(Number(value.toFixed(3)))
+    }
+
+    // The lines that go between the glass-tool markers in GlassButton.qml
+    function code() {
+        let text = ""
+        for (const setting of settings)
+            text += "    property " + setting.type + " " + setting.name + ": " + valueText(setting) + "\n"
+        return text
+    }
+
+    // Undo and redo: each change saves all the settings as they were just before it
+    property var undoStack: []
+    property var redoStack: []
+
+    function snapshot() {
+        let values = {}
+        for (const setting of settings) {
+            const value = glass[setting.name]
+            values[setting.name] = setting.type === "color" ? value.toString() : value
+        }
+        return values
+    }
+    function restore(values) {
+        for (const name in values)
+            glass[name] = values[name]
+    }
+    // Call just before changing a setting
+    function remember() {
+        undoStack = undoStack.concat([snapshot()])
+        redoStack = []
+    }
+    function undo() {
+        if (undoStack.length === 0)
+            return
+        redoStack = redoStack.concat([snapshot()])
+        restore(undoStack[undoStack.length - 1])
+        undoStack = undoStack.slice(0, -1)
+    }
+    function redo() {
+        if (redoStack.length === 0)
+            return
+        undoStack = undoStack.concat([snapshot()])
+        restore(redoStack[redoStack.length - 1])
+        redoStack = redoStack.slice(0, -1)
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Undo]
+        onActivated: tool.undo()
+    }
+    Shortcut {
+        sequences: [StandardKey.Redo]
+        onActivated: tool.redo()
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // The live button, over a background that can be changed
+        Rectangle {
+            id: preview
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            color: ["#101418", "#f4f2ee", "white", "white"][backgroundChoice.currentIndex]
+
+            // Colourful
+            Rectangle {
+                anchors.fill: parent
+                visible: backgroundChoice.currentIndex === 2
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: "#ff5f6d" }
+                    GradientStop { position: 0.5; color: "#7b5cff" }
+                    GradientStop { position: 1; color: "#00c2a8" }
+                }
+            }
+            // Checkerboard, to see where the orb is see-through
+            Grid {
+                anchors.fill: parent
+                visible: backgroundChoice.currentIndex === 3
+                columns: Math.ceil(width / 20)
+                Repeater {
+                    model: Math.ceil(preview.width / 20) * Math.ceil(preview.height / 20)
+                    Rectangle {
+                        required property int index
+                        readonly property int columns: Math.ceil(preview.width / 20)
+                        width: 20
+                        height: 20
+                        color: (index % columns + Math.floor(index / columns)) % 2 ? "#d0d0d0" : "white"
+                    }
+                }
+            }
+
+            GlassButton {
+                id: glass
+                anchors.centerIn: parent
+                width: orbSize
+                height: orbSize
+                onClicked: clickCount.count++
+
+                Loader {
+                    anchors.fill: parent
+                    sourceComponent: [trashContent, labelContent, stripesContent][contentChoice.currentIndex]
+                }
+            }
+
+            Label {
+                id: clickCount
+                property int count: 0
+                anchors.bottom: parent.bottom
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottomMargin: 16
+                text: "Clicked " + count + " times"
+                color: backgroundChoice.currentIndex === 0 ? "white" : "black"
+                opacity: 0.6
+            }
+
+            RowLayout {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.margins: 12
+                ComboBox {
+                    id: backgroundChoice
+                    model: ["Dark background", "Light background", "Colourful background", "Checkerboard"]
+                    implicitContentWidthPolicy: ComboBox.WidestText
+                }
+                ComboBox {
+                    id: contentChoice
+                    model: ["Trash icon", "Text label", "Stripes"]
+                    implicitContentWidthPolicy: ComboBox.WidestText
+                }
+            }
+        }
+
+        // The settings, and the code they make
+        Rectangle {
+            Layout.preferredWidth: 420
+            Layout.fillHeight: true
+            color: palette.window
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 8
+
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    contentWidth: availableWidth
+
+                    Column {
+                        width: parent.width
+                        spacing: 2
+
+                        Repeater {
+                            model: tool.settings
+
+                            Column {
+                                id: row
+                                required property var modelData
+                                required property int index
+                                width: parent.width
+
+                                Label {
+                                    visible: row.index === 0 || tool.settings[row.index - 1].group !== row.modelData.group
+                                    text: row.modelData.group
+                                    font.bold: true
+                                    font.pixelSize: 15
+                                    topPadding: row.index === 0 ? 0 : 14
+                                    bottomPadding: 4
+                                }
+
+                                RowLayout {
+                                    width: parent.width
+                                    Label {
+                                        text: row.modelData.name
+                                        Layout.preferredWidth: 130
+                                    }
+                                    Slider {
+                                        visible: row.modelData.type === "real"
+                                        Layout.fillWidth: true
+                                        from: row.modelData.from ?? 0
+                                        to: row.modelData.to ?? 1
+                                        stepSize: row.modelData.step ?? 0
+                                        value: row.modelData.type === "real" ? glass[row.modelData.name] : 0
+                                        onPressedChanged: if (pressed) tool.remember()
+                                        onMoved: glass[row.modelData.name] = value
+                                    }
+                                    Label {
+                                        visible: row.modelData.type === "real"
+                                        text: row.modelData.type === "real" ? tool.valueText(row.modelData) : ""
+                                        Layout.preferredWidth: 44
+                                        horizontalAlignment: Text.AlignRight
+                                        font.family: "Menlo"
+                                    }
+                                    CheckBox {
+                                        visible: row.modelData.type === "bool"
+                                        checked: row.modelData.type === "bool" && glass[row.modelData.name]
+                                        onToggled: {
+                                            tool.remember()
+                                            glass[row.modelData.name] = checked
+                                        }
+                                    }
+                                    Rectangle {
+                                        visible: row.modelData.type === "color"
+                                        width: 60
+                                        height: 22
+                                        radius: 4
+                                        border.color: "#888"
+                                        color: row.modelData.type === "color" ? glass[row.modelData.name] : "transparent"
+                                        TapHandler {
+                                            onTapped: {
+                                                colorDialog.settingName = row.modelData.name
+                                                colorDialog.selectedColor = glass[row.modelData.name]
+                                                colorDialog.open()
+                                            }
+                                        }
+                                    }
+                                    Item { Layout.fillWidth: row.modelData.type !== "real" }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Label {
+                    text: "Code for GlassButton.qml"
+                    font.bold: true
+                }
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 160
+                    TextArea {
+                        text: tool.code()
+                        readOnly: true
+                        selectByMouse: true
+                        font.family: "Menlo"
+                        font.pixelSize: 11
+                    }
+                }
+
+                RowLayout {
+                    Button {
+                        text: "Undo"
+                        enabled: tool.undoStack.length > 0
+                        onClicked: tool.undo()
+                    }
+                    Button {
+                        text: "Redo"
+                        enabled: tool.redoStack.length > 0
+                        onClicked: tool.redo()
+                    }
+                    Button {
+                        text: "Copy"
+                        onClicked: {
+                            GlassToolFile.copy(tool.code())
+                            status.text = "Copied"
+                        }
+                    }
+                    Button {
+                        text: "Save to file"
+                        onClicked: {
+                            const error = GlassToolFile.save(tool.code())
+                            status.text = error || "Saved. Rebuild to see it in Tangens."
+                        }
+                    }
+                }
+                Label {
+                    id: status
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    opacity: 0.7
+                }
+            }
+        }
+    }
+
+    ColorDialog {
+        id: colorDialog
+        property string settingName
+        options: ColorDialog.ShowAlphaChannel
+        onAccepted: {
+            tool.remember()
+            glass[settingName] = selectedColor
+        }
+    }
+
+    // Content to try the orb on
+    Component {
+        id: trashContent
+        Rectangle {
+            radius: width / 2
+            color: "#efe9e2"
+            Shape {
+                anchors.centerIn: parent
+                width: 24
+                height: 24
+                scale: parent.width * 0.5 / 24
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: "#ff4b1f"
+                    strokeWidth: 1.8
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+                    PathSvg { path: "M3 6h18 M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6 M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2 M10 11v6 M14 11v6" }
+                }
+            }
+        }
+    }
+    Component {
+        id: labelContent
+        Rectangle {
+            radius: 16
+            color: "#1d4fd8"
+            Label {
+                anchors.centerIn: parent
+                text: "Search"
+                color: "white"
+                font.pixelSize: parent.width * 0.18
+                font.bold: true
+            }
+        }
+    }
+    Component {
+        id: stripesContent
+        Rectangle {
+            clip: true
+            color: "white"
+            Column {
+                Repeater {
+                    model: 30
+                    Rectangle {
+                        required property int index
+                        width: 400
+                        height: 6
+                        color: index % 2 ? "#222" : "white"
+                    }
+                }
+            }
+        }
+    }
+}
