@@ -30,6 +30,11 @@ Item {
     // It flies back there when they shrink back.
     property real viewZoom: 1
     property point viewScroll
+    // True from when the first one has finished growing until they start shrinking back. Showing more of them
+    // meanwhile doesn't change it. The lens (LensItem.qml) is there while it's true.
+    property bool arrived: false
+    // A place near the window's edges where the pointer doesn't bring the edge thumbnails out: the lens
+    property rect quietArea
 
     // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
@@ -108,6 +113,7 @@ Item {
         if (frames.length === 0 || shrinking)
             return
         shrinking = true
+        arrived = false
         for (const frame of resizedFrames)
             workspace.reshape(frame, frame.aspect)
         // The workspace flies back out to its view from before, and each one shrinks to where it's drawn there
@@ -158,6 +164,7 @@ Item {
                 view.resizedFrames = []
                 view.shrinking = false
             } else {
+                view.arrived = true
                 // Grown: follow the window's size from now on
                 view.frames.forEach((frame, i) => {
                     frame.x = Qt.binding(() => view.layout[i].x)
@@ -238,6 +245,7 @@ Item {
         z: 1
         workspace: view.workspace
         frames: view.frames
+        quietArea: view.quietArea
         // Only once they're done growing, and gone as soon as they start shrinking back. Hidden by opacity,
         // not visible, so it keeps following the pointer to tell when it's near the window's edges.
         opacity: !glide.running && !view.shrinking ? 1 : 0

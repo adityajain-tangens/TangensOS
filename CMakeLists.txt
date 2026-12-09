@@ -4,12 +4,20 @@ project(Tangens VERSION 0.1 LANGUAGES CXX OBJCXX)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick Multimedia PdfQuick WebEngineQuick Network)
+find_package(Qt6 REQUIRED COMPONENTS Quick Multimedia PdfQuick WebEngineQuick Network ShaderTools)
 
 qt_standard_project_setup(REQUIRES 6.10)
 
 qt_add_executable(appTangens
     main.cpp
+)
+
+# The shaders, compiled with every build into .qsb files that run on Metal (and Qt's other graphics backends),
+# bundled into the app at qrc:/shaders/. The lens's glass (LensItem.qml).
+qt_add_shaders(appTangens "shaders"
+    PREFIX "/"
+    FILES
+        shaders/glass.frag
 )
 
 # The one web profile all web pages share (WebProfile.qml)
@@ -40,6 +48,7 @@ qt_add_qml_module(appTangens
         WebProfile.qml
         AppSnapshotItem.qml
         TopMostViewItem.qml
+        LensItem.qml
     SOURCES
         WorkspaceModel.h
         WorkspaceModel.cpp

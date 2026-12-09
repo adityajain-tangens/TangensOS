@@ -1,0 +1,122 @@
+#version 440
+
+// The lens's glass (LensItem.qml), drawn pixel by pixel. Like the prototype's (lens/glass.js), the small ball once it's
+// all glass: what's seen in it (map) as through a crystal ball. The middle enlarged, the rest gathered smaller and
+// smaller toward the rim, where it turns over; colours part a little there. Lit by one light at the top left, like
+// every space and button in the prototype: a shadow cast away from it, a clear rim, a glint and the light it gathers.
+// The room around the ball in the item is for its shadow.
+
+// Where this pixel is in the item: (0, 0) at the top left, (1, 1) at the bottom right
+layout(location = 0) in vec2 qt_TexCoord0;
+// Its colour, premultiplied by its opacity, as Qt Quick expects
+layout(location = 0) out vec4 fragColor;
+
+// The values LensItem.qml gives it: Qt's own two first, then each property of the ShaderEffect with the same name
+layout(std140, binding = 0) uniform buf {
+    mat4 qt_Matrix;
+    float qt_Opacity;
+    // The ball's radius, in pixels
+    float radius;
+    // The item's size, in pixels: the ball and the room around it
+    vec2 itemSize;
+    // How much of the picture the ball's radius would cover with no bending, from the picture's middle, as a share of
+    // the picture's size: 0.5 is all of it, 0.25 its middle half
+    float reach;
+    // The workspace's background, seen past the picture's edges
+    vec4 ground;
+    // 1 while the pointer is on it, 0 when it isn't; below 0 while it's pressed. It bends a little differently then.
+    float hover;
+    // How lit it is: its shadow, rim, glint and the light it gathers. 1: all of it. (Later it fades in as it arrives.)
+    float lit;
+};
+
+// What's seen in the glass, as a picture (LensItem.qml map): for now the test card
+layout(binding = 1) uniform sampler2D map;
+
+// The picture at this spot (0..1 each way), or nothing past its edges.
+// It's always read, then dropped when outside, rather than read only inside: the graphics card picks how smooth to
+// read it by comparing neighbouring pixels, and that only works when every pixel reads it.
+vec4 pictureAt(vec2 spot) {
+    vec4 c = texture(map, spot);
+    vec2 within = step(vec2(0.0), spot) * step(spot, vec2(1.0));
+    return c * within.x * within.y;
+}
+
+// A different tiny number for each screen pixel, 0..1: noise that hides steps in smooth shades
+float noise(vec2 at) {
+    return fract(sin(dot(at, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+void main() {
+    // This pixel's place from the ball's middle, in pixels, and how far inside its edge it is (below 0: outside)
+    vec2 p = (qt_TexCoord0 - 0.5) * itemSize;
+    float inside = radius - length(p);
+    // A smooth edge one screen pixel wide, however the screen is scaled: fwidth() is how much `inside` changes
+    // from one screen pixel to the next
+    float edge = clamp(inside / max(fwidth(inside), 1e-4) + 0.5, 0.0, 1.0);
+
+    // Its shadow on the workspace, cast away from the light (down and to the right): dark where the ball meets it,
+    // fading out within a few pixels. The prototype's numbers.
+    float awayFromBall = length(p - vec2(3.4, 4.4)) - radius;
+    float shadow = 0.3 * smoothstep(6.5, -4.5, awayFromBall) * lit;
+    vec3 shadowColor = vec3(0.05, 0.07, 0.1);
+    // Well outside the ball: only its shadow
+    if (inside < -0.75) {
+        fragColor = vec4(shadowColor, 1.0) * shadow * qt_Opacity;
+        return;
+    }
+
+    // How far from the middle, 0 there and 1 at the rim, and the ball's height there
+    float r = length(p) / radius;
+    float rr = min(1.0, r * r), z = sqrt(max(0.0, 1.0 - rr));
+    // As through a ball: each pixel reaches this many times as far as it would with no bending. Under 1 in the middle,
+    // so the middle is enlarged; rising steeply toward the rim, so the rest is gathered there. The prototype's numbers.
+    // On it, the middle is enlarged more and the rim gathers more; pressed, less of both.
+    float ball = mix(0.8, 0.54, hover) + mix(0.62, 1.02, hover) * rr / (z + 0.13);
+    // At the very rim (its outer 5%) it turns over, like a real glass ball's edge
+    float turnOver = smoothstep(0.95, 1.0, r) * 0.75;
+    vec2 reachOut = (p / radius) * reach * ball * (1.0 - 1.55 * turnOver);
+
+    // Colours part at the rim: red is read a little farther out, blue a little farther in, green where it is.
+    // Hardly at all in the middle, a few pixels at the rim.
+    float split = 0.004 + 0.022 * pow(r, 5.0);
+    vec4 g = pictureAt(0.5 + reachOut);
+    vec4 red = pictureAt(0.5 + reachOut * (1.0 + split));
+    vec4 blue = pictureAt(0.5 + reachOut * (1.0 - split));
+    // Each colour over the background, as the picture is premultiplied (its colour already scaled by how opaque it is)
+    vec3 col = vec3(ground.r * (1.0 - red.a) + red.r,
+                    ground.g * (1.0 - g.a) + g.g,
+                    ground.b * (1.0 - blue.a) + blue.b);
+
+    // The light, from the top left. N: which way the ball's surface faces here (out from its middle); facing: how much
+    // that is toward the light (1), or away from it (-1). Then the prototype's light, in its order.
+    vec2 N = p / max(length(p), 1e-4);
+    vec2 L = normalize(vec2(-0.55, -0.83));
+    float facing = dot(N, L), near = max(facing, 0.0), far = max(-facing, 0.0);
+    // What its rim reflects: the room around it, soft, a little brighter on the side toward the light
+    vec3 sky = vec3(0.5, 0.54, 0.6) + 0.12 * facing;
+    // How much it reflects: more and more toward the rim, where it's seen at a glancing angle
+    float reflects = pow(1.0 - z, 2.2);
+    // Through clear glass: a breath of cool tint, darker toward the rim
+    vec3 lightCol = col * vec3(0.925, 0.94, 0.96) * (1.0 - vec3(0.34, 0.3, 0.25) * pow(r, 4.0));
+    // Its body is thicker away from the light: a little shade there near the rim, never on the rim itself
+    lightCol *= 1.0 - 0.16 * smoothstep(0.45, 0.92, r) * smoothstep(0.4, -1.0, facing);
+    // The rim clears: it carries the light round, more on the lit side
+    lightCol = mix(lightCol, sky * 1.12, reflects * mix(0.42, 0.62, near));
+    // The caustic: the light it has gathered, a soft crescent just inside the rim, opposite the light
+    lightCol += (sky * 0.7 + 0.06) * 0.55 * exp(-pow((r - 0.87) / 0.1, 2.0)) * pow(far, 2.0);
+    // The glint, right on the rim toward the light: a thin bright line about 1.7 pixels in
+    float depth = max(inside, 0.0);
+    lightCol += vec3(1.0, 0.995, 0.98) * 0.85 * exp(-pow((depth - 1.7) / 1.25, 2.0)) * pow(near, 1.7);
+    // ... its fainter answer all round, strongest on the far side
+    lightCol += vec3(1.0) * 0.34 * exp(-pow((depth - 1.5) / 1.1, 2.0)) * (0.22 + pow(far, 2.5));
+    // ... and a soft highlight a few pixels in, toward the light
+    lightCol += vec3(1.0) * 0.16 * exp(-pow((depth - 5.5) / 3.2, 2.0)) * pow(near, 2.2);
+    col = mix(col, lightCol, lit);
+    // Half a shade of noise either way, so the smooth shades show no steps
+    col += (noise(gl_FragCoord.xy) - 0.5) / 255.0;
+
+    // The ball inside its edge, its shadow outside it
+    float shadowLeft = shadow * (1.0 - edge);
+    fragColor = vec4(clamp(col, 0.0, 1.0) * edge + shadowColor * shadowLeft, edge + shadowLeft) * qt_Opacity;
+}

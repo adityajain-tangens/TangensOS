@@ -36,6 +36,15 @@ ApplicationWindow {
         id: maximizedView
         anchors.fill: parent
         workspace: workspace
+        // The edge thumbnails stay hidden while the pointer is on the lens
+        quietArea: lens.area
+    }
+
+    // The lens at the bottom left while components are maximized: clicked, back out to the workspace (LensItem.qml)
+    LensItem {
+        id: lens
+        anchors.fill: parent
+        maximizedView: maximizedView
     }
 
     // Undo and redo, in front of everything, even the maximized components (TopMostViewItem.qml)
