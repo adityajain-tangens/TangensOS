@@ -22,16 +22,16 @@ Item {
 
     // glass-tool: begin
     property real orbSize: 38
-    property real contentPaddingX: 0.09
-    property real contentPaddingY: 0.09
+    property real contentPaddingX: 0
+    property real contentPaddingY: 0
     property real contentPaddingHoverX: 0.235
     property real contentPaddingHoverY: 0.235
     property real magnificationX: 1
     property real magnificationY: 1
     property real magnificationHoverX: 1.605
     property real magnificationHoverY: 1.605
-    property real edgeDistortionX: -0.01
-    property real edgeDistortionY: -0.01
+    property real edgeDistortionX: -0.13
+    property real edgeDistortionY: -0.13
     property real edgeDistortionHoverX: 0.39
     property real edgeDistortionHoverY: 0.39
     property real distortionWidthX: 0.58
@@ -43,12 +43,13 @@ Item {
     property real blurAmount: 0
     property color tint: "#ffffff"
     property real tintOpacity: 0
-    property real highlightStrength: 0.3
+    property real highlightStrength: 0
     property real highlightSizeX: 1
     property real highlightSizeY: 1
     property real highlightX: -0.4
     property real highlightY: -0.45
-    property real innerGlow: 0.25
+    property real innerGlow: 0
+    property real rimSheen: 0.35
     property real borderWidth: 0.5
     property color borderColor: "#ffffff"
     property real borderOpacity: 0.23
@@ -189,5 +190,6 @@ Item {
         property real borderOpacity: button.borderOpacity
         property real borderSoftness: button.borderSoftness
         property real innerGlow: button.innerGlow
+        property real rimSheen: button.rimSheen
     }
 }

@@ -46,6 +46,7 @@ ApplicationWindow {
         { group: "Orb glass", name: "highlightX", type: "real", from: -1, to: 1, step: 0.01 },
         { group: "Orb glass", name: "highlightY", type: "real", from: -1, to: 1, step: 0.01 },
         { group: "Orb glass", name: "innerGlow", type: "real", from: 0, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "rimSheen", type: "real", from: 0, to: 1, step: 0.01 },
         { group: "Border", name: "borderWidth", type: "real", from: 0, to: 20, step: 0.5 },
         { group: "Border", name: "borderColor", type: "color" },
         { group: "Border", name: "borderOpacity", type: "real", from: 0, to: 1, step: 0.01 },

@@ -28,6 +28,7 @@ layout(std140, binding = 0) uniform buf {
     float borderOpacity;
     float borderSoftness;   // in pixels
     float innerGlow;
+    float rimSheen;         // light that comes through the ball and lands inside the rim, opposite the shiny spot
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -83,7 +84,12 @@ void main()
     // Light caught inside the rim, and the shiny spot
     float glow = innerGlow * pow(smoothstep(0.6, 1.0, r), 2.0);
     float shine = highlightStrength * (1.0 - smoothstep(0.0, max(highlightSize, 0.001), length(q - highlightPosition * halfSize)));
-    float light = clamp(glow + shine, 0.0, 1.0);
+    // The sheen: a soft crescent just inside the rim, on the side facing away from the shiny spot
+    vec2 away = length(highlightPosition) > 0.001 ? -normalize(highlightPosition) : vec2(0.7071);
+    float facing = max(dot(normalize(p + 1e-5), away), 0.0);
+    float band = smoothstep(0.55, 0.88, r) * (1.0 - 0.6 * smoothstep(0.93, 1.0, r));
+    float sheen = rimSheen * band * facing * facing;
+    float light = clamp(glow + shine + sheen, 0.0, 1.0);
     col = col * (1.0 - light) + vec4(light);
 
     // The border, measured in pixels in from the edge
