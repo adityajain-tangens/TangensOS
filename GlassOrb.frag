@@ -10,18 +10,19 @@ layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
-    float orbSize;          // width and height of the orb, in pixels
+    vec2 orbSize;           // width and height of the orb, in pixels; a pill shape when they differ
     vec2 contentOrigin;     // top-left of the content, in pixels from the orb's top-left
     vec2 contentSize;       // in pixels
-    float magnification;
-    float edgeDistortion;
-    float distortionWidth;
-    float colorFringe;
+    // These come in pairs: x across the orb, y up and down
+    vec2 magnification;
+    vec2 edgeDistortion;
+    vec2 distortionWidth;
+    vec2 colorFringe;
     float blurAmount;       // in pixels
     vec4 tint;
     float tintOpacity;
     float highlightStrength;
-    float highlightSize;
+    vec2 highlightSize;
     vec2 highlightPosition; // -1 to 1 across the orb
     float borderWidth;      // in pixels
     vec4 borderColor;
@@ -55,21 +56,26 @@ vec4 blurred(vec2 orbPixel)
 
 void main()
 {
-    float radius = orbSize * 0.5;
-    vec2 p = (qt_TexCoord0 - 0.5) * 2.0;   // -1 to 1 across the orb
-    float r = length(p);
+    // The orb is a rounded rectangle whose corners are as round as they can be: a circle when square
+    vec2 halfSize = orbSize * 0.5;
+    float radius = min(halfSize.x, halfSize.y);
+    vec2 q = (qt_TexCoord0 - 0.5) * orbSize;   // pixels from the middle
+    vec2 p = q / halfSize;                     // -1 to 1 across the orb
+    // Pixels in from the edge, and how near the edge it is: 0 deep inside, 1 at the edge
+    vec2 a = abs(q) - (halfSize - radius);
+    float fromEdge = radius - length(max(a, 0.0)) - min(max(a.x, a.y), 0.0);
+    float r = clamp(1.0 - fromEdge / radius, 0.0, 1.0);
 
-    // How far into the bending rim this point is: 0 inside, 1 at the edge
-    float e = smoothstep(1.0 - distortionWidth, 1.0, r);
+    // How far into the bending rim this point is, across and up and down: 0 inside, 1 at the edge
+    vec2 e = smoothstep(1.0 - distortionWidth, vec2(1.0), vec2(r));
     // Near the rim the glass looks across less of the content, so it seems stretched outward.
     // A negative edgeDistortion does the opposite: the rim squeezes the content inward.
-    float scale = max(0.02, 1.0 - edgeDistortion * e * e) / magnification;
-    float fringe = colorFringe * e;
+    vec2 scale = max(vec2(0.02), 1.0 - edgeDistortion * e * e) / magnification;
+    vec2 fringe = colorFringe * e;
 
-    vec2 center = vec2(radius);
-    vec4 g = blurred(center + p * scale * radius);
-    float red = blurred(center + p * scale * (1.0 + fringe) * radius).r;
-    float blue = blurred(center + p * scale * (1.0 - fringe) * radius).b;
+    vec4 g = blurred(halfSize + q * scale);
+    float red = blurred(halfSize + q * scale * (1.0 + fringe)).r;
+    float blue = blurred(halfSize + q * scale * (1.0 - fringe)).b;
     vec4 col = vec4(red, g.g, blue, g.a);
 
     // Tint the content only, so empty space stays clear
@@ -77,12 +83,11 @@ void main()
 
     // Light caught inside the rim, and the shiny spot
     float glow = innerGlow * pow(smoothstep(0.6, 1.0, r), 2.0);
-    float shine = highlightStrength * (1.0 - smoothstep(0.0, max(highlightSize, 0.001), length(p - highlightPosition)));
+    float shine = highlightStrength * (1.0 - smoothstep(0.0, 1.0, length((p - highlightPosition) / max(highlightSize, vec2(0.001)))));
     float light = clamp(glow + shine, 0.0, 1.0);
     col = col * (1.0 - light) + vec4(light);
 
     // The border, measured in pixels in from the edge
-    float fromEdge = (1.0 - r) * radius;
     float b = borderOpacity * (1.0 - smoothstep(borderWidth, borderWidth + max(borderSoftness, 0.001), fromEdge));
     if (borderWidth <= 0.0)
         b = 0.0;

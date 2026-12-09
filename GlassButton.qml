@@ -4,8 +4,9 @@ import QtQuick
 // content; it's drawn a little smaller than the orb, and the orb magnifies and bends it (GlassOrb.frag).
 // Where the orb looks past the content, it's see-through. The orb leans toward the mouse.
 //
-// The look is set by the properties between the "glass-tool" lines. Tune them with the glass tool
-// (start the app with --glass-tool), whose Save button rewrites those lines.
+// The look is set by the properties between the "glass-tool" lines. Those ending in X act across the
+// orb and those ending in Y up and down, so a wide button can be tuned differently in each direction.
+// Tune them with the glass tool (start the app with --glass-tool), whose Save button rewrites those lines.
 Item {
     id: button
 
@@ -15,16 +16,22 @@ Item {
 
     // glass-tool: begin
     property real orbSize: 160
-    property real contentPadding: 0.2
-    property real magnification: 1.25
-    property real edgeDistortion: 0.22
-    property real distortionWidth: 0.33
-    property real colorFringe: 0.02
+    property real contentPaddingX: 0.2
+    property real contentPaddingY: 0.2
+    property real magnificationX: 1.25
+    property real magnificationY: 1.25
+    property real edgeDistortionX: 0.22
+    property real edgeDistortionY: 0.22
+    property real distortionWidthX: 0.33
+    property real distortionWidthY: 0.33
+    property real colorFringeX: 0.013
+    property real colorFringeY: 0.013
     property real blurAmount: 0
     property color tint: "#ffffff"
     property real tintOpacity: 0
     property real highlightStrength: 0.35
-    property real highlightSize: 1
+    property real highlightSizeX: 1
+    property real highlightSizeY: 1
     property real highlightX: -0.4
     property real highlightY: -0.45
     property real innerGlow: 0.25
@@ -32,13 +39,15 @@ Item {
     property color borderColor: "#000000"
     property real borderOpacity: 0.85
     property real borderSoftness: 1.5
-    property real mouseFollow: 0.25
+    property real mouseFollowX: 0.25
+    property real mouseFollowY: 0.25
     property real maxMove: 20
     property real followSpeed: 14
     property bool returnOnLeave: true
     property real pressedScale: 0.96
     // glass-tool: end
 
+    // Square by default; give it a different width and height for a pill-shaped orb
     implicitWidth: orbSize
     implicitHeight: orbSize
     scale: tap.pressed ? pressedScale : 1
@@ -59,8 +68,8 @@ Item {
         onTriggered: {
             if (hover.hovered || tap.pressed) {
                 const position = tap.pressed ? tap.point.position : hover.point.position
-                let dx = (position.x - button.width / 2) * button.mouseFollow
-                let dy = (position.y - button.height / 2) * button.mouseFollow
+                let dx = (position.x - button.width / 2) * button.mouseFollowX
+                let dy = (position.y - button.height / 2) * button.mouseFollowY
                 const length = Math.hypot(dx, dy)
                 if (length > button.maxMove) {
                     dx *= button.maxMove / length
@@ -91,9 +100,9 @@ Item {
         id: contentHolder
         x: (button.width - width) / 2
         y: (button.height - height) / 2
-        // contentPadding is a share of the orb's size on each side, so 0.2 leaves 60% for the content
-        width: Math.max(1, button.orbSize * (1 - 2 * button.contentPadding))
-        height: width
+        // The padding is a share of the orb's width (X) or height (Y) on each side, so 0.2 leaves 60% for the content
+        width: Math.max(1, button.width * (1 - 2 * button.contentPaddingX))
+        height: Math.max(1, button.height * (1 - 2 * button.contentPaddingY))
     }
 
     ShaderEffectSource {
@@ -101,8 +110,8 @@ Item {
         sourceItem: contentHolder
         hideSource: true
         // Sharp enough to stay crisp when magnified
-        textureSize: Qt.size(Math.ceil(contentHolder.width * Math.max(1, button.magnification) * Screen.devicePixelRatio),
-                             Math.ceil(contentHolder.height * Math.max(1, button.magnification) * Screen.devicePixelRatio))
+        textureSize: Qt.size(Math.ceil(contentHolder.width * Math.max(1, button.magnificationX) * Screen.devicePixelRatio),
+                             Math.ceil(contentHolder.height * Math.max(1, button.magnificationY) * Screen.devicePixelRatio))
         visible: false
     }
 
@@ -110,23 +119,25 @@ Item {
         id: orb
         x: (button.width - width) / 2 + button.moveX
         y: (button.height - height) / 2 + button.moveY
-        width: button.orbSize
-        height: button.orbSize
+        // Round when the button is square; a pill shape when it's wider or taller
+        width: button.width
+        height: button.height
         fragmentShader: "qrc:/GlassOrb.frag.qsb"
 
         property variant source: contentTexture
-        property real orbSize: button.orbSize
+        property size orbSize: Qt.size(width, height)
         property point contentOrigin: Qt.point(contentHolder.x - x, contentHolder.y - y)
         property size contentSize: Qt.size(contentHolder.width, contentHolder.height)
-        property real magnification: Math.max(0.05, button.magnification)
-        property real edgeDistortion: button.edgeDistortion
-        property real distortionWidth: button.distortionWidth
-        property real colorFringe: button.colorFringe
+        // The settings with an X and a Y go to the shader as pairs
+        property point magnification: Qt.point(Math.max(0.05, button.magnificationX), Math.max(0.05, button.magnificationY))
+        property point edgeDistortion: Qt.point(button.edgeDistortionX, button.edgeDistortionY)
+        property point distortionWidth: Qt.point(button.distortionWidthX, button.distortionWidthY)
+        property point colorFringe: Qt.point(button.colorFringeX, button.colorFringeY)
         property real blurAmount: button.blurAmount
         property color tint: button.tint
         property real tintOpacity: button.tintOpacity
         property real highlightStrength: button.highlightStrength
-        property real highlightSize: button.highlightSize
+        property point highlightSize: Qt.point(button.highlightSizeX, button.highlightSizeY)
         property point highlightPosition: Qt.point(button.highlightX, button.highlightY)
         property real borderWidth: button.borderWidth
         property color borderColor: button.borderColor

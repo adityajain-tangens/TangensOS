@@ -19,16 +19,22 @@ ApplicationWindow {
     // Every setting the tool edits, in the order they're written to GlassButton.qml
     readonly property var settings: [
         { group: "Size", name: "orbSize", type: "real", from: 40, to: 400, step: 1 },
-        { group: "Size", name: "contentPadding", type: "real", from: 0, to: 0.45, step: 0.005 },
-        { group: "Orb glass", name: "magnification", type: "real", from: 0.5, to: 3, step: 0.01 },
-        { group: "Orb glass", name: "edgeDistortion", type: "real", from: -3, to: 1, step: 0.01 },
-        { group: "Orb glass", name: "distortionWidth", type: "real", from: 0.05, to: 1, step: 0.01 },
-        { group: "Orb glass", name: "colorFringe", type: "real", from: 0, to: 0.15, step: 0.001 },
+        { group: "Size", name: "contentPaddingX", pair: "contentPaddingY", type: "real", from: 0, to: 0.45, step: 0.005 },
+        { group: "Size", name: "contentPaddingY", pair: "contentPaddingX", type: "real", from: 0, to: 0.45, step: 0.005 },
+        { group: "Orb glass", name: "magnificationX", pair: "magnificationY", type: "real", from: 0.5, to: 3, step: 0.01 },
+        { group: "Orb glass", name: "magnificationY", pair: "magnificationX", type: "real", from: 0.5, to: 3, step: 0.01 },
+        { group: "Orb glass", name: "edgeDistortionX", pair: "edgeDistortionY", type: "real", from: -3, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "edgeDistortionY", pair: "edgeDistortionX", type: "real", from: -3, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "distortionWidthX", pair: "distortionWidthY", type: "real", from: 0.05, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "distortionWidthY", pair: "distortionWidthX", type: "real", from: 0.05, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "colorFringeX", pair: "colorFringeY", type: "real", from: 0, to: 0.15, step: 0.001 },
+        { group: "Orb glass", name: "colorFringeY", pair: "colorFringeX", type: "real", from: 0, to: 0.15, step: 0.001 },
         { group: "Orb glass", name: "blurAmount", type: "real", from: 0, to: 6, step: 0.1 },
         { group: "Orb glass", name: "tint", type: "color" },
         { group: "Orb glass", name: "tintOpacity", type: "real", from: 0, to: 1, step: 0.01 },
         { group: "Orb glass", name: "highlightStrength", type: "real", from: 0, to: 1, step: 0.01 },
-        { group: "Orb glass", name: "highlightSize", type: "real", from: 0.02, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "highlightSizeX", pair: "highlightSizeY", type: "real", from: 0.02, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "highlightSizeY", pair: "highlightSizeX", type: "real", from: 0.02, to: 1, step: 0.01 },
         { group: "Orb glass", name: "highlightX", type: "real", from: -1, to: 1, step: 0.01 },
         { group: "Orb glass", name: "highlightY", type: "real", from: -1, to: 1, step: 0.01 },
         { group: "Orb glass", name: "innerGlow", type: "real", from: 0, to: 1, step: 0.01 },
@@ -36,7 +42,8 @@ ApplicationWindow {
         { group: "Border", name: "borderColor", type: "color" },
         { group: "Border", name: "borderOpacity", type: "real", from: 0, to: 1, step: 0.01 },
         { group: "Border", name: "borderSoftness", type: "real", from: 0, to: 10, step: 0.1 },
-        { group: "Mouse", name: "mouseFollow", type: "real", from: 0, to: 1, step: 0.01 },
+        { group: "Mouse", name: "mouseFollowX", pair: "mouseFollowY", type: "real", from: 0, to: 1, step: 0.01 },
+        { group: "Mouse", name: "mouseFollowY", pair: "mouseFollowX", type: "real", from: 0, to: 1, step: 0.01 },
         { group: "Mouse", name: "maxMove", type: "real", from: 0, to: 100, step: 1 },
         { group: "Mouse", name: "followSpeed", type: "real", from: 0, to: 40, step: 0.5 },
         { group: "Mouse", name: "returnOnLeave", type: "bool" },
@@ -148,8 +155,9 @@ ApplicationWindow {
             GlassButton {
                 id: glass
                 anchors.centerIn: parent
-                width: orbSize
-                height: orbSize
+                // The preview-only size, when it's on; never saved to GlassButton.qml
+                width: customSize.checked ? previewWidth.value : orbSize
+                height: customSize.checked ? previewHeight.value : orbSize
                 onClicked: clickCount.count++
 
                 Loader {
@@ -206,6 +214,38 @@ ApplicationWindow {
                         width: parent.width
                         spacing: 2
 
+                        // Only for trying the button at other shapes: not part of the code or the saved file
+                        Label {
+                            text: "Preview only (not saved)"
+                            font.bold: true
+                            font.pixelSize: 15
+                            bottomPadding: 4
+                        }
+                        CheckBox {
+                            id: linkXY
+                            text: "Link X and Y (moving one moves both)"
+                            checked: true
+                        }
+                        CheckBox {
+                            id: customSize
+                            text: "Custom width and height"
+                        }
+                        RowLayout {
+                            width: parent.width
+                            enabled: customSize.checked
+                            Label { text: "width"; Layout.preferredWidth: 130 }
+                            Slider { id: previewWidth; Layout.fillWidth: true; from: 40; to: 700; stepSize: 1; value: 320 }
+                            Label { text: previewWidth.value; Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight; font.family: "Menlo" }
+                        }
+                        RowLayout {
+                            width: parent.width
+                            enabled: customSize.checked
+                            Label { text: "height"; Layout.preferredWidth: 130 }
+                            Slider { id: previewHeight; Layout.fillWidth: true; from: 40; to: 700; stepSize: 1; value: 120 }
+                            Label { text: previewHeight.value; Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight; font.family: "Menlo" }
+                        }
+                        Item { width: 1; height: 10 }
+
                         Repeater {
                             model: tool.settings
 
@@ -238,7 +278,12 @@ ApplicationWindow {
                                         stepSize: row.modelData.step ?? 0
                                         value: row.modelData.type === "real" ? glass[row.modelData.name] : 0
                                         onPressedChanged: if (pressed) tool.remember()
-                                        onMoved: glass[row.modelData.name] = value
+                                        onMoved: {
+                                            glass[row.modelData.name] = value
+                                            // Linked: the X and Y of a pair move together
+                                            if (linkXY.checked && row.modelData.pair)
+                                                glass[row.modelData.pair] = value
+                                        }
                                     }
                                     Label {
                                         visible: row.modelData.type === "real"
@@ -343,13 +388,13 @@ ApplicationWindow {
     Component {
         id: trashContent
         Rectangle {
-            radius: width / 2
+            radius: Math.min(width, height) / 2
             color: "#efe9e2"
             Shape {
                 anchors.centerIn: parent
                 width: 24
                 height: 24
-                scale: parent.width * 0.5 / 24
+                scale: Math.min(parent.width, parent.height) * 0.7 / 24
                 preferredRendererType: Shape.CurveRenderer
                 ShapePath {
                     strokeColor: "#ff4b1f"
@@ -371,7 +416,7 @@ ApplicationWindow {
                 anchors.centerIn: parent
                 text: "Search"
                 color: "white"
-                font.pixelSize: parent.width * 0.18
+                font.pixelSize: Math.min(parent.width, parent.height) * 0.3
                 font.bold: true
             }
         }
