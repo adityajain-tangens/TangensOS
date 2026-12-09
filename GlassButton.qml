@@ -4,8 +4,8 @@ import QtQuick
 // content; it's drawn a little smaller than the orb, and the orb magnifies and bends it (GlassOrb.frag).
 // Where the orb looks past the content, it's see-through. The orb leans toward the mouse.
 //
-// The look is set by the properties between the "glass-tool" lines. Those ending in X act across the
-// orb and those ending in Y up and down, so a wide button can be tuned differently in each direction.
+// The look is set by the properties between the "glass-tool" lines. For the ones with an X and a Y,
+// see paddingPixels and the lines after it for how they're combined.
 // Tune them with the glass tool (start the app with --glass-tool), whose Save button rewrites those lines.
 Item {
     id: button
@@ -59,6 +59,17 @@ Item {
     property real targetX: 0
     property real targetY: 0
 
+    // What the X/Y pairs come to. Lengths are worked out in pixels for each direction, and the smaller
+    // is used all round, so a wide button keeps an even gap and an even rim at any size. Strengths use
+    // the smaller of X and Y, so the effect is the same in every direction.
+    readonly property real paddingPixels: Math.min(contentPaddingX * width, contentPaddingY * height)
+    readonly property real distortionWidthPixels: Math.min(distortionWidthX * width / 2, distortionWidthY * height / 2)
+    readonly property real highlightSizePixels: Math.min(highlightSizeX * width / 2, highlightSizeY * height / 2)
+    readonly property real magnification: Math.max(0.05, Math.min(magnificationX, magnificationY))
+    readonly property real edgeDistortion: Math.min(edgeDistortionX, edgeDistortionY)
+    readonly property real colorFringe: Math.min(colorFringeX, colorFringeY)
+    readonly property real mouseFollow: Math.min(mouseFollowX, mouseFollowY)
+
     // Each frame, read where the pointer is and glide the orb toward it. Reading it every frame,
     // rather than waiting for hover events, keeps it moving smoothly; the pointer comes from the
     // TapHandler while pressed, since the HoverHandler stops getting moves then.
@@ -68,8 +79,8 @@ Item {
         onTriggered: {
             if (hover.hovered || tap.pressed) {
                 const position = tap.pressed ? tap.point.position : hover.point.position
-                let dx = (position.x - button.width / 2) * button.mouseFollowX
-                let dy = (position.y - button.height / 2) * button.mouseFollowY
+                let dx = (position.x - button.width / 2) * button.mouseFollow
+                let dy = (position.y - button.height / 2) * button.mouseFollow
                 const length = Math.hypot(dx, dy)
                 if (length > button.maxMove) {
                     dx *= button.maxMove / length
@@ -100,9 +111,9 @@ Item {
         id: contentHolder
         x: (button.width - width) / 2
         y: (button.height - height) / 2
-        // The padding is a share of the orb's width (X) or height (Y) on each side, so 0.2 leaves 60% for the content
-        width: Math.max(1, button.width * (1 - 2 * button.contentPaddingX))
-        height: Math.max(1, button.height * (1 - 2 * button.contentPaddingY))
+        // The same gap on every side (paddingPixels)
+        width: Math.max(1, button.width - 2 * button.paddingPixels)
+        height: Math.max(1, button.height - 2 * button.paddingPixels)
     }
 
     ShaderEffectSource {
@@ -110,8 +121,8 @@ Item {
         sourceItem: contentHolder
         hideSource: true
         // Sharp enough to stay crisp when magnified
-        textureSize: Qt.size(Math.ceil(contentHolder.width * Math.max(1, button.magnificationX) * Screen.devicePixelRatio),
-                             Math.ceil(contentHolder.height * Math.max(1, button.magnificationY) * Screen.devicePixelRatio))
+        textureSize: Qt.size(Math.ceil(contentHolder.width * Math.max(1, button.magnification) * Screen.devicePixelRatio),
+                             Math.ceil(contentHolder.height * Math.max(1, button.magnification) * Screen.devicePixelRatio))
         visible: false
     }
 
@@ -128,16 +139,15 @@ Item {
         property size orbSize: Qt.size(width, height)
         property point contentOrigin: Qt.point(contentHolder.x - x, contentHolder.y - y)
         property size contentSize: Qt.size(contentHolder.width, contentHolder.height)
-        // The settings with an X and a Y go to the shader as pairs
-        property point magnification: Qt.point(Math.max(0.05, button.magnificationX), Math.max(0.05, button.magnificationY))
-        property point edgeDistortion: Qt.point(button.edgeDistortionX, button.edgeDistortionY)
-        property point distortionWidth: Qt.point(button.distortionWidthX, button.distortionWidthY)
-        property point colorFringe: Qt.point(button.colorFringeX, button.colorFringeY)
+        property real magnification: button.magnification
+        property real edgeDistortion: button.edgeDistortion
+        property real distortionWidth: button.distortionWidthPixels
+        property real colorFringe: button.colorFringe
         property real blurAmount: button.blurAmount
         property color tint: button.tint
         property real tintOpacity: button.tintOpacity
         property real highlightStrength: button.highlightStrength
-        property point highlightSize: Qt.point(button.highlightSizeX, button.highlightSizeY)
+        property real highlightSize: button.highlightSizePixels
         property point highlightPosition: Qt.point(button.highlightX, button.highlightY)
         property real borderWidth: button.borderWidth
         property color borderColor: button.borderColor

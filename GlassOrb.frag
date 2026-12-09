@@ -13,16 +13,15 @@ layout(std140, binding = 0) uniform buf {
     vec2 orbSize;           // width and height of the orb, in pixels; a pill shape when they differ
     vec2 contentOrigin;     // top-left of the content, in pixels from the orb's top-left
     vec2 contentSize;       // in pixels
-    // These come in pairs: x across the orb, y up and down
-    vec2 magnification;
-    vec2 edgeDistortion;
-    vec2 distortionWidth;
-    vec2 colorFringe;
+    float magnification;
+    float edgeDistortion;
+    float distortionWidth;  // in pixels in from the edge
+    float colorFringe;
     float blurAmount;       // in pixels
     vec4 tint;
     float tintOpacity;
     float highlightStrength;
-    vec2 highlightSize;
+    float highlightSize;    // in pixels
     vec2 highlightPosition; // -1 to 1 across the orb
     float borderWidth;      // in pixels
     vec4 borderColor;
@@ -66,12 +65,12 @@ void main()
     float fromEdge = radius - length(max(a, 0.0)) - min(max(a.x, a.y), 0.0);
     float r = clamp(1.0 - fromEdge / radius, 0.0, 1.0);
 
-    // How far into the bending rim this point is, across and up and down: 0 inside, 1 at the edge
-    vec2 e = smoothstep(1.0 - distortionWidth, vec2(1.0), vec2(r));
+    // How far into the bending rim this point is: 0 inside, 1 at the edge
+    float e = 1.0 - smoothstep(0.0, max(distortionWidth, 0.001), fromEdge);
     // Near the rim the glass looks across less of the content, so it seems stretched outward.
     // A negative edgeDistortion does the opposite: the rim squeezes the content inward.
-    vec2 scale = max(vec2(0.02), 1.0 - edgeDistortion * e * e) / magnification;
-    vec2 fringe = colorFringe * e;
+    float scale = max(0.02, 1.0 - edgeDistortion * e * e) / magnification;
+    float fringe = colorFringe * e;
 
     vec4 g = blurred(halfSize + q * scale);
     float red = blurred(halfSize + q * scale * (1.0 + fringe)).r;
@@ -83,7 +82,7 @@ void main()
 
     // Light caught inside the rim, and the shiny spot
     float glow = innerGlow * pow(smoothstep(0.6, 1.0, r), 2.0);
-    float shine = highlightStrength * (1.0 - smoothstep(0.0, 1.0, length((p - highlightPosition) / max(highlightSize, vec2(0.001)))));
+    float shine = highlightStrength * (1.0 - smoothstep(0.0, max(highlightSize, 0.001), length(q - highlightPosition * halfSize)));
     float light = clamp(glow + shine, 0.0, 1.0);
     col = col * (1.0 - light) + vec4(light);
 
