@@ -15,7 +15,7 @@ Item {
 
     // glass-tool: begin
     property real orbSize: 160
-    property real contentPadding: 32
+    property real contentPadding: 0.2
     property real magnification: 1.25
     property real edgeDistortion: 0.22
     property real distortionWidth: 0.33
@@ -91,7 +91,8 @@ Item {
         id: contentHolder
         x: (button.width - width) / 2
         y: (button.height - height) / 2
-        width: Math.max(1, button.orbSize - 2 * button.contentPadding)
+        // contentPadding is a share of the orb's size on each side, so 0.2 leaves 60% for the content
+        width: Math.max(1, button.orbSize * (1 - 2 * button.contentPadding))
         height: width
     }
 

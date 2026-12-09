@@ -19,7 +19,7 @@ ApplicationWindow {
     // Every setting the tool edits, in the order they're written to GlassButton.qml
     readonly property var settings: [
         { group: "Size", name: "orbSize", type: "real", from: 40, to: 400, step: 1 },
-        { group: "Size", name: "contentPadding", type: "real", from: 0, to: 100, step: 1 },
+        { group: "Size", name: "contentPadding", type: "real", from: 0, to: 0.45, step: 0.005 },
         { group: "Orb glass", name: "magnification", type: "real", from: 0.5, to: 3, step: 0.01 },
         { group: "Orb glass", name: "edgeDistortion", type: "real", from: -3, to: 1, step: 0.01 },
         { group: "Orb glass", name: "distortionWidth", type: "real", from: 0.05, to: 1, step: 0.01 },
