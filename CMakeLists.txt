@@ -93,11 +93,23 @@ target_link_libraries(appTangens
 
 # Signs the app after every build with the same certificate (an "Apple Development" one, from Xcode), so macOS sees
 # every build as the same app and keeps its Screen Recording and Accessibility permissions. Without it, each build has
-# a different fingerprint and macOS asks again. Its full name, as there are two on this Mac. Changing it means
-# allowing the permissions once more.
-set(TANGENS_SIGN_IDENTITY "Apple Development: aditya.jain@tangensinc.com (SDM5Q6JHR9)")
-add_custom_command(TARGET appTangens POST_BUILD
-    COMMAND codesign --force --sign "${TANGENS_SIGN_IDENTITY}" "$<TARGET_BUNDLE_DIR:appTangens>"
-    COMMENT "Signing appTangens.app with ${TANGENS_SIGN_IDENTITY}"
-    VERBATIM
-)
+# a different fingerprint and macOS asks again. Changing it means allowing the permissions once more.
+# Each developer uses their own: set TANGENS_SIGN_IDENTITY (in the build's CMake settings, or as an environment
+# variable) to its full name or its hash from `security find-identity -v -p codesigning`. Left empty, the first
+# "Apple Development" one on this Mac is used, and with none, the app isn't signed.
+set(TANGENS_SIGN_IDENTITY "$ENV{TANGENS_SIGN_IDENTITY}" CACHE STRING "Certificate the app is signed with after each build")
+set(sign_identity "${TANGENS_SIGN_IDENTITY}")
+if(sign_identity STREQUAL "")
+    execute_process(COMMAND security find-identity -v -p codesigning OUTPUT_VARIABLE identities ERROR_QUIET)
+    string(REGEX MATCH "\"(Apple Development: [^\"]+)\"" found "${identities}")
+    set(sign_identity "${CMAKE_MATCH_1}")
+endif()
+if(sign_identity STREQUAL "")
+    message(WARNING "No Apple Development certificate found: the app isn't signed, so macOS will ask for its permissions after each build")
+else()
+    add_custom_command(TARGET appTangens POST_BUILD
+        COMMAND codesign --force --sign "${sign_identity}" "$<TARGET_BUNDLE_DIR:appTangens>"
+        COMMENT "Signing appTangens.app with ${sign_identity}"
+        VERBATIM
+    )
+endif()
