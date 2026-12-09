@@ -21,7 +21,7 @@ ApplicationWindow {
         { group: "Size", name: "orbSize", type: "real", from: 40, to: 400, step: 1 },
         { group: "Size", name: "contentPadding", type: "real", from: 0, to: 100, step: 1 },
         { group: "Orb glass", name: "magnification", type: "real", from: 0.5, to: 3, step: 0.01 },
-        { group: "Orb glass", name: "edgeDistortion", type: "real", from: 0, to: 3, step: 0.01 },
+        { group: "Orb glass", name: "edgeDistortion", type: "real", from: -3, to: 1, step: 0.01 },
         { group: "Orb glass", name: "distortionWidth", type: "real", from: 0.05, to: 1, step: 0.01 },
         { group: "Orb glass", name: "colorFringe", type: "real", from: 0, to: 0.15, step: 0.001 },
         { group: "Orb glass", name: "blurAmount", type: "real", from: 0, to: 6, step: 0.1 },

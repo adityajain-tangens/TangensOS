@@ -1,7 +1,7 @@
 #version 440
 
 // Draws the glass orb of GlassButton.qml: the button's content, seen through a ball of glass.
-// The middle is magnified, the rim squeezes and bends it, and the colours split slightly near the edge.
+// The middle is magnified, the rim stretches and bends it outward, and the colours split slightly near the edge.
 // Wherever the bending looks past the content, it's see-through, so what's behind the button shows.
 
 layout(location = 0) in vec2 qt_TexCoord0;
@@ -61,8 +61,9 @@ void main()
 
     // How far into the bending rim this point is: 0 inside, 1 at the edge
     float e = smoothstep(1.0 - distortionWidth, 1.0, r);
-    // Near the rim the glass looks across more of the content, so it seems squeezed
-    float scale = (1.0 + edgeDistortion * e * e * 2.0) / magnification;
+    // Near the rim the glass looks across less of the content, so it seems stretched outward.
+    // A negative edgeDistortion does the opposite: the rim squeezes the content inward.
+    float scale = max(0.02, 1.0 - edgeDistortion * e * e) / magnification;
     float fringe = colorFringe * e;
 
     vec2 center = vec2(radius);

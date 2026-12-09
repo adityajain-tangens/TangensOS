@@ -15,21 +15,21 @@ Item {
 
     // glass-tool: begin
     property real orbSize: 160
-    property real contentPadding: 24
+    property real contentPadding: 32
     property real magnification: 1.25
-    property real edgeDistortion: 0.6
-    property real distortionWidth: 0.45
+    property real edgeDistortion: 0.22
+    property real distortionWidth: 0.33
     property real colorFringe: 0.02
     property real blurAmount: 0
     property color tint: "#ffffff"
     property real tintOpacity: 0
     property real highlightStrength: 0.35
-    property real highlightSize: 0.3
+    property real highlightSize: 1
     property real highlightX: -0.4
     property real highlightY: -0.45
     property real innerGlow: 0.25
     property real borderWidth: 3
-    property color borderColor: "#1d4fd8"
+    property color borderColor: "#000000"
     property real borderOpacity: 0.85
     property real borderSoftness: 1.5
     property real mouseFollow: 0.25
