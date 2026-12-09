@@ -164,7 +164,7 @@ ApplicationWindow {
 
                 Loader {
                     anchors.fill: parent
-                    sourceComponent: [trashContent, labelContent, stripesContent][contentChoice.currentIndex]
+                    sourceComponent: [closeContent, labelContent, stripesContent][contentChoice.currentIndex]
                 }
             }
 
@@ -190,7 +190,7 @@ ApplicationWindow {
                 }
                 ComboBox {
                     id: contentChoice
-                    model: ["Trash icon", "Text label", "Stripes"]
+                    model: ["X icon", "Text label", "Stripes"]
                     implicitContentWidthPolicy: ComboBox.WidestText
                 }
             }
@@ -388,26 +388,8 @@ ApplicationWindow {
 
     // Content to try the orb on
     Component {
-        id: trashContent
-        Rectangle {
-            radius: Math.min(width, height) / 2
-            color: "#ff4b1f"
-            Shape {
-                anchors.centerIn: parent
-                width: 24
-                height: 24
-                scale: Math.min(parent.width, parent.height) * 0.7 / 24
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    strokeColor: "white"
-                    strokeWidth: 1.8
-                    fillColor: "transparent"
-                    capStyle: ShapePath.RoundCap
-                    joinStyle: ShapePath.RoundJoin
-                    PathSvg { path: "M3 6h18 M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6 M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2 M10 11v6 M14 11v6" }
-                }
-            }
-        }
+        id: closeContent
+        CloseIcon {}
     }
     Component {
         id: labelContent

@@ -41,6 +41,7 @@ qt_add_qml_module(appTangens
         AppSnapshotItem.qml
         TopMostViewItem.qml
         GlassButton.qml
+        CloseIcon.qml
         GlassTool.qml
     SOURCES
         WorkspaceModel.h

@@ -39,15 +39,13 @@ Rectangle {
 
     // True while it's being dragged
     readonly property bool dragging: grab.active
-    // True while it's being moved by its top bar while maximized
-    readonly property bool moving: barGrab.active
     // Where the pointer is in the window while it's dragged
     readonly property point dragPoint: grab.centroid.scenePosition
 
     // Sent while a corner is dragged: which corner, and how far the pointer has moved on screen since it was pressed
     signal resizeStarted()
     signal resizeMoved(bool atLeft, bool atTop, point moved)
-    // Sent when the X button at the top is clicked
+    // Sent to delete it. Nothing in the frame sends it now that the top bar is gone; Workspace.qml handles it.
     signal closeClicked()
     // Sent when it's clicked anywhere else, without dragging
     signal clicked()
@@ -72,11 +70,11 @@ Rectangle {
                            area.height + content.anchors.topMargin + content.anchors.bottomMargin))
     }
 
-    // How much wider and taller the frame is than what's inside: its top bar and margins
+    // How much wider and taller the frame is than what's inside: its margins
     readonly property size chrome: Qt.size(content.anchors.leftMargin + content.anchors.rightMargin,
                                            content.anchors.topMargin + content.anchors.bottomMargin)
     // The shape (width divided by height) of what's inside. Shapes are kept by this, not by the whole
-    // frame's: the top bar takes a bigger share of a small frame than of a big one.
+    // frame's: the margins take a bigger share of a small frame than of a big one.
     readonly property real contentAspect: (width - chrome.width) / (height - chrome.height)
 
     // Sent when it's right-clicked to ask the AI about what's inside, with where it was clicked in the window.
@@ -110,7 +108,6 @@ Rectangle {
         }
 
         // Taking the focus closes an empty "Start typing..." field (EmptySpacePromptItem).
-        // The X button's own tap reaches here too, so that one isn't a click.
         // Held still for half a second: solo. That's not a click, so it doesn't maximize it.
         TapHandler {
             enabled: !frame.maximized
@@ -121,26 +118,8 @@ Rectangle {
             onPressedChanged: if (!pressed) Qt.callLater(() => { if (!frame.dragging) frame.solo = false })
             onTapped: {
                 frame.forceActiveFocus()
-                if (!closeHover.hovered)
-                    frame.clicked()
+                frame.clicked()
             }
-        }
-    }
-
-    // While maximized, its top bar moves it around the window, kept inside it. Only here, not on the
-    // workspace's model: it doesn't change where it goes back to.
-    Item {
-        width: parent.width
-        height: 36
-
-        DragHandler {
-            id: barGrab
-            enabled: frame.maximized
-            target: frame
-            xAxis.minimum: 0
-            xAxis.maximum: frame.parent.width - frame.width
-            yAxis.minimum: 0
-            yAxis.maximum: frame.parent.height - frame.height
         }
     }
 
@@ -149,7 +128,6 @@ Rectangle {
         id: content
         anchors.fill: parent
         anchors.margins: 8
-        anchors.topMargin: 36
         source: frame.item === "" ? "" : frame.item + ".qml"
         // Turned off, so it gets no clicks, typing, hovering or scrolling: a web page can't be used.
         // Items whose files can be dragged out, like GridItem, stay on so their files can be dragged.
@@ -190,7 +168,6 @@ Rectangle {
         visible: frame.item === ""
         anchors.fill: parent
         anchors.margins: 8
-        anchors.topMargin: 36
         radius: 8
         color: Qt.hsla((frame.index * 0.17) % 1, 0.5, 0.85, 1)
     }
@@ -208,34 +185,6 @@ Rectangle {
                     if (found.around || found.image)
                         frame.askAbout(found, scenePosition)
                 })
-        }
-    }
-
-    // Its place on the workspace, to check the layout
-    Text {
-        x: 12
-        y: 10
-        text: frame.area.x + ", " + frame.area.y + "  ·  " + frame.area.width + " × " + frame.area.height
-        color: "#555"
-        font.pixelSize: 13
-    }
-
-    // The X button at the top right: deletes this component
-    Text {
-        visible: !frame.maximized
-        anchors.right: parent.right
-        anchors.rightMargin: 12
-        y: 18 - height / 2
-        text: "✕"
-        color: closeHover.hovered ? "#222" : "#888"
-        font.pixelSize: 14
-
-        HoverHandler {
-            id: closeHover
-            cursorShape: Qt.PointingHandCursor
-        }
-        TapHandler {
-            onTapped: frame.closeClicked()
         }
     }
 

@@ -10,12 +10,13 @@ import QtQuick
 Item {
     id: button
 
-    // The bottom layer: whatever is put inside the button. Make it fill its parent.
+    // The bottom layer: any item put inside the button, like CloseIcon. It's made to fill the space
+    // inside the padding, so it needs no size of its own.
     default property alias content: contentHolder.data
     signal clicked()
 
     // glass-tool: begin
-    property real orbSize: 60
+    property real orbSize: 38
     property real contentPaddingX: 0.235
     property real contentPaddingY: 0.235
     property real magnificationX: 1.5
@@ -29,15 +30,15 @@ Item {
     property real blurAmount: 0
     property color tint: "#ffffff"
     property real tintOpacity: 0
-    property real highlightStrength: 0.35
+    property real highlightStrength: 0.3
     property real highlightSizeX: 1
     property real highlightSizeY: 1
     property real highlightX: -0.4
     property real highlightY: -0.45
     property real innerGlow: 0.25
-    property real borderWidth: 3
-    property color borderColor: "#000000"
-    property real borderOpacity: 0.85
+    property real borderWidth: 0.5
+    property color borderColor: "#ffffff"
+    property real borderOpacity: 0.23
     property real borderSoftness: 1.5
     property real mouseFollowX: 0.25
     property real mouseFollowY: 0.25
@@ -120,6 +121,7 @@ Item {
         // The same gap on every side (paddingPixels)
         width: Math.max(1, button.width - 2 * button.paddingPixels)
         height: Math.max(1, button.height - 2 * button.paddingPixels)
+        onChildrenChanged: { for (const child of children) child.anchors.fill = contentHolder }
     }
 
     ShaderEffectSource {
