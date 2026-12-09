@@ -15,15 +15,15 @@ Item {
     signal clicked()
 
     // glass-tool: begin
-    property real orbSize: 160
-    property real contentPaddingX: 0.2
-    property real contentPaddingY: 0.2
-    property real magnificationX: 1.25
-    property real magnificationY: 1.25
-    property real edgeDistortionX: 0.22
-    property real edgeDistortionY: 0.22
-    property real distortionWidthX: 0.33
-    property real distortionWidthY: 0.33
+    property real orbSize: 60
+    property real contentPaddingX: 0.235
+    property real contentPaddingY: 0.235
+    property real magnificationX: 1.5
+    property real magnificationY: 1.5
+    property real edgeDistortionX: 0.39
+    property real edgeDistortionY: 0.39
+    property real distortionWidthX: 0.58
+    property real distortionWidthY: 0.58
     property real colorFringeX: 0.013
     property real colorFringeY: 0.013
     property real blurAmount: 0
@@ -45,6 +45,8 @@ Item {
     property real followSpeed: 14
     property bool returnOnLeave: true
     property real pressedScale: 0.96
+    property real hoverScale: 1.2
+    property real contentHoverScale: 1.07
     // glass-tool: end
 
     // Square by default; give it a different width and height for a pill-shaped orb
@@ -69,6 +71,10 @@ Item {
     readonly property real edgeDistortion: Math.min(edgeDistortionX, edgeDistortionY)
     readonly property real colorFringe: Math.min(colorFringeX, colorFringeY)
     readonly property real mouseFollow: Math.min(mouseFollowX, mouseFollowY)
+
+    // 0 to 1 as the mouse comes over it, for the hover growth
+    property real hoverAmount: hover.hovered ? 1 : 0
+    Behavior on hoverAmount { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
     // Each frame, read where the pointer is and glide the orb toward it. Reading it every frame,
     // rather than waiting for hover events, keeps it moving smoothly; the pointer comes from the
@@ -133,13 +139,17 @@ Item {
         // Round when the button is square; a pill shape when it's wider or taller
         width: button.width
         height: button.height
+        // Grows by hoverScale while the mouse is over it
+        scale: 1 + (button.hoverScale - 1) * button.hoverAmount
         fragmentShader: "qrc:/GlassOrb.frag.qsb"
 
         property variant source: contentTexture
         property size orbSize: Qt.size(width, height)
         property point contentOrigin: Qt.point(contentHolder.x - x, contentHolder.y - y)
         property size contentSize: Qt.size(contentHolder.width, contentHolder.height)
-        property real magnification: button.magnification
+        // Growing the orb would grow the content inside it just as much; this makes the content grow
+        // by contentHoverScale instead
+        property real magnification: button.magnification * (1 + (button.contentHoverScale - 1) * button.hoverAmount) / scale
         property real edgeDistortion: button.edgeDistortion
         property real distortionWidth: button.distortionWidthPixels
         property real colorFringe: button.colorFringe
