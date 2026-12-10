@@ -47,6 +47,10 @@ Flickable {
     property point zoomSpot
     property point zoomSpotInWindow
 
+    // Everything in the workspace at full size (zoomLayer, below), for the lens (LensItem.qml) to take a picture of.
+    // The zoom is its own scale, which a picture of it leaves out.
+    readonly property Item contentLayer: zoomLayer
+
     // How far the space reaches at full size: before (0, 0) on the left and top, and after it on the right and bottom.
     // The spare space past the components on every side. Before (0, 0), it's negative when the first components
     // are far enough after it.
@@ -633,6 +637,11 @@ Flickable {
         id: zoomLayer
         scale: workspace.zoom
         transformOrigin: Item.TopLeft
+        // Reaching to the far edges of the space, from (0, 0). Nothing in it depends on this: everything in it is placed
+        // by its own position, and the zoom is from the top left. It's only so the lens (LensItem.qml) can take a
+        // picture of it: Qt takes none of an item with no size.
+        width: Math.max(1, workspace.areaX + workspace.areaWidth)
+        height: Math.max(1, workspace.areaY + workspace.areaHeight)
 
         // The background, drawn behind everything: the prototype's cool light grey (style.css --base)
         Rectangle {

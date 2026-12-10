@@ -45,6 +45,7 @@ ApplicationWindow {
         id: lens
         anchors.fill: parent
         maximizedView: maximizedView
+        workspace: workspace
     }
 
     // Undo and redo, in front of everything, even the maximized components (TopMostViewItem.qml)

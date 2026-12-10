@@ -3,15 +3,16 @@ import QtQuick
 // The lens: a small glass ball at the bottom left of the window, like the prototype's (its lens/ folder).
 // It's there while components are maximized (MaximizedViewItem), once the first one has finished growing, and gone
 // as soon as they start shrinking back. Clicking it goes back out to the workspace, like clicking outside them.
-// It's drawn by its own shader (shaders/lens.frag): a test card (testCard) seen as through a lit crystal ball.
-// Later the whole workspace takes the test card's place, and the ball grows into a large sphere when the pointer
-// rests on it.
+// It's drawn by its own shader (shaders/lens.frag): the whole workspace (capture) seen as through a lit crystal ball.
+// Later the ball grows into a large sphere when the pointer rests on it.
 // It fills the window, like TopMostViewItem. Where it has nothing, clicks go through to what's underneath.
 Item {
     id: lens
 
     // The maximized components it goes back out from
     required property MaximizedViewItem maximizedView
+    // The workspace it shows
+    required property Workspace workspace
 
     // The glass ball's size and place, like the prototype's (config.js GLASS): 82 pixels across,
     // 24 pixels in from the left, its middle 48 pixels above the bottom
@@ -26,6 +27,15 @@ Item {
     // True while it's shown: once the first one has grown, and while there's still one maximized (deleting the last
     // one with its X button leaves none)
     readonly property bool shown: maximizedView.arrived && maximizedView.frames.length > 0
+    // Each time it comes, a new picture of the workspace
+    onShownChanged: if (shown) capture.scheduleUpdate()
+
+    // The part of the workspace it takes a picture of, at full size: the area around all its components, with some
+    // background past them on every side
+    readonly property rect mapArea: {
+        const b = workspace.components.bounds, margin = 120
+        return Qt.rect(b.x - margin, b.y - margin, b.width + 2 * margin, b.height + 2 * margin)
+    }
 
     // The ball, with its shadow room around it. Only the ball itself takes the pointer (containmentMask).
     Item {
@@ -55,13 +65,15 @@ Item {
             property real radius: lens.radius
             // The item's size, in pixels
             property size itemSize: Qt.size(width, height)
-            // What's seen through it: the test card, as a picture
-            property var map: cardPicture
-            // How much of the picture the ball's radius would cover with no bending, from its middle, as a share of its
-            // size: its middle 80%. The bend enlarges the middle of that and gathers the rest of the card, and a little
-            // background past it, toward the rim (about twice as far out there). Later: the part of the workspace you'd
-            // go back out to.
-            property real reach: 0.4
+            // What's seen through it: the picture of the workspace, and where on the workspace that is, at full size
+            property var map: capture
+            property rect mapRect: lens.mapArea
+            // Where the ball looks, on the workspace at full size: the spot at its middle, and how far from it its rim would
+            // reach with no bending. The bend enlarges the middle of that and gathers what's farther out toward the rim
+            // (about twice as far there). For now the middle of the components, its rim at 40% of the picture's longer
+            // side, so it shows them all. Later: the part of the workspace you'd go back out to.
+            property point viewCenter: Qt.point(lens.mapArea.x + lens.mapArea.width / 2, lens.mapArea.y + lens.mapArea.height / 2)
+            property real viewRadius: 0.4 * Math.max(lens.mapArea.width, lens.mapArea.height)
             // The workspace's background (Workspace.qml), seen past the picture's edges
             property color ground: "#ebeef0"
             // 1 while the pointer is on it, below 0 while it's pressed. For now always 0: not on it.
@@ -81,124 +93,52 @@ Item {
         }
     }
 
-    // For now, what's seen in the glass: a test card that shows how the glass bends and blurs what's in it. A fine
-    // grid, a few cards with titles like a small workspace, and a different mark in each corner, so it's easy to tell
-    // it isn't flipped or cut off. Never shown in the window itself: it's only there to be taken a picture of
-    // (cardPicture). Later, the workspace drawn small takes its place.
+    // What's seen in the glass: a picture of the whole workspace, the area around all its components, as it is at full
+    // size (its zoom left out). Taken each time the lens comes (shown), as nothing on the workspace can change while
+    // components are maximized; the maximized ones are out of it, so their places are empty. The workspace itself
+    // stays as it is: it's only drawn once more, into the picture.
+    // Shown in the window too, flat at the top left with a frame round it, while showCapture is on: to check what it took.
     Rectangle {
-        id: testCard
-        width: 1024
-        height: 1024
-        // The workspace's background (Workspace.qml)
-        color: "#ebeef0"
-
-        // The grid: a line every 64 pixels each way
-        Repeater {
-            model: 15
-            Rectangle {
-                required property int index
-                x: (index + 1) * 64 - 1
-                width: 2
-                height: testCard.height
-                color: "#c3cad1"
-            }
-        }
-        Repeater {
-            model: 15
-            Rectangle {
-                required property int index
-                y: (index + 1) * 64 - 1
-                width: testCard.width
-                height: 2
-                color: "#c3cad1"
-            }
-        }
-
-        // Cards like components, each with a coloured top bar and a title
-        Repeater {
-            model: [
-                { x: 200, y: 180, w: 260, h: 200, color: "#5b5bd6", title: "Notes" },
-                { x: 520, y: 150, w: 300, h: 240, color: "#e5484d", title: "Maps" },
-                { x: 160, y: 440, w: 220, h: 300, color: "#30a46c", title: "Photos" },
-                { x: 430, y: 450, w: 400, h: 160, color: "#f76b15", title: "Research" },
-                { x: 430, y: 660, w: 180, h: 180, color: "#0090ff", title: "PDF" },
-                { x: 650, y: 660, w: 200, h: 200, color: "#8e4ec6", title: "Claude" }
-            ]
-            Rectangle {
-                id: card
-                required property var modelData
-                x: modelData.x
-                y: modelData.y
-                width: modelData.w
-                height: modelData.h
-                radius: 18
-                // The prototype's card colour, like ComponentFrame
-                color: "#f5f7f9"
-                border.color: "#d5dbe1"
-                border.width: 2
-
-                Rectangle {
-                    width: parent.width
-                    height: 44
-                    radius: 18
-                    color: card.modelData.color
-                    // Square bottom corners, under the rounded top ones
-                    Rectangle {
-                        y: parent.height - 18
-                        width: parent.width
-                        height: 18
-                        color: card.modelData.color
-                    }
-                }
-                Text {
-                    x: 16
-                    y: 6
-                    text: card.modelData.title
-                    color: "white"
-                    font.pixelSize: 26
-                    font.weight: Font.DemiBold
-                }
-            }
-        }
-
-        // A different mark in each corner: top left, top right, bottom left, bottom right
-        Repeater {
-            model: [
-                { x: 24, y: 24, color: "#e5484d", label: "TL" },
-                { x: 1024 - 24 - 110, y: 24, color: "#30a46c", label: "TR" },
-                { x: 24, y: 1024 - 24 - 110, color: "#0090ff", label: "BL" },
-                { x: 1024 - 24 - 110, y: 1024 - 24 - 110, color: "#f76b15", label: "BR" }
-            ]
-            Rectangle {
-                id: mark
-                required property var modelData
-                x: modelData.x
-                y: modelData.y
-                width: 110
-                height: 110
-                radius: 55
-                color: modelData.color
-                Text {
-                    anchors.centerIn: parent
-                    text: mark.modelData.label
-                    color: "white"
-                    font.pixelSize: 40
-                    font.weight: Font.Bold
-                }
-            }
-        }
+        visible: lens.showCapture
+        x: capture.x - 4
+        y: capture.y - 4
+        width: capture.width + 8
+        height: capture.height + 8
+        color: "white"
+        border.color: "#e5484d"
+        border.width: 2
     }
-
-    // A picture of the test card, for the glass to show. Taken once: the card never changes. Hides the card itself,
-    // so it's never drawn in the window. Smaller copies of it are kept too (mipmap), so it stays smooth and doesn't
-    // shimmer when it's squeezed into the small ball.
     ShaderEffectSource {
-        id: cardPicture
-        sourceItem: testCard
-        hideSource: true
+        id: capture
+        sourceItem: lens.workspace.contentLayer
+        // Where on the workspace, at full size, and at most 1536 pixels across or down, keeping its shape.
+        // Smaller copies of it are kept too (mipmap), so it stays smooth and doesn't shimmer squeezed into the ball.
+        sourceRect: lens.mapArea
+        textureSize: {
+            const k = 1536 / Math.max(1, lens.mapArea.width, lens.mapArea.height)
+            return Qt.size(Math.max(1, Math.round(lens.mapArea.width * k)), Math.max(1, Math.round(lens.mapArea.height * k)))
+        }
+        hideSource: false
         live: false
         mipmap: true
-        visible: false
-        Component.onCompleted: scheduleUpdate()
+        visible: lens.showCapture
+        x: 16
+        y: 16
+        width: 420
+        height: width * lens.mapArea.height / Math.max(1, lens.mapArea.width)
+    }
+
+    // To check the picture: Cmd+Shift+L shows it flat at the top left of the window, and hides it again.
+    // Only while the lens is being built; it goes once the workspace in the ball is done.
+    property bool showCapture: false
+    Shortcut {
+        sequence: "Ctrl+Shift+L"
+        // Even while a web page or a note has the keys
+        context: Qt.ApplicationShortcut
+        onActivated: {
+            lens.showCapture = !lens.showCapture
+            if (lens.showCapture)
+                capture.scheduleUpdate()
+        }
     }
 }
