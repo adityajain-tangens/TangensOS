@@ -119,6 +119,8 @@ Item {
         mouseFollowY: 0.02
         maxMove: 6
         followSpeed: 14
+        outsideReach: 0
+        outsideFollowSpeed: 4
         returnOnLeave: true
         pressedScale: 1
         hoverScale: 1

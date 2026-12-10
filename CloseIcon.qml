@@ -1,20 +1,18 @@
 import QtQuick
 import QtQuick.Shapes
 
-// A dark red X on a red circle: the content of the X buttons (a GlassButton) that delete components.
-// While the mouse is over it, the colours swap: a white X on a red circle.
+// A red X on a pale red circle: the content of the X buttons (a GlassButton) that delete components.
+// While the mouse is over it, both get a little deeper.
 GlassContent {
     id: icon
 
     property bool hovered: false
     function orbHovered(hovered: bool) { icon.hovered = hovered }
 
-    readonly property color red: "#fe382a"
-
     Rectangle {
         anchors.fill: parent
         radius: Math.min(width, height) / 2
-        color: icon.hovered ? icon.red : "#f92419"
+        color: icon.hovered ? Qt.rgba(0.949, 0.722, 0.686, 1) : Qt.rgba(0.949, 0.828, 0.812, 1)
         Behavior on color { ColorAnimation { duration: 150 } }
     }
 
@@ -25,7 +23,7 @@ GlassContent {
         scale: Math.min(parent.width, parent.height) * 0.72 / 24
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
-            strokeColor: icon.hovered ? "white" : "#730905"
+            strokeColor: icon.hovered ? Qt.rgba(0.765, 0.224, 0.169, 1) : Qt.rgba(0.828, 0.294, 0.235, 1)
             Behavior on strokeColor { ColorAnimation { duration: 150 } }
             strokeWidth: 3.5
             fillColor: "transparent"

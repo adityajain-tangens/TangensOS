@@ -86,6 +86,8 @@ ApplicationWindow {
         { group: "Mouse", name: "mouseFollowY", pair: "mouseFollowX", type: "real", from: 0, to: 1, step: 0.01 },
         { group: "Mouse", name: "maxMove", type: "real", from: 0, to: 100, step: 1 },
         { group: "Mouse", name: "followSpeed", type: "real", from: 0, to: 40, step: 0.5 },
+        { group: "Mouse", name: "outsideReach", type: "real", from: 0, to: 300, step: 1 },
+        { group: "Mouse", name: "outsideFollowSpeed", type: "real", from: 0, to: 40, step: 0.5 },
         { group: "Mouse", name: "returnOnLeave", type: "bool" },
         { group: "Mouse", name: "pressedScale", type: "real", from: 0.8, to: 1, step: 0.01 },
         { group: "Mouse", name: "hoverScale", type: "real", from: 1, to: 1.6, step: 0.01 }

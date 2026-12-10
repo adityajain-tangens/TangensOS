@@ -24,22 +24,22 @@ Item {
     property real orbSize: 38
     property real contentPaddingX: 0
     property real contentPaddingY: 0
-    property real contentPaddingHoverX: 0.19
-    property real contentPaddingHoverY: 0.19
+    property real contentPaddingHoverX: 0
+    property real contentPaddingHoverY: 0
     property real magnificationX: 1
     property real magnificationY: 1
-    property real magnificationHoverX: 1.23
-    property real magnificationHoverY: 1.23
-    property real edgeDistortionX: -0.13
-    property real edgeDistortionY: -0.13
-    property real edgeDistortionHoverX: 0.43
-    property real edgeDistortionHoverY: 0.43
+    property real magnificationHoverX: 0.9
+    property real magnificationHoverY: 0.9
+    property real edgeDistortionX: 0.1
+    property real edgeDistortionY: 0.1
+    property real edgeDistortionHoverX: 0.25
+    property real edgeDistortionHoverY: 0.25
     property real distortionWidthX: 0.58
     property real distortionWidthY: 0.58
-    property real distortionWidthHoverX: 0.58
-    property real distortionWidthHoverY: 0.58
-    property real colorFringeX: 0.036
-    property real colorFringeY: 0.036
+    property real distortionWidthHoverX: 0.4
+    property real distortionWidthHoverY: 0.4
+    property real colorFringeX: 0.03
+    property real colorFringeY: 0.03
     property real blurAmount: 0
     property color tint: "#ffffff"
     property real tintOpacity: 0
@@ -49,10 +49,10 @@ Item {
     property real highlightX: -0.4
     property real highlightY: -0.45
     property real innerGlow: 0
-    property real rimSheen: 0.35
+    property real rimSheen: 1
     property real borderWidth: 0.5
     property color borderColor: "#000000"
-    property real borderOpacity: 0.23
+    property real borderOpacity: 0.15
     property real borderSoftness: 1.5
     property color shadowColor: "#000000"
     property real shadowOpacity: 0
@@ -71,10 +71,12 @@ Item {
     property real rightGlintInset: 2.5
     property real rightGlintX: 0
     property real rightGlintY: 24
-    property real mouseFollowX: 0.25
-    property real mouseFollowY: 0.25
-    property real maxMove: 20
+    property real mouseFollowX: 0.6
+    property real mouseFollowY: 0.6
+    property real maxMove: 72
     property real followSpeed: 14
+    property real outsideReach: 60
+    property real outsideFollowSpeed: 1.5
     property bool returnOnLeave: true
     property real pressedScale: 0.96
     property real hoverScale: 1.2
@@ -102,6 +104,35 @@ Item {
     implicitHeight: orbSize
     scale: tap.pressed ? pressedScale : 1
     Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+
+    // The orb also leans toward the mouse while it's outside pointerRect but no more than outsideReach pixels from
+    // its edge, gliding there at outsideFollowSpeed (slower than followSpeed). The pull grows as the mouse comes
+    // closer: barely any at outsideReach, up to the same lean as inside at the button's edge (outsideAmount).
+    // It only moves while the mouse does: when the mouse stops, the orb stops where it is.
+    // An outsideReach of 0 turns this off.
+    // True while the mouse is there. Looked up a few times a second (MousePosition), as a HoverHandler that
+    // reached that far would take the hovering from the ones under it.
+    property bool mouseNear: false
+    // Where the mouse was last frame while outside, to tell whether it's moving
+    property point lastOutsideMouse
+    Timer {
+        interval: 50
+        repeat: true
+        running: button.visible && button.outsideReach > 0
+        onTriggered: button.mouseNear = !hover.hovered && button.outsideAmount(button.mouseInZone()) > 0
+        onRunningChanged: if (!running) button.mouseNear = false
+    }
+    // For a point outside pointerZone (in its coordinates): 1 at its edge, down to 0 at outsideReach from it and past
+    function outsideAmount(p) {
+        const dx = Math.max(-p.x, 0, p.x - pointerZone.width)
+        const dy = Math.max(-p.y, 0, p.y - pointerZone.height)
+        return Math.max(0, 1 - Math.hypot(dx, dy) / button.outsideReach)
+    }
+    // Where the mouse is, in pointerZone's coordinates, from anywhere on the screen
+    function mouseInZone() {
+        const p = MousePosition.position()
+        return pointerZone.mapFromGlobal(p.x, p.y)
+    }
 
     // How far the orb has moved toward the mouse, in pixels, and where it's heading
     property real moveX: 0
@@ -136,16 +167,18 @@ Item {
     property real hoverAmount: isHovered ? 1 : 0
     Behavior on hoverAmount { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
-    // Each frame, read where the pointer is and glide the orb toward it. Reading it every frame,
+    // Each frame, read where the pointer is and glide the orb toward it (also while mouseNear). Reading it every frame,
     // rather than waiting for hover events, keeps it moving smoothly; the pointer comes from the
     // TapHandler while pressed, since the HoverHandler stops getting moves then.
     FrameAnimation {
-        running: hover.hovered || tap.pressed || Math.abs(button.moveX - button.targetX) > 0.05
+        running: hover.hovered || tap.pressed || button.mouseNear || Math.abs(button.moveX - button.targetX) > 0.05
                  || Math.abs(button.moveY - button.targetY) > 0.05
         onTriggered: {
-            if (hover.hovered || tap.pressed) {
+            const inside = hover.hovered || tap.pressed
+            if (inside || button.mouseNear) {
                 const area = pointerZone
-                const position = area.mapFromItem(null, tap.pressed ? tap.point.scenePosition : hover.point.scenePosition)
+                const position = inside ? area.mapFromItem(null, tap.pressed ? tap.point.scenePosition : hover.point.scenePosition)
+                                        : button.mouseInZone()
                 let dx = (position.x - area.width / 2) * button.mouseFollow
                 let dy = (position.y - area.height / 2) * button.mouseFollow
                 const length = Math.hypot(dx, dy)
@@ -153,14 +186,29 @@ Item {
                     dx *= button.maxMove / length
                     dy *= button.maxMove / length
                 }
+                // Outside, the same lean, less the farther the mouse is (outsideAmount)
+                if (!inside) {
+                    const amount = button.outsideAmount(position)
+                    dx *= amount
+                    dy *= amount
+                }
                 button.targetX = dx
                 button.targetY = dy
             } else if (button.returnOnLeave) {
                 button.targetX = 0
                 button.targetY = 0
             }
-            // The same glide at any frame rate; followSpeed 0 means it jumps straight there
-            const step = button.followSpeed <= 0 ? 1 : 1 - Math.exp(-frameTime * button.followSpeed)
+            // Outside, the orb stops when the mouse does
+            if (!inside && button.mouseNear) {
+                const mouse = button.mouseInZone()
+                const still = mouse.x === button.lastOutsideMouse.x && mouse.y === button.lastOutsideMouse.y
+                button.lastOutsideMouse = mouse
+                if (still)
+                    return
+            }
+            // The same glide at any frame rate; a speed of 0 means it jumps straight there
+            const speed = !inside && button.mouseNear ? button.outsideFollowSpeed : button.followSpeed
+            const step = speed <= 0 ? 1 : 1 - Math.exp(-frameTime * speed)
             button.moveX += (button.targetX - button.moveX) * step
             button.moveY += (button.targetY - button.moveY) * step
         }

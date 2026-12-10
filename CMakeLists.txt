@@ -70,6 +70,7 @@ qt_add_qml_module(appTangens
         AIClient.cpp
         GlassToolFile.h
         GlassToolFile.cpp
+        MousePosition.h
 )
 
 # The glass orb of GlassButton.qml, compiled to qrc:/GlassOrb.frag.qsb. Named apart from the shaders above:
