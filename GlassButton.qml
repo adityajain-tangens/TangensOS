@@ -63,6 +63,18 @@ Item {
     property real hoverScale: 1.2
     // glass-tool: end
 
+    // For a tab shape instead of a round one: a rectangle with a tab on top at the left this size, and its corners
+    // this round (ExpandedNavigationContainerItem). 0 wide for the round one.
+    property real tabWidth: 0
+    property real tabHeight: 0
+    property real cornerRadius: 0
+    // Where the mouse is watched, for hovering, leaning and clicking: the whole button, or a part of it, like the tab.
+    // The orb leans toward the mouse from this one's middle.
+    property Item pointerArea: button
+    // How far the content reaches past the button's edges, in pixels, on every side. The orb's shape cuts it off,
+    // so this much of it is only seen as the orb leans, instead of empty space. 0 keeps it inside the padding.
+    property real contentOverflow: 0
+
     // Square by default; give it a different width and height for a pill-shaped orb
     implicitWidth: orbSize
     implicitHeight: orbSize
@@ -110,9 +122,10 @@ Item {
                  || Math.abs(button.moveY - button.targetY) > 0.05
         onTriggered: {
             if (hover.hovered || tap.pressed) {
-                const position = tap.pressed ? tap.point.position : hover.point.position
-                let dx = (position.x - button.width / 2) * button.mouseFollow
-                let dy = (position.y - button.height / 2) * button.mouseFollow
+                const area = button.pointerArea
+                const position = area.mapFromItem(null, tap.pressed ? tap.point.scenePosition : hover.point.scenePosition)
+                let dx = (position.x - area.width / 2) * button.mouseFollow
+                let dy = (position.y - area.height / 2) * button.mouseFollow
                 const length = Math.hypot(dx, dy)
                 if (length > button.maxMove) {
                     dx *= button.maxMove / length
@@ -133,9 +146,11 @@ Item {
 
     HoverHandler {
         id: hover
+        parent: button.pointerArea
     }
     TapHandler {
         id: tap
+        parent: button.pointerArea
         onTapped: button.clicked()
     }
 
@@ -143,9 +158,9 @@ Item {
         id: contentHolder
         x: (button.width - width) / 2
         y: (button.height - height) / 2
-        // The same gap on every side (paddingPixels)
-        width: Math.max(1, button.width - 2 * button.paddingPixels)
-        height: Math.max(1, button.height - 2 * button.paddingPixels)
+        // The same gap on every side (paddingPixels), or reaching past the edges (contentOverflow)
+        width: Math.max(1, button.width - 2 * (button.paddingPixels - button.contentOverflow))
+        height: Math.max(1, button.height - 2 * (button.paddingPixels - button.contentOverflow))
     }
 
     ShaderEffectSource {
@@ -191,5 +206,7 @@ Item {
         property real borderSoftness: button.borderSoftness
         property real innerGlow: button.innerGlow
         property real rimSheen: button.rimSheen
+        property size tabSize: Qt.size(button.tabWidth, button.tabHeight)
+        property real cornerRadius: button.cornerRadius
     }
 }

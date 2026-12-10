@@ -6,18 +6,32 @@ import QtQuick.Layouts
 import QtQuick.Dialogs
 import QtQuick.Shapes
 
-// A tool for tuning the look of GlassButton.qml. Opens instead of Tangens when the app is started
-// with --glass-tool. It starts from the settings saved in GlassButton.qml, shows a live button,
-// and can copy the settings as QML or write them back into GlassButton.qml.
+// A tool for tuning the look of GlassButton.qml and of the glass tab of ExpandedNavigationContainerItem.qml,
+// one on each tab. Opens instead of Tangens when the app is started with --glass-tool. It starts from the
+// settings saved in the file, shows them live, and can copy the settings as QML or write them back into the file.
 ApplicationWindow {
     id: tool
     width: 1280
     height: 820
     visible: true
-    title: "Glass button tool"
+    title: "Glass tool"
 
-    // Every setting the tool edits, in the order they're written to GlassButton.qml
-    readonly property var settings: [
+    // The tab that's showing: 0 for the glass button, 1 for the navigation container
+    readonly property int page: tabs.currentIndex
+    // Undo and redo are for one tab at a time
+    onPageChanged: {
+        undoStack = []
+        redoStack = []
+    }
+    // What the settings are read from and changed on
+    readonly property GlassButton target: page === 0 ? glass : navigation.glass
+    // The file they're saved to
+    readonly property string fileName: page === 0 ? "GlassButton.qml" : "ExpandedNavigationContainerItem.qml"
+    // The settings of this tab
+    readonly property var settings: page === 0 ? buttonSettings : barSettings
+
+    // Every setting of the glass button, in the order they're written to GlassButton.qml
+    readonly property var buttonSettings: [
         { group: "Size", name: "orbSize", type: "real", from: 20, to: 400, step: 1 },
         { group: "Size", name: "contentPaddingX", pair: "contentPaddingY", type: "real", from: 0, to: 0.45, step: 0.005 },
         { group: "Size", name: "contentPaddingY", pair: "contentPaddingX", type: "real", from: 0, to: 0.45, step: 0.005 },
@@ -60,8 +74,18 @@ ApplicationWindow {
         { group: "Mouse", name: "hoverScale", type: "real", from: 1, to: 1.6, step: 0.01 }
     ]
 
+    // Every setting of the navigation container's glass, in the order they're written to
+    // ExpandedNavigationContainerItem.qml. Its size comes from the container, so it has no orbSize. The ones
+    // marked `declare` are its own, written there as new properties; the rest are GlassButton's, written as plain assignments.
+    readonly property var barSettings: [
+        { group: "Tab", name: "tabPadding", declare: true, type: "real", from: 0, to: 60, step: 1 },
+        { group: "Tab", name: "minTabWidth", declare: true, type: "real", from: 40, to: 600, step: 1 },
+        { group: "Tab", name: "barColor", declare: true, type: "color" },
+        { group: "Tab", name: "cornerRadius", type: "real", from: 0, to: 40, step: 0.5 }
+    ].concat(buttonSettings.filter(setting => setting.name !== "orbSize"))
+
     function valueText(setting) {
-        const value = glass[setting.name]
+        const value = target[setting.name]
         if (setting.type === "color")
             return '"' + value.toString() + '"'
         if (setting.type === "bool")
@@ -69,11 +93,19 @@ ApplicationWindow {
         return String(Number(value.toFixed(3)))
     }
 
-    // The lines that go between the glass-tool markers in GlassButton.qml
+    // The lines that go between the glass-tool markers in the file: in GlassButton.qml they declare the
+    // properties, and in ExpandedNavigationContainerItem.qml they're set on the bar's GlassButton
     function code() {
         let text = ""
-        for (const setting of settings)
-            text += "    property " + setting.type + " " + setting.name + ": " + valueText(setting) + "\n"
+        for (const setting of settings) {
+            if (page === 0)
+                text += "    property " + setting.type + " " + setting.name + ": "
+            else if (setting.declare)
+                text += "        property " + setting.type + " " + setting.name + ": "
+            else
+                text += "        " + setting.name + ": "
+            text += valueText(setting) + "\n"
+        }
         return text
     }
 
@@ -84,14 +116,14 @@ ApplicationWindow {
     function snapshot() {
         let values = {}
         for (const setting of settings) {
-            const value = glass[setting.name]
+            const value = target[setting.name]
             values[setting.name] = setting.type === "color" ? value.toString() : value
         }
         return values
     }
     function restore(values) {
         for (const name in values)
-            glass[name] = values[name]
+            target[name] = values[name]
     }
     // Call just before changing a setting
     function remember() {
@@ -120,6 +152,12 @@ ApplicationWindow {
     Shortcut {
         sequences: [StandardKey.Redo]
         onActivated: tool.redo()
+    }
+
+    header: TabBar {
+        id: tabs
+        TabButton { text: "Glass button" }
+        TabButton { text: "Navigation bar" }
     }
 
     RowLayout {
@@ -164,6 +202,7 @@ ApplicationWindow {
 
             GlassButton {
                 id: glass
+                visible: tool.page === 0
                 anchors.centerIn: parent
                 // The preview-only size, when it's on; never saved to GlassButton.qml
                 width: customSize.checked ? previewWidth.value : orbSize
@@ -186,8 +225,64 @@ ApplicationWindow {
                 }
             }
 
+            // The navigation container: a stand-in for a maximized component, with the glass tab behind it and
+            // the X button above it, placed as MaximizedViewItem places them
+            Item {
+                id: stand
+                visible: tool.page === 1
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: closeSpace / 2
+                // The preview-only size, when it's on
+                width: customSize.checked ? previewWidth.value : 640
+                height: customSize.checked ? previewHeight.value : 400
+                readonly property real closeSpace: close.width + 10
+
+                ExpandedNavigationContainerItem {
+                    id: navigation
+                    y: -stand.closeSpace
+                    width: stand.width
+                    height: stand.height + stand.closeSpace
+                    topSpace: stand.closeSpace
+
+                    // Stand-ins for the items that will go on the tab
+                    Rectangle {
+                        width: 22
+                        height: 22
+                        radius: 5
+                        color: "#40000000"
+                    }
+                    Label {
+                        text: "Sample component"
+                        font.pixelSize: 16
+                        font.bold: true
+                        color: "#202020"
+                    }
+                }
+
+                // The component, in front of the glass
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 12
+                    color: "#2a62d6"
+                }
+
+                GlassButton {
+                    id: close
+                    x: stand.width - width
+                    y: -stand.closeSpace
+                    CloseIcon {}
+                }
+            }
+
+            Binding {
+                target: tool.target
+                property: "previewHovered"
+                value: showHovered.checked
+            }
+
             Label {
                 id: clickCount
+                visible: tool.page === 0
                 property int count: 0
                 anchors.bottom: parent.bottom
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -208,6 +303,7 @@ ApplicationWindow {
                 }
                 ComboBox {
                     id: contentChoice
+                    visible: tool.page === 0
                     model: ["X icon", "Text label", "Stripes"]
                     implicitContentWidthPolicy: ComboBox.WidestText
                 }
@@ -247,12 +343,12 @@ ApplicationWindow {
                             checked: true
                         }
                         CheckBox {
+                            id: showHovered
                             text: "Show as hovered (to tune the Hover values)"
-                            onToggled: glass.previewHovered = checked
                         }
                         CheckBox {
                             id: customSize
-                            text: "Custom width and height"
+                            text: tool.page === 0 ? "Custom width and height" : "Custom component width and height"
                         }
                         RowLayout {
                             width: parent.width
@@ -300,13 +396,13 @@ ApplicationWindow {
                                         from: row.modelData.from ?? 0
                                         to: row.modelData.to ?? 1
                                         stepSize: row.modelData.step ?? 0
-                                        value: row.modelData.type === "real" ? glass[row.modelData.name] : 0
+                                        value: row.modelData.type === "real" ? tool.target[row.modelData.name] : 0
                                         onPressedChanged: if (pressed) tool.remember()
                                         onMoved: {
-                                            glass[row.modelData.name] = value
+                                            tool.target[row.modelData.name] = value
                                             // Linked: the X and Y of a pair move together
                                             if (linkXY.checked && row.modelData.pair)
-                                                glass[row.modelData.pair] = value
+                                                tool.target[row.modelData.pair] = value
                                         }
                                     }
                                     Label {
@@ -318,10 +414,10 @@ ApplicationWindow {
                                     }
                                     CheckBox {
                                         visible: row.modelData.type === "bool"
-                                        checked: row.modelData.type === "bool" && glass[row.modelData.name]
+                                        checked: row.modelData.type === "bool" && tool.target[row.modelData.name]
                                         onToggled: {
                                             tool.remember()
-                                            glass[row.modelData.name] = checked
+                                            tool.target[row.modelData.name] = checked
                                         }
                                     }
                                     Rectangle {
@@ -330,11 +426,11 @@ ApplicationWindow {
                                         height: 22
                                         radius: 4
                                         border.color: "#888"
-                                        color: row.modelData.type === "color" ? glass[row.modelData.name] : "transparent"
+                                        color: row.modelData.type === "color" ? tool.target[row.modelData.name] : "transparent"
                                         TapHandler {
                                             onTapped: {
                                                 colorDialog.settingName = row.modelData.name
-                                                colorDialog.selectedColor = glass[row.modelData.name]
+                                                colorDialog.selectedColor = tool.target[row.modelData.name]
                                                 colorDialog.open()
                                             }
                                         }
@@ -347,7 +443,7 @@ ApplicationWindow {
                 }
 
                 Label {
-                    text: "Code for GlassButton.qml"
+                    text: "Code for " + tool.fileName
                     font.bold: true
                 }
                 ScrollView {
@@ -383,7 +479,7 @@ ApplicationWindow {
                     Button {
                         text: "Save to file"
                         onClicked: {
-                            const error = GlassToolFile.save(tool.code())
+                            const error = GlassToolFile.save(tool.fileName, tool.code())
                             status.text = error || "Saved. Rebuild to see it in Tangens."
                         }
                     }
@@ -404,7 +500,7 @@ ApplicationWindow {
         options: ColorDialog.ShowAlphaChannel
         onAccepted: {
             tool.remember()
-            glass[settingName] = selectedColor
+            tool.target[settingName] = selectedColor
         }
     }
 

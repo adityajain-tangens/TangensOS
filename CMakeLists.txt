@@ -52,6 +52,7 @@ qt_add_qml_module(appTangens
         CloseIcon.qml
         GlassContent.qml
         GlassTool.qml
+        ExpandedNavigationContainerItem.qml
         LensItem.qml
     SOURCES
         WorkspaceModel.h
@@ -68,15 +69,16 @@ qt_add_qml_module(appTangens
         GlassToolFile.cpp
 )
 
-# The glass orb of GlassButton.qml, compiled to qrc:/GlassOrb.frag.qsb
-qt_add_shaders(appTangens "shaders"
+# The glass orb of GlassButton.qml, compiled to qrc:/GlassOrb.frag.qsb. Named apart from the shaders above:
+# with the same name, the app kept an old copy of it after it changed.
+qt_add_shaders(appTangens "glass_orb_shaders"
     PREFIX "/"
     FILES GlassOrb.frag
 )
 
-# Where the glass tool (GlassTool.qml) saves its settings
+# The source folder, where the glass tool (GlassTool.qml) saves its settings
 target_compile_definitions(appTangens PRIVATE
-    GLASS_BUTTON_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/GlassButton.qml")
+    SOURCE_FOLDER="${CMAKE_CURRENT_SOURCE_DIR}")
 
 # AppWindows.mm lists the open apps and takes pictures of their windows
 set_source_files_properties(AppWindows.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)

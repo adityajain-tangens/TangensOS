@@ -1,6 +1,7 @@
 #version 440
 
 // Draws the glass orb of GlassButton.qml: the button's content, seen through a ball of glass.
+// Given a tab size, it's instead a rectangle with a tab on top at the left, like ExpandedNavigationContainerItem's.
 // The middle is magnified, the rim stretches and bends it outward, and the colours split slightly near the edge.
 // Wherever the bending looks past the content, it's see-through, so what's behind the button shows.
 
@@ -29,6 +30,8 @@ layout(std140, binding = 0) uniform buf {
     float borderSoftness;   // in pixels
     float innerGlow;
     float rimSheen;         // light that comes through the ball and lands inside the rim, opposite the shiny spot
+    vec2 tabSize;           // in pixels; 0 wide for the plain rounded orb
+    float cornerRadius;     // in pixels, for the tab shape: its corners, and the curve where the tab meets the rest
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -40,6 +43,13 @@ vec4 content(vec2 orbPixel)
     if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)
         return vec4(0.0);
     return texture(source, uv);
+}
+
+// How far a point is outside a rounded box, in pixels; negative inside
+float roundedBox(vec2 point, vec2 topLeft, vec2 size, float radius)
+{
+    vec2 d = abs(point - topLeft - size * 0.5) - size * 0.5 + radius;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - radius;
 }
 
 vec4 blurred(vec2 orbPixel)
@@ -61,9 +71,23 @@ void main()
     float radius = min(halfSize.x, halfSize.y);
     vec2 q = (qt_TexCoord0 - 0.5) * orbSize;   // pixels from the middle
     vec2 p = q / halfSize;                     // -1 to 1 across the orb
-    // Pixels in from the edge, and how near the edge it is: 0 deep inside, 1 at the edge
+    // Pixels in from the edge
     vec2 a = abs(q) - (halfSize - radius);
     float fromEdge = radius - length(max(a, 0.0)) - min(max(a.x, a.y), 0.0);
+    if (tabSize.x > 0.0) {
+        // The tab shape: the body below the tab, the tab (reaching down into the body, so its bottom corners are
+        // hidden), and the inward curve where the tab's right side meets the body's top. Each piece reaches into
+        // the ones next to it, so where they meet isn't taken for an edge (it would get the border).
+        vec2 point = qt_TexCoord0 * orbSize;
+        float c = max(cornerRadius, 0.5);
+        float body = roundedBox(point, vec2(0.0, tabSize.y), vec2(orbSize.x, orbSize.y - tabSize.y), c);
+        float tab = roundedBox(point, vec2(0.0), vec2(tabSize.x, tabSize.y + 2.0 * c), c);
+        float curve = max(roundedBox(point, vec2(tabSize.x - c, tabSize.y - c), vec2(2.0 * c, 2.0 * c), 0.0),
+                          c - length(point - vec2(tabSize.x + c, tabSize.y - c)));
+        fromEdge = -min(min(body, tab), curve);
+        radius = c;
+    }
+    // How near the edge it is: 0 deep inside, 1 at the edge
     float r = clamp(1.0 - fromEdge / radius, 0.0, 1.0);
 
     // How far into the bending rim this point is: 0 inside, 1 at the edge

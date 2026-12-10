@@ -204,6 +204,25 @@ Item {
         }
     }
 
+    // For each shown component: the glass tab behind it, over it and the space above it, its tab at the top
+    // left, its top level with the X button's. Behind the components, in front of the click catcher below.
+    // Shown once they've grown.
+    Repeater {
+        model: view.frames
+        ExpandedNavigationContainerItem {
+            required property ComponentFrame modelData
+            z: -1
+            x: modelData.x
+            y: modelData.y - view.closeSpace
+            width: modelData.width
+            height: modelData.height + view.closeSpace
+            topSpace: view.closeSpace
+            opacity: !glide.running && !view.shrinking ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+            visible: opacity > 0
+        }
+    }
+
     // For each shown component: resizing it by a corner.
     // A resized one's corner follows the pointer and the opposite one stays put, never smaller than on the
     // workspace's minimum, nor past the window's edges.
@@ -295,8 +314,10 @@ Item {
         onTapped: (component, from) => view.show(component, from)
     }
 
-    // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile
+    // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile.
+    // Behind everything else here.
     Item {
+        z: -2
         anchors.fill: parent
         visible: view.frames.length > 0
 
