@@ -68,6 +68,23 @@ Item {
         borderColor: "#000000"
         borderOpacity: 0.23
         borderSoftness: 1.5
+        shadowColor: "#000000"
+        shadowOpacity: 0.08
+        shadowSize: 38.5
+        shadowOffsetX: 0
+        shadowOffsetY: 2
+        leftGlintStrength: 1
+        leftGlintLength: 22
+        leftGlintWidth: 3.2
+        leftGlintInset: 8.5
+        leftGlintX: 6
+        leftGlintY: 6
+        rightGlintStrength: 1
+        rightGlintLength: 19
+        rightGlintWidth: 2.8
+        rightGlintInset: 6
+        rightGlintX: 0
+        rightGlintY: 24
         mouseFollowX: 0.02
         mouseFollowY: 0.02
         maxMove: 6

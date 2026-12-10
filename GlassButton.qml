@@ -54,6 +54,23 @@ Item {
     property color borderColor: "#000000"
     property real borderOpacity: 0.23
     property real borderSoftness: 1.5
+    property color shadowColor: "#000000"
+    property real shadowOpacity: 0
+    property real shadowSize: 8
+    property real shadowOffsetX: 0
+    property real shadowOffsetY: 2
+    property real leftGlintStrength: 0
+    property real leftGlintLength: 18
+    property real leftGlintWidth: 2
+    property real leftGlintInset: 2.5
+    property real leftGlintX: 6
+    property real leftGlintY: 6
+    property real rightGlintStrength: 0
+    property real rightGlintLength: 14
+    property real rightGlintWidth: 2
+    property real rightGlintInset: 2.5
+    property real rightGlintX: 0
+    property real rightGlintY: 24
     property real mouseFollowX: 0.25
     property real mouseFollowY: 0.25
     property real maxMove: 20
@@ -204,6 +221,20 @@ Item {
         property color borderColor: button.borderColor
         property real borderOpacity: button.borderOpacity
         property real borderSoftness: button.borderSoftness
+        property color shadowColor: button.shadowColor
+        property real shadowOpacity: button.shadowOpacity
+        property real shadowSize: button.shadowSize
+        property point shadowOffset: Qt.point(button.shadowOffsetX, button.shadowOffsetY)
+        property real leftGlintStrength: button.leftGlintStrength
+        property real leftGlintLength: button.leftGlintLength
+        property real leftGlintWidth: button.leftGlintWidth
+        property real leftGlintInset: button.leftGlintInset
+        property point leftGlintPosition: Qt.point(button.leftGlintX, button.leftGlintY)
+        property real rightGlintStrength: button.rightGlintStrength
+        property real rightGlintLength: button.rightGlintLength
+        property real rightGlintWidth: button.rightGlintWidth
+        property real rightGlintInset: button.rightGlintInset
+        property point rightGlintPosition: Qt.point(button.rightGlintX, button.rightGlintY)
         property real innerGlow: button.innerGlow
         property real rimSheen: button.rimSheen
         property size tabSize: Qt.size(button.tabWidth, button.tabHeight)
