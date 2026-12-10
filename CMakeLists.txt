@@ -12,12 +12,16 @@ qt_add_executable(appTangens
     main.cpp
 )
 
-# The shaders, compiled with every build into .qsb files that run on Metal (and Qt's other graphics backends),
-# bundled into the app at qrc:/shaders/. The lens's glass (LensItem.qml).
+# The shaders, compiled with every build into .qsb files that run on Metal (and Qt's other graphics backends) and
+# bundled into the app, each at qrc:/ followed by its path here plus .qsb. All of them in this one list: a second
+# qt_add_shaders with the same name would clash.
+#   shaders/lens.frag: the lens's glass (LensItem.qml), at qrc:/shaders/lens.frag.qsb
+#   GlassOrb.frag: the glass orb of GlassButton.qml, at qrc:/GlassOrb.frag.qsb
 qt_add_shaders(appTangens "shaders"
     PREFIX "/"
     FILES
-        shaders/glass.frag
+        shaders/lens.frag
+        GlassOrb.frag
 )
 
 # The one web profile all web pages share (WebProfile.qml)
@@ -66,12 +70,6 @@ qt_add_qml_module(appTangens
         AIClient.cpp
         GlassToolFile.h
         GlassToolFile.cpp
-)
-
-# The glass orb of GlassButton.qml, compiled to qrc:/GlassOrb.frag.qsb
-qt_add_shaders(appTangens "shaders"
-    PREFIX "/"
-    FILES GlassOrb.frag
 )
 
 # Where the glass tool (GlassTool.qml) saves its settings

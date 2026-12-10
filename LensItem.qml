@@ -3,7 +3,7 @@ import QtQuick
 // The lens: a small glass ball at the bottom left of the window, like the prototype's (its lens/ folder).
 // It's there while components are maximized (MaximizedViewItem), once the first one has finished growing, and gone
 // as soon as they start shrinking back. Clicking it goes back out to the workspace, like clicking outside them.
-// It's drawn by its own shader (shaders/glass.frag): a test card (testCard) seen as through a lit crystal ball.
+// It's drawn by its own shader (shaders/lens.frag): a test card (testCard) seen as through a lit crystal ball.
 // Later the whole workspace takes the test card's place, and the ball grows into a large sphere when the pointer
 // rests on it.
 // It fills the window, like TopMostViewItem. Where it has nothing, clicks go through to what's underneath.
@@ -23,8 +23,9 @@ Item {
     // pointer is on it.
     readonly property rect area: Qt.rect(center.x - radius, center.y - radius, radius * 2, radius * 2)
 
-    // True while it's shown
-    readonly property bool shown: maximizedView.arrived
+    // True while it's shown: once the first one has grown, and while there's still one maximized (deleting the last
+    // one with its X button leaves none)
+    readonly property bool shown: maximizedView.arrived && maximizedView.frames.length > 0
 
     // The ball, with its shadow room around it. Only the ball itself takes the pointer (containmentMask).
     Item {
@@ -45,11 +46,11 @@ Item {
             }
         }
 
-        // The glass, drawn pixel by pixel by shaders/glass.frag, over the whole item: the ball, and the room around it
+        // The glass, drawn pixel by pixel by shaders/lens.frag, over the whole item: the ball, and the room around it
         // for its shadow. Each property here reaches the shader as the value with the same name.
         ShaderEffect {
             anchors.fill: parent
-            fragmentShader: "qrc:/shaders/glass.frag.qsb"
+            fragmentShader: "qrc:/shaders/lens.frag.qsb"
             // The ball's radius, in pixels
             property real radius: lens.radius
             // The item's size, in pixels
