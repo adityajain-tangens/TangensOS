@@ -28,16 +28,18 @@ Item {
     property real contentPaddingHoverY: 0
     property real magnificationX: 1
     property real magnificationY: 1
-    property real magnificationHoverX: 0.95
-    property real magnificationHoverY: 0.95
-    property real edgeDistortionX: 0.36
-    property real edgeDistortionY: 0.36
-    property real edgeDistortionHoverX: 0.8
-    property real edgeDistortionHoverY: 0.8
+    property real magnificationHoverX: 0.75
+    property real magnificationHoverY: 0.75
+    property real edgeDistortionX: 0.3
+    property real edgeDistortionY: 0.3
+    property real edgeDistortionHoverX: 0.5
+    property real edgeDistortionHoverY: 0.5
     property real distortionWidthX: 0.58
     property real distortionWidthY: 0.58
     property real distortionWidthHoverX: 0.4
     property real distortionWidthHoverY: 0.4
+    property real centerBulge: 0
+    property real centerBulgeHover: 0.3
     property real colorFringeX: 0.03
     property real colorFringeY: 0.03
     property real blurAmount: 0
@@ -155,6 +157,7 @@ Item {
     readonly property real edgeDistortion: Math.min(hovered(edgeDistortionX, edgeDistortionHoverX),
                                                     hovered(edgeDistortionY, edgeDistortionHoverY))
     readonly property real colorFringe: Math.min(colorFringeX, colorFringeY)
+    readonly property real centerBulgeAmount: hovered(centerBulge, centerBulgeHover)
     readonly property real mouseFollow: Math.min(mouseFollowX, mouseFollowY)
 
     // True to show it as hovered without the mouse over it, like the glass tool does to tune the Hover values
@@ -269,6 +272,7 @@ Item {
         // content's size is set by magnification alone
         property real magnification: button.magnification / scale
         property real edgeDistortion: button.edgeDistortion
+        property real centerBulge: button.centerBulgeAmount
         property real distortionWidth: button.distortionWidthPixels
         property real colorFringe: button.colorFringe
         property real blurAmount: button.blurAmount

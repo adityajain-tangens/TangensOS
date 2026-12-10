@@ -82,6 +82,8 @@ Item {
         distortionWidthY: 0.58
         distortionWidthHoverX: 0.58
         distortionWidthHoverY: 0.58
+        centerBulge: 0
+        centerBulgeHover: 0
         colorFringeX: 0
         colorFringeY: 0
         blurAmount: 0

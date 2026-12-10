@@ -49,6 +49,8 @@ ApplicationWindow {
         { group: "Orb glass", name: "distortionWidthY", pair: "distortionWidthX", type: "real", from: 0.05, to: 1, step: 0.01 },
         { group: "Orb glass", name: "distortionWidthHoverX", pair: "distortionWidthHoverY", type: "real", from: 0.05, to: 1, step: 0.01 },
         { group: "Orb glass", name: "distortionWidthHoverY", pair: "distortionWidthHoverX", type: "real", from: 0.05, to: 1, step: 0.01 },
+        { group: "Orb glass", name: "centerBulge", type: "real", from: 0, to: 0.9, step: 0.01 },
+        { group: "Orb glass", name: "centerBulgeHover", type: "real", from: 0, to: 0.9, step: 0.01 },
         { group: "Orb glass", name: "colorFringeX", pair: "colorFringeY", type: "real", from: 0, to: 0.15, step: 0.001 },
         { group: "Orb glass", name: "colorFringeY", pair: "colorFringeX", type: "real", from: 0, to: 0.15, step: 0.001 },
         { group: "Orb glass", name: "blurAmount", type: "real", from: 0, to: 6, step: 0.1 },

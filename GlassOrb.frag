@@ -49,6 +49,8 @@ layout(std140, binding = 0) uniform buf {
     float rightGlintWidth;
     float rightGlintInset;
     vec2 rightGlintPosition;
+    float centerBulge;      // how much the whole orb bends the content like a ball: most magnified in the middle,
+                            // less and less toward the rim. 0 is flat, the bending only at the rim.
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -125,6 +127,9 @@ void main()
     // Near the rim the glass looks across less of the content, so it seems stretched outward.
     // A negative edgeDistortion does the opposite: the rim squeezes the content inward.
     float scale = max(0.02, 1.0 - edgeDistortion * e * e) / magnification;
+    // The bulge: in the middle it looks across less of the content (magnified more), back to no change at the rim,
+    // so straight lines through the orb curve
+    scale *= 1.0 - centerBulge * (1.0 - r * r);
     float fringe = colorFringe * e;
 
     vec4 g = blurred(halfSize + q * scale);
