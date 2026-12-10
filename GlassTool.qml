@@ -97,11 +97,18 @@ ApplicationWindow {
     readonly property var barSettings: [
         { group: "Tab", name: "tabPadding", declare: true, type: "real", from: 0, to: 60, step: 1 },
         { group: "Tab", name: "barColor", declare: true, type: "color" },
+        { group: "Tab", name: "hoverPadding", declare: true, type: "real", from: 0, to: 30, step: 0.5 },
+        { group: "Tab", name: "hoverRadius", declare: true, type: "real", from: 0, to: 30, step: 0.5 },
+        { group: "Tab", name: "hoverSpring", declare: true, type: "real", from: 0.5, to: 20, step: 0.1 },
+        { group: "Tab", name: "hoverDamping", declare: true, type: "real", from: 0.05, to: 1, step: 0.01 },
         { group: "Tab", name: "cornerRadius", type: "real", from: 0, to: 40, step: 0.5 }
     ].concat(buttonSettings.filter(setting => setting.name !== "orbSize"))
 
     function valueText(setting) {
         const value = target[setting.name]
+        // For a moment while switching tabs, the settings can be the other tab's
+        if (value === undefined)
+            return ""
         if (setting.type === "color")
             return '"' + value.toString() + '"'
         if (setting.type === "bool")
@@ -412,7 +419,7 @@ ApplicationWindow {
                                         from: row.modelData.from ?? 0
                                         to: row.modelData.to ?? 1
                                         stepSize: row.modelData.step ?? 0
-                                        value: row.modelData.type === "real" ? tool.target[row.modelData.name] : 0
+                                        value: row.modelData.type === "real" ? tool.target[row.modelData.name] ?? 0 : 0
                                         onPressedChanged: if (pressed) tool.remember()
                                         onMoved: {
                                             tool.target[row.modelData.name] = value

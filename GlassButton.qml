@@ -85,9 +85,14 @@ Item {
     property real tabWidth: 0
     property real tabHeight: 0
     property real cornerRadius: 0
-    // Where the mouse is watched, for hovering, leaning and clicking: the whole button, or a part of it, like the tab.
-    // The orb leans toward the mouse from this one's middle.
-    property Item pointerArea: button
+    // Where the mouse is watched, for hovering, leaning and clicking, in the button's coordinates: all of it, or a part
+    // of it, like the tab. The orb leans toward the mouse from this area's middle.
+    property rect pointerRect: Qt.rect(0, 0, width, height)
+    // True while the mouse is over pointerRect, and where it is in the window then. For things built on the button
+    // that follow the mouse too (ExpandedNavigationContainerItem), so they don't need a HoverHandler of their own:
+    // one over this one's area would take the hovering from it.
+    readonly property bool pointerHovered: hover.hovered
+    readonly property point pointerScenePosition: hover.point.scenePosition
     // How far the content reaches past the button's edges, in pixels, on every side. The orb's shape cuts it off,
     // so this much of it is only seen as the orb leans, instead of empty space. 0 keeps it inside the padding.
     property real contentOverflow: 0
@@ -139,7 +144,7 @@ Item {
                  || Math.abs(button.moveY - button.targetY) > 0.05
         onTriggered: {
             if (hover.hovered || tap.pressed) {
-                const area = button.pointerArea
+                const area = pointerZone
                 const position = area.mapFromItem(null, tap.pressed ? tap.point.scenePosition : hover.point.scenePosition)
                 let dx = (position.x - area.width / 2) * button.mouseFollow
                 let dy = (position.y - area.height / 2) * button.mouseFollow
@@ -161,14 +166,21 @@ Item {
         }
     }
 
-    HoverHandler {
-        id: hover
-        parent: button.pointerArea
-    }
-    TapHandler {
-        id: tap
-        parent: button.pointerArea
-        onTapped: button.clicked()
+    // The area the mouse is watched over (pointerRect)
+    Item {
+        id: pointerZone
+        x: button.pointerRect.x
+        y: button.pointerRect.y
+        width: button.pointerRect.width
+        height: button.pointerRect.height
+
+        HoverHandler {
+            id: hover
+        }
+        TapHandler {
+            id: tap
+            onTapped: button.clicked()
+        }
     }
 
     Item {

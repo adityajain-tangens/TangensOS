@@ -7,6 +7,8 @@ import QtQuick
 // around the component.
 // The items put inside this one are lined up left to right on the tab, on top of the glass, and move with it.
 // The tab reaches tabPadding past the right edge of the last of them, the same as the gap before the first.
+// While the mouse is over the tab, the colour shrinks to the item nearest it (hoverPadding around it, its corners
+// hoverRadius round) and the rest of the glass is see-through; it grows back to fill everything when the mouse leaves.
 //
 // The look is set by the lines between the "glass-tool" markers. Tune them with the glass tool
 // (start the app with --glass-tool, "Navigation bar" tab), whose Save button rewrites those lines.
@@ -19,6 +21,29 @@ Item {
     default property alias navigationItems: items.data
     // The glass, for the glass tool
     property alias glass: glass
+    // The item on the tab nearest the mouse while it's over the tab; null otherwise. The glass watches the mouse
+    // (a HoverHandler of this one's own over the tab would take the hovering from the glass's).
+    readonly property Item hoveredItem: glass.pointerHovered
+        ? nearestItem(container.mapFromItem(null, glass.pointerScenePosition.x, glass.pointerScenePosition.y)) : null
+
+    // The item on the tab nearest this point (in this one's coordinates): the one it's on, else the closest
+    function nearestItem(point) {
+        let nearest = null
+        let nearestDistance = Infinity
+        for (const item of items.children) {
+            if (!item.visible || item.width <= 0 || item.height <= 0)
+                continue
+            const r = container.mapFromItem(item, 0, 0, item.width, item.height)
+            const dx = Math.max(r.x - point.x, 0, point.x - r.x - r.width)
+            const dy = Math.max(r.y - point.y, 0, point.y - r.y - r.height)
+            const distance = Math.hypot(dx, dy)
+            if (distance < nearestDistance) {
+                nearest = item
+                nearestDistance = distance
+            }
+        }
+        return nearest
+    }
 
     GlassButton {
         id: glass
@@ -29,13 +54,17 @@ Item {
         tabWidth: Math.max(2 * cornerRadius, tabPadding + items.width + tabPadding)
         tabHeight: container.topSpace
         // The mouse is watched over the tab only
-        pointerArea: tab
+        pointerRect: Qt.rect(0, 0, tabWidth, tabHeight)
         // The colour reaches as far past the edges as the glass can lean, so its edges never show empty space
         contentOverflow: maxMove
 
         // glass-tool: begin
         property real tabPadding: 14
         property color barColor: "#e5ecbc"
+        property real hoverPadding: 6
+        property real hoverRadius: 15
+        property real hoverSpring: 11.5
+        property real hoverDamping: 0.7
         cornerRadius: 20
         contentPaddingX: 0
         contentPaddingY: 0
@@ -97,18 +126,40 @@ Item {
 
         // The colour, seen through the glass
         GlassContent {
+            id: colorLayer
+
             Rectangle {
-                anchors.fill: parent
+                id: colorFill
+                // Where it's heading: around the hovered item, else all of it. Worked out as if the glass weren't
+                // leaning (the items lean with it, the colour doesn't), and the lean added back below.
+                readonly property rect target: {
+                    const item = container.hoveredItem
+                    if (!item)
+                        return Qt.rect(0, 0, colorLayer.width, colorLayer.height)
+                    const pad = glass.hoverPadding
+                    const r = colorLayer.mapFromItem(item, -pad, -pad, item.width + 2 * pad, item.height + 2 * pad)
+                    return Qt.rect(r.x - glass.moveX, r.y - glass.moveY, r.width, r.height)
+                }
+                property real targetX: target.x
+                property real targetY: target.y
+                // Springy: it overshoots a little and settles. hoverSpring is how fast it pulls toward where it's
+                // heading, hoverDamping how quickly the bounce dies down (lower bounces more).
+                Behavior on targetX { SpringAnimation { spring: glass.hoverSpring; damping: glass.hoverDamping } }
+                Behavior on targetY { SpringAnimation { spring: glass.hoverSpring; damping: glass.hoverDamping } }
+                Behavior on width { SpringAnimation { spring: glass.hoverSpring; damping: glass.hoverDamping } }
+                Behavior on height { SpringAnimation { spring: glass.hoverSpring; damping: glass.hoverDamping } }
+                Behavior on radius { SpringAnimation { spring: glass.hoverSpring; damping: glass.hoverDamping } }
+
+                // It leans with the glass, like the items. Filling everything, it reaches past the edges by as much
+                // as the glass can lean (contentOverflow), so the edges stay covered.
+                x: targetX + glass.moveX
+                y: targetY + glass.moveY
+                width: target.width
+                height: target.height
+                radius: container.hoveredItem ? glass.hoverRadius : 0
                 color: glass.barColor
             }
         }
-    }
-
-    // Where the tab is, for the mouse
-    Item {
-        id: tab
-        width: glass.tabWidth
-        height: glass.tabHeight
     }
 
     // The items, on top of the glass so they stay sharp, moving with it as it leans
