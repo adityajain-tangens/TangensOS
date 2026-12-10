@@ -24,22 +24,22 @@ Item {
     property real orbSize: 38
     property real contentPaddingX: 0
     property real contentPaddingY: 0
-    property real contentPaddingHoverX: 0.235
-    property real contentPaddingHoverY: 0.235
+    property real contentPaddingHoverX: 0.19
+    property real contentPaddingHoverY: 0.19
     property real magnificationX: 1
     property real magnificationY: 1
-    property real magnificationHoverX: 1.605
-    property real magnificationHoverY: 1.605
+    property real magnificationHoverX: 1.23
+    property real magnificationHoverY: 1.23
     property real edgeDistortionX: -0.13
     property real edgeDistortionY: -0.13
-    property real edgeDistortionHoverX: 0.39
-    property real edgeDistortionHoverY: 0.39
+    property real edgeDistortionHoverX: 0.43
+    property real edgeDistortionHoverY: 0.43
     property real distortionWidthX: 0.58
     property real distortionWidthY: 0.58
-    property real distortionWidthHoverX: 0.81
-    property real distortionWidthHoverY: 0.81
-    property real colorFringeX: 0.013
-    property real colorFringeY: 0.013
+    property real distortionWidthHoverX: 0.58
+    property real distortionWidthHoverY: 0.58
+    property real colorFringeX: 0.036
+    property real colorFringeY: 0.036
     property real blurAmount: 0
     property color tint: "#ffffff"
     property real tintOpacity: 0
@@ -51,9 +51,26 @@ Item {
     property real innerGlow: 0
     property real rimSheen: 0.35
     property real borderWidth: 0.5
-    property color borderColor: "#ffffff"
+    property color borderColor: "#000000"
     property real borderOpacity: 0.23
     property real borderSoftness: 1.5
+    property color shadowColor: "#000000"
+    property real shadowOpacity: 0
+    property real shadowSize: 8
+    property real shadowOffsetX: 0
+    property real shadowOffsetY: 2
+    property real leftGlintStrength: 0
+    property real leftGlintLength: 18
+    property real leftGlintWidth: 2
+    property real leftGlintInset: 2.5
+    property real leftGlintX: 6
+    property real leftGlintY: 6
+    property real rightGlintStrength: 0
+    property real rightGlintLength: 14
+    property real rightGlintWidth: 2
+    property real rightGlintInset: 2.5
+    property real rightGlintX: 0
+    property real rightGlintY: 24
     property real mouseFollowX: 0.25
     property real mouseFollowY: 0.25
     property real maxMove: 20
@@ -62,6 +79,23 @@ Item {
     property real pressedScale: 0.96
     property real hoverScale: 1.2
     // glass-tool: end
+
+    // For a tab shape instead of a round one: a rectangle with a tab on top at the left this size, and its corners
+    // this round (ExpandedNavigationContainerItem). 0 wide for the round one.
+    property real tabWidth: 0
+    property real tabHeight: 0
+    property real cornerRadius: 0
+    // Where the mouse is watched, for hovering, leaning and clicking, in the button's coordinates: all of it, or a part
+    // of it, like the tab. The orb leans toward the mouse from this area's middle.
+    property rect pointerRect: Qt.rect(0, 0, width, height)
+    // True while the mouse is over pointerRect, and where it is in the window then. For things built on the button
+    // that follow the mouse too (ExpandedNavigationContainerItem), so they don't need a HoverHandler of their own:
+    // one over this one's area would take the hovering from it.
+    readonly property bool pointerHovered: hover.hovered
+    readonly property point pointerScenePosition: hover.point.scenePosition
+    // How far the content reaches past the button's edges, in pixels, on every side. The orb's shape cuts it off,
+    // so this much of it is only seen as the orb leans, instead of empty space. 0 keeps it inside the padding.
+    property real contentOverflow: 0
 
     // Square by default; give it a different width and height for a pill-shaped orb
     implicitWidth: orbSize
@@ -110,9 +144,10 @@ Item {
                  || Math.abs(button.moveY - button.targetY) > 0.05
         onTriggered: {
             if (hover.hovered || tap.pressed) {
-                const position = tap.pressed ? tap.point.position : hover.point.position
-                let dx = (position.x - button.width / 2) * button.mouseFollow
-                let dy = (position.y - button.height / 2) * button.mouseFollow
+                const area = pointerZone
+                const position = area.mapFromItem(null, tap.pressed ? tap.point.scenePosition : hover.point.scenePosition)
+                let dx = (position.x - area.width / 2) * button.mouseFollow
+                let dy = (position.y - area.height / 2) * button.mouseFollow
                 const length = Math.hypot(dx, dy)
                 if (length > button.maxMove) {
                     dx *= button.maxMove / length
@@ -131,21 +166,30 @@ Item {
         }
     }
 
-    HoverHandler {
-        id: hover
-    }
-    TapHandler {
-        id: tap
-        onTapped: button.clicked()
+    // The area the mouse is watched over (pointerRect)
+    Item {
+        id: pointerZone
+        x: button.pointerRect.x
+        y: button.pointerRect.y
+        width: button.pointerRect.width
+        height: button.pointerRect.height
+
+        HoverHandler {
+            id: hover
+        }
+        TapHandler {
+            id: tap
+            onTapped: button.clicked()
+        }
     }
 
     Item {
         id: contentHolder
         x: (button.width - width) / 2
         y: (button.height - height) / 2
-        // The same gap on every side (paddingPixels)
-        width: Math.max(1, button.width - 2 * button.paddingPixels)
-        height: Math.max(1, button.height - 2 * button.paddingPixels)
+        // The same gap on every side (paddingPixels), or reaching past the edges (contentOverflow)
+        width: Math.max(1, button.width - 2 * (button.paddingPixels - button.contentOverflow))
+        height: Math.max(1, button.height - 2 * (button.paddingPixels - button.contentOverflow))
     }
 
     ShaderEffectSource {
@@ -189,7 +233,23 @@ Item {
         property color borderColor: button.borderColor
         property real borderOpacity: button.borderOpacity
         property real borderSoftness: button.borderSoftness
+        property color shadowColor: button.shadowColor
+        property real shadowOpacity: button.shadowOpacity
+        property real shadowSize: button.shadowSize
+        property point shadowOffset: Qt.point(button.shadowOffsetX, button.shadowOffsetY)
+        property real leftGlintStrength: button.leftGlintStrength
+        property real leftGlintLength: button.leftGlintLength
+        property real leftGlintWidth: button.leftGlintWidth
+        property real leftGlintInset: button.leftGlintInset
+        property point leftGlintPosition: Qt.point(button.leftGlintX, button.leftGlintY)
+        property real rightGlintStrength: button.rightGlintStrength
+        property real rightGlintLength: button.rightGlintLength
+        property real rightGlintWidth: button.rightGlintWidth
+        property real rightGlintInset: button.rightGlintInset
+        property point rightGlintPosition: Qt.point(button.rightGlintX, button.rightGlintY)
         property real innerGlow: button.innerGlow
         property real rimSheen: button.rimSheen
+        property size tabSize: Qt.size(button.tabWidth, button.tabHeight)
+        property real cornerRadius: button.cornerRadius
     }
 }

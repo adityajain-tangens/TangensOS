@@ -12,16 +12,13 @@ qt_add_executable(appTangens
     main.cpp
 )
 
-# The shaders, compiled with every build into .qsb files that run on Metal (and Qt's other graphics backends) and
-# bundled into the app, each at qrc:/ followed by its path here plus .qsb. All of them in this one list: a second
-# qt_add_shaders with the same name would clash.
-#   shaders/lens.frag: the lens's glass (LensItem.qml), at qrc:/shaders/lens.frag.qsb
-#   GlassOrb.frag: the glass orb of GlassButton.qml, at qrc:/GlassOrb.frag.qsb
+# The lens's glass (LensItem.qml), compiled with every build into a .qsb file that runs on Metal (and Qt's other
+# graphics backends), bundled into the app at qrc:/shaders/lens.frag.qsb. Each qt_add_shaders needs a name of its own:
+# two with the same name clash.
 qt_add_shaders(appTangens "shaders"
     PREFIX "/"
     FILES
         shaders/lens.frag
-        GlassOrb.frag
 )
 
 # The one web profile all web pages share (WebProfile.qml)
@@ -56,6 +53,7 @@ qt_add_qml_module(appTangens
         CloseIcon.qml
         GlassContent.qml
         GlassTool.qml
+        ExpandedNavigationContainerItem.qml
         LensItem.qml
     SOURCES
         WorkspaceModel.h
@@ -72,9 +70,16 @@ qt_add_qml_module(appTangens
         GlassToolFile.cpp
 )
 
-# Where the glass tool (GlassTool.qml) saves its settings
+# The glass orb of GlassButton.qml, compiled to qrc:/GlassOrb.frag.qsb. Named apart from the shaders above:
+# with the same name, the app kept an old copy of it after it changed.
+qt_add_shaders(appTangens "glass_orb_shaders"
+    PREFIX "/"
+    FILES GlassOrb.frag
+)
+
+# The source folder, where the glass tool (GlassTool.qml) saves its settings
 target_compile_definitions(appTangens PRIVATE
-    GLASS_BUTTON_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/GlassButton.qml")
+    SOURCE_FOLDER="${CMAKE_CURRENT_SOURCE_DIR}")
 
 # AppWindows.mm lists the open apps and takes pictures of their windows
 set_source_files_properties(AppWindows.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)

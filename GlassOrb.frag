@@ -1,6 +1,7 @@
 #version 440
 
 // Draws the glass orb of GlassButton.qml: the button's content, seen through a ball of glass.
+// Given a tab size, it's instead a rectangle with a tab on top at the left, like ExpandedNavigationContainerItem's.
 // The middle is magnified, the rim stretches and bends it outward, and the colours split slightly near the edge.
 // Wherever the bending looks past the content, it's see-through, so what's behind the button shows.
 
@@ -29,6 +30,25 @@ layout(std140, binding = 0) uniform buf {
     float borderSoftness;   // in pixels
     float innerGlow;
     float rimSheen;         // light that comes through the ball and lands inside the rim, opposite the shiny spot
+    vec2 tabSize;           // in pixels; 0 wide for the plain rounded orb
+    float cornerRadius;     // in pixels, for the tab shape: its corners, and the curve where the tab meets the rest
+    vec4 shadowColor;       // the inner shadow: a shadow cast inward from the edge, over the glass
+    float shadowOpacity;
+    float shadowSize;       // in pixels: how far in it fades out
+    vec2 shadowOffset;      // in pixels: which way it's cast, as if the light came from the other side
+    // The glints: two short streaks of light just inside the rim, following its curve. Each has a strength, a length
+    // along the edge, a width across it and an inset from it, in pixels, and a position for its middle: the left one's
+    // from the top-left, the right one's from the top of the right side (the tab's, or the orb's when it's not a tab).
+    float leftGlintStrength;
+    float leftGlintLength;
+    float leftGlintWidth;
+    float leftGlintInset;
+    vec2 leftGlintPosition;
+    float rightGlintStrength;
+    float rightGlintLength;
+    float rightGlintWidth;
+    float rightGlintInset;
+    vec2 rightGlintPosition;
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -40,6 +60,40 @@ vec4 content(vec2 orbPixel)
     if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)
         return vec4(0.0);
     return texture(source, uv);
+}
+
+// How far a point is outside a rounded box, in pixels; negative inside
+float roundedBox(vec2 point, vec2 topLeft, vec2 size, float radius)
+{
+    vec2 d = abs(point - topLeft - size * 0.5) - size * 0.5 + radius;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - radius;
+}
+
+// How far a point (in pixels from the orb's top-left) is in from the orb's edge; negative outside
+float fromEdgeAt(vec2 point)
+{
+    if (tabSize.x > 0.0) {
+        // The tab shape: the body below the tab, the tab (reaching down into the body, so its bottom corners are
+        // hidden), and the inward curve where the tab's right side meets the body's top. Each piece reaches into
+        // the ones next to it, so where they meet isn't taken for an edge (it would get the border).
+        float c = max(cornerRadius, 0.5);
+        float body = roundedBox(point, vec2(0.0, tabSize.y), vec2(orbSize.x, orbSize.y - tabSize.y), c);
+        float tab = roundedBox(point, vec2(0.0), vec2(tabSize.x, tabSize.y + 2.0 * c), c);
+        float curve = max(roundedBox(point, vec2(tabSize.x - c, tabSize.y - c), vec2(2.0 * c, 2.0 * c), 0.0),
+                          c - length(point - vec2(tabSize.x + c, tabSize.y - c)));
+        return -min(min(body, tab), curve);
+    }
+    // A rounded rectangle whose corners are as round as they can be: a circle when square
+    return -roundedBox(point, vec2(0.0), orbSize, min(orbSize.x, orbSize.y) * 0.5);
+}
+
+// A glint: a line `inset` in from the edge, so it follows the edge's curve, `width` thick,
+// lit for `len` along it around `middle`. Solid, with soft ends and sides.
+float glintAt(vec2 point, float fromEdge, vec2 middle, float len, float width, float inset)
+{
+    float across = 1.0 - smoothstep(width * 0.5, width * 0.5 + 1.0, abs(fromEdge - inset));
+    float along = 1.0 - smoothstep(len * 0.25, max(len * 0.5, 0.001), length(point - middle));
+    return across * along;
 }
 
 vec4 blurred(vec2 orbPixel)
@@ -56,14 +110,14 @@ vec4 blurred(vec2 orbPixel)
 
 void main()
 {
-    // The orb is a rounded rectangle whose corners are as round as they can be: a circle when square
     vec2 halfSize = orbSize * 0.5;
-    float radius = min(halfSize.x, halfSize.y);
-    vec2 q = (qt_TexCoord0 - 0.5) * orbSize;   // pixels from the middle
+    vec2 point = qt_TexCoord0 * orbSize;       // pixels from the top-left
+    vec2 q = point - halfSize;                 // pixels from the middle
     vec2 p = q / halfSize;                     // -1 to 1 across the orb
-    // Pixels in from the edge, and how near the edge it is: 0 deep inside, 1 at the edge
-    vec2 a = abs(q) - (halfSize - radius);
-    float fromEdge = radius - length(max(a, 0.0)) - min(max(a.x, a.y), 0.0);
+    // Pixels in from the edge
+    float fromEdge = fromEdgeAt(point);
+    // How near the edge it is: 0 deep inside, 1 at the edge. The rim is as deep as the corners are round.
+    float radius = tabSize.x > 0.0 ? max(cornerRadius, 0.5) : min(halfSize.x, halfSize.y);
     float r = clamp(1.0 - fromEdge / radius, 0.0, 1.0);
 
     // How far into the bending rim this point is: 0 inside, 1 at the edge
@@ -89,8 +143,18 @@ void main()
     float facing = max(dot(normalize(p + 1e-5), away), 0.0);
     float band = smoothstep(0.55, 0.88, r) * (1.0 - 0.6 * smoothstep(0.93, 1.0, r));
     float sheen = rimSheen * band * facing * facing;
-    float light = clamp(glow + shine + sheen, 0.0, 1.0);
+    // The glints
+    float rightSide = tabSize.x > 0.0 ? tabSize.x : orbSize.x;
+    float glint = max(leftGlintStrength * glintAt(point, fromEdge, leftGlintPosition,
+                                                  leftGlintLength, leftGlintWidth, leftGlintInset),
+                      rightGlintStrength * glintAt(point, fromEdge, vec2(rightSide, 0.0) + rightGlintPosition,
+                                                   rightGlintLength, rightGlintWidth, rightGlintInset));
+    float light = clamp(glow + shine + sheen + glint, 0.0, 1.0);
     col = col * (1.0 - light) + vec4(light);
+
+    // The inner shadow: dark at the edge of the shape moved by the offset, fading out shadowSize in from it
+    float s = shadowOpacity * (1.0 - smoothstep(0.0, max(shadowSize, 0.001), fromEdgeAt(point - shadowOffset)));
+    col = col * (1.0 - s) + vec4(shadowColor.rgb, 1.0) * s;
 
     // The border, measured in pixels in from the edge
     float b = borderOpacity * (1.0 - smoothstep(borderWidth, borderWidth + max(borderSoftness, 0.001), fromEdge));

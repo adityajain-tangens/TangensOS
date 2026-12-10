@@ -1,6 +1,8 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
+import QtQuick.Shapes
 
 // Shows components big and usable, in front of the workspace and OverlayView.
 // show() moves a component's frame itself in here, out of the workspace, and grows it from where it was.
@@ -204,6 +206,158 @@ Item {
         }
     }
 
+    // A button on the tab: just its icon, no box around it, drawn as lines in a 16-pixel square in its middle so the
+    // icons all line up and look alike. `kind` is "back", "forward" or "reload". Greyed out when it can't be used,
+    // dimmed while pressed. A TapHandler rather than a Button, which would take the hovering from the glass under it.
+    component NavigationIcon: Item {
+        id: icon
+        property string kind
+        signal clicked()
+        width: 28
+        opacity: iconTap.pressed ? 0.5 : 1
+
+        Shape {
+            anchors.centerIn: parent
+            width: 16
+            height: 16
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: icon.enabled ? "#1d1d1f" : "#b0b0b5"
+                strokeWidth: 2
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                // Back and forward: a chevron. Reload: most of a circle, going round clockwise to an arrowhead at the top.
+                PathSvg {
+                    path: icon.kind === "back" ? "M 11 2 L 5 8 L 11 14"
+                        : icon.kind === "forward" ? "M 5 2 L 11 8 L 5 14"
+                        : "M 13.2 6 A 6 6 0 1 1 8 3 M 5.5 0.5 L 8 3 L 5.5 5.5"
+                }
+            }
+        }
+
+        TapHandler {
+            id: iconTap
+            onTapped: icon.clicked()
+        }
+    }
+
+    // For each shown component: the glass tab behind it, over it and the space above it, its tab at the top
+    // left, its top level with the X button's. Behind the components, in front of the click catcher below.
+    // Shown once they've grown.
+    Repeater {
+        model: view.frames
+        ExpandedNavigationContainerItem {
+            id: navigation
+            required property ComponentFrame modelData
+            z: -1
+            x: modelData.x
+            y: modelData.y - view.closeSpace
+            width: modelData.width
+            height: modelData.height + view.closeSpace
+            topSpace: view.closeSpace
+            opacity: !glide.running && !view.shrinking ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+            visible: opacity > 0
+
+            // Its web page, when it's a web view: then its back, forward and reload buttons and its address field are
+            // on the tab, each on its own so the tab's colour can go to each, and its own bar is hidden until it
+            // starts shrinking back. They don't react to hovering themselves: they'd take it from the glass under them.
+            readonly property Item web: modelData.item === "WebViewItem" ? modelData.loadedItem : null
+            Binding {
+                target: navigation.web
+                property: "showBar"
+                value: false
+                when: navigation.web !== null && !view.shrinking
+            }
+
+            // Its name, the way the workspace calls it. Cut short with "…" rather than reaching the X button
+            // (or the web buttons and address field, for a web page).
+            Text {
+                id: name
+                width: Math.min(implicitWidth, navigation.web ? 240 : navigation.width - 2 * view.closeSpace)
+                text: view.workspace.componentTitle(navigation.modelData)
+                elide: Text.ElideRight
+                font.pixelSize: 18
+                font.bold: true
+                color: "#1d1d1f"
+            }
+            NavigationIcon {
+                id: back
+                visible: navigation.web !== null
+                height: name.height
+                kind: "back"
+                enabled: navigation.web?.page.canGoBack ?? false
+                onClicked: navigation.web.page.goBack()
+            }
+            NavigationIcon {
+                id: forward
+                visible: navigation.web !== null
+                height: name.height
+                kind: "forward"
+                enabled: navigation.web?.page.canGoForward ?? false
+                onClicked: navigation.web.page.goForward()
+            }
+            NavigationIcon {
+                id: reload
+                visible: navigation.web !== null
+                height: name.height
+                kind: "reload"
+                onClicked: navigation.web.page.reload()
+            }
+            // Just the address, no box around it. As wide as is left before the X button, up to 360 pixels, never under 100.
+            // Unless it's being typed in, it shows the start of the address, ending in "…" when it doesn't fit: its own
+            // text is hidden then, and a Text that cuts it short is shown instead.
+            TextField {
+                id: address
+                visible: navigation.web !== null
+                // Its own height, so its text isn't cut off, centred on the name's line
+                anchors.verticalCenter: name.verticalCenter
+                width: Math.max(100, Math.min(360, navigation.width - view.closeSpace - 2 * navigation.glass.tabPadding
+                                              - name.width - back.width - forward.width - reload.width - 4 * 8))
+                background: null
+                // Each side too: the macOS style sets them itself, which would win over `padding`
+                padding: 0
+                leftPadding: 0
+                rightPadding: 0
+                topPadding: 0
+                bottomPadding: 0
+                verticalAlignment: TextInput.AlignVCenter
+                font.pixelSize: 17
+                color: activeFocus ? "#6e6e73" : "transparent"
+                clip: true
+                text: navigation.web?.page.url ?? ""
+                selectByMouse: true
+                hoverEnabled: false
+                // Typing breaks its link to the page's address: when typing stops, it follows the page again.
+                // While it's not being typed in, its cursor stays at the start, so it's scrolled to the start like the
+                // Text shown over it, and a click puts the cursor on the character that was clicked.
+                onActiveFocusChanged: if (!activeFocus) {
+                    text = Qt.binding(() => navigation.web?.page.url ?? "")
+                    cursorPosition = 0
+                }
+                onTextChanged: if (!activeFocus) cursorPosition = 0
+                // Opens it, and stops typing, so it shows the start again
+                onAccepted: {
+                    navigation.web.go(text)
+                    focus = false
+                }
+
+                // On the line the field draws its text on (its cursor's), so the two line up exactly
+                Text {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    y: address.cursorRectangle.y
+                    visible: !address.activeFocus
+                    text: address.text
+                    elide: Text.ElideRight
+                    font: address.font
+                    color: "#6e6e73"
+                }
+            }
+        }
+    }
+
     // For each shown component: resizing it by a corner.
     // A resized one's corner follows the pointer and the opposite one stays put, never smaller than on the
     // workspace's minimum, nor past the window's edges.
@@ -295,8 +449,10 @@ Item {
         onTapped: (component, from) => view.show(component, from)
     }
 
-    // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile
+    // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile.
+    // Behind everything else here.
     Item {
+        z: -2
         anchors.fill: parent
         visible: view.frames.length > 0
 
