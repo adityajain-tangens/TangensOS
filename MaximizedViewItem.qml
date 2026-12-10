@@ -306,21 +306,54 @@ Item {
                 onClicked: navigation.web.page.reload()
             }
             // Just the address, no box around it. As wide as is left before the X button, up to 360 pixels, never under 100.
+            // Unless it's being typed in, it shows the start of the address, ending in "…" when it doesn't fit: its own
+            // text is hidden then, and a Text that cuts it short is shown instead.
             TextField {
+                id: address
                 visible: navigation.web !== null
-                height: name.height
+                // Its own height, so its text isn't cut off, centred on the name's line
+                anchors.verticalCenter: name.verticalCenter
                 width: Math.max(100, Math.min(360, navigation.width - view.closeSpace - 2 * navigation.glass.tabPadding
                                               - name.width - back.width - forward.width - reload.width - 4 * 8))
                 background: null
+                // Each side too: the macOS style sets them itself, which would win over `padding`
                 padding: 0
+                leftPadding: 0
+                rightPadding: 0
+                topPadding: 0
+                bottomPadding: 0
                 verticalAlignment: TextInput.AlignVCenter
                 font.pixelSize: 17
-                color: "#6e6e73"
+                color: activeFocus ? "#6e6e73" : "transparent"
                 clip: true
                 text: navigation.web?.page.url ?? ""
                 selectByMouse: true
                 hoverEnabled: false
-                onAccepted: navigation.web.go(text)
+                // Typing breaks its link to the page's address: when typing stops, it follows the page again.
+                // While it's not being typed in, its cursor stays at the start, so it's scrolled to the start like the
+                // Text shown over it, and a click puts the cursor on the character that was clicked.
+                onActiveFocusChanged: if (!activeFocus) {
+                    text = Qt.binding(() => navigation.web?.page.url ?? "")
+                    cursorPosition = 0
+                }
+                onTextChanged: if (!activeFocus) cursorPosition = 0
+                // Opens it, and stops typing, so it shows the start again
+                onAccepted: {
+                    navigation.web.go(text)
+                    focus = false
+                }
+
+                // On the line the field draws its text on (its cursor's), so the two line up exactly
+                Text {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    y: address.cursorRectangle.y
+                    visible: !address.activeFocus
+                    text: address.text
+                    elide: Text.ElideRight
+                    font: address.font
+                    color: "#6e6e73"
+                }
             }
         }
     }
