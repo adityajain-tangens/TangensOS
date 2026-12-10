@@ -27,6 +27,8 @@ Rectangle {
     required property string customName
     // What the item inside calls itself, for items that know it, like a web page's title. Empty for the others.
     readonly property string title: content.item !== null && "title" in content.item ? content.item.title : ""
+    // The item inside, like a WebViewItem, once it's loaded; null before
+    readonly property Item loadedItem: content.item
 
     // True while it's shown big in MaximizedViewItem: what's inside can be used,
     // and it can't be dragged or deleted

@@ -4,7 +4,8 @@ import QtQuick.Layouts
 import QtWebEngine
 
 // A web page with back, forward and reload buttons and an address field.
-// Works inside a component or anywhere else.
+// Works inside a component or anywhere else. Its own bar can be hidden (showBar) when they're shown elsewhere,
+// like on a maximized component's tab (MaximizedViewItem), which works the page through `page`.
 Item {
     id: web
 
@@ -13,6 +14,10 @@ Item {
     property string text
     // The page's own title, for the component's title on the workspace (Workspace.qml componentTitle())
     readonly property string title: page.title
+    // False to hide the bar across the top; the page then fills all of it
+    property bool showBar: true
+    // The page, for buttons kept outside it
+    property alias page: page
     onTextChanged: if (text !== page.url.toString()) go(text)
 
     // How far the page is scrolled, in the page's own pixels. Until the page has been scrolled back to
@@ -80,6 +85,7 @@ Item {
     // The bar across the top
     RowLayout {
         id: bar
+        visible: web.showBar
         width: parent.width
         spacing: 2
 
@@ -108,8 +114,8 @@ Item {
     // The page itself, filling the space below the bar
     WebEngineView {
         id: page
-        anchors.top: bar.bottom
-        anchors.topMargin: 4
+        anchors.top: web.showBar ? bar.bottom : parent.top
+        anchors.topMargin: web.showBar ? 4 : 0
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
