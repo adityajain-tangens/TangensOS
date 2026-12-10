@@ -14,10 +14,21 @@ Item {
     // The workspace it shows
     required property Workspace workspace
 
-    // The glass ball's size and place, like the prototype's (config.js GLASS): 82 pixels across,
+    // True while the pointer is on the glass: then it's the large sphere (for now at once, without growing)
+    readonly property bool open: hover.hovered
+
+    // The small glass ball's size and place, like the prototype's (config.js GLASS): 82 pixels across,
     // 24 pixels in from the left, its middle 48 pixels above the bottom
-    readonly property real radius: 41
-    readonly property point center: Qt.point(24 + radius, height - 48)
+    readonly property real smallRadius: 41
+    readonly property point smallCenter: Qt.point(24 + smallRadius, height - 48)
+    // The large sphere's, like the prototype's (config.js BIG): its middle one small radius up and to the right of the
+    // small one's (SHIFT), and its top a quarter of the way down the window (TOP), so it's about three quarters of the
+    // window tall, past the window's left and bottom edges
+    readonly property point bigCenter: Qt.point(smallCenter.x + smallRadius, smallCenter.y - smallRadius)
+    readonly property real bigRadius: Math.max(smallRadius * 2, bigCenter.y - height * 0.25)
+    // The glass as it is now: small, or the large sphere while the pointer is on it
+    readonly property real radius: open ? bigRadius : smallRadius
+    readonly property point center: open ? bigCenter : smallCenter
     // Room kept around it on every side for the shadow the glass will cast
     readonly property real shadowRoom: 44
     // Where the ball is in the window. The edge thumbnails (MaximizedComponentsViewItem) stay hidden while the
@@ -36,6 +47,38 @@ Item {
         const b = workspace.components.bounds, margin = 120
         return Qt.rect(b.x - margin, b.y - margin, b.width + 2 * margin, b.height + 2 * margin)
     }
+    // Where the glass looks, on the workspace at full size: the spot at its middle, and how far from it its rim would
+    // reach with no bending (the shader's viewCenter and viewRadius).
+    // Small: the middle of all the components, its rim at 40% of the picture's longer side, so it shows them all.
+    readonly property point smallViewCenter: Qt.point(mapArea.x + mapArea.width / 2, mapArea.y + mapArea.height / 2)
+    readonly property real smallViewRadius: 0.4 * Math.max(mapArea.width, mapArea.height)
+    // Large: the group of the component you're on (Workspace.qml groupOf()), or of each when two are maximized, with
+    // 40 pixels around it, fitted in the clearest part of the sphere (seeBox), like the prototype's (lens.js fitVL)
+    readonly property rect groupArea: {
+        let all = null
+        for (const frame of maximizedView.frames)
+            for (const member of workspace.groupOf(frame))
+                all = all === null ? member.area : workspace.unite(all, member.area)
+        if (all === null)
+            return mapArea
+        return Qt.rect(all.x - 40, all.y - 40, all.width + 80, all.height + 80)
+    }
+    // The clearest part of the large sphere, in the window: around its middle, mostly up and to the right of it, where
+    // it's least bent, and inside the window (the prototype's BIG.SEE)
+    readonly property rect seeBox: {
+        const left = Math.max(16, bigCenter.x - 0.7 * bigRadius), right = Math.min(width - 16, bigCenter.x + 0.78 * bigRadius)
+        const top = Math.max(16, bigCenter.y - 0.8 * bigRadius), bottom = Math.min(height - 16, bigCenter.y + 0.16 * bigRadius)
+        return Qt.rect(left, top, right - left, bottom - top)
+    }
+    // How many window pixels a workspace pixel takes in the sphere so the group fits the clearest part, at most 1.2
+    readonly property real bigScale: Math.min(seeBox.width / Math.max(1, groupArea.width),
+                                              seeBox.height / Math.max(1, groupArea.height), 1.2)
+    // The group's middle lands on the clearest part's middle
+    readonly property point bigViewCenter: Qt.point(
+        groupArea.x + groupArea.width / 2 - (seeBox.x + seeBox.width / 2 - bigCenter.x) / bigScale,
+        groupArea.y + groupArea.height / 2 - (seeBox.y + seeBox.height / 2 - bigCenter.y) / bigScale)
+    readonly property real bigViewRadius: bigRadius / bigScale
+
     // The size of the pictures of it: at most 1536 pixels across or down, keeping its shape
     readonly property size mapTextureSize: {
         const k = 1536 / Math.max(1, mapArea.width, mapArea.height)
@@ -75,12 +118,11 @@ Item {
             // ... and the maximized components in their places, laid over it
             property var standIns: standInCapture
             property rect mapRect: lens.mapArea
-            // Where the ball looks, on the workspace at full size: the spot at its middle, and how far from it its rim would
-            // reach with no bending. The bend enlarges the middle of that and gathers what's farther out toward the rim
-            // (about twice as far there). For now the middle of the components, its rim at 40% of the picture's longer
-            // side, so it shows them all. Later: the part of the workspace you'd go back out to.
-            property point viewCenter: Qt.point(lens.mapArea.x + lens.mapArea.width / 2, lens.mapArea.y + lens.mapArea.height / 2)
-            property real viewRadius: 0.4 * Math.max(lens.mapArea.width, lens.mapArea.height)
+            // Where the glass looks, on the workspace at full size: the spot at its middle, and how far from it its rim
+            // would reach with no bending. The bend enlarges the middle of that and gathers what's farther out toward the
+            // rim. Small: all the components; large: your group (for now at once, without moving there).
+            property point viewCenter: lens.open ? lens.bigViewCenter : lens.smallViewCenter
+            property real viewRadius: lens.open ? lens.bigViewRadius : lens.smallViewRadius
             // The workspace's background (Workspace.qml), seen past the picture's edges
             property color ground: "#ebeef0"
             // 1 while the pointer is on it, below 0 while it's pressed. For now always 0: not on it.
@@ -89,7 +131,9 @@ Item {
             property real lit: 1
         }
 
+        // The pointer on the glass: it's the large sphere while it is (open)
         HoverHandler {
+            id: hover
             cursorShape: Qt.PointingHandCursor
         }
 
