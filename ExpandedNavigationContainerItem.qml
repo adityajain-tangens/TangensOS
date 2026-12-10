@@ -6,7 +6,7 @@ import QtQuick
 // the tab shows. The mouse over the tab makes the whole glass lean toward it a little, showing its edges
 // around the component.
 // The items put inside this one are lined up left to right on the tab, on top of the glass, and move with it.
-// The tab is as wide as they are, and never narrower than minTabWidth.
+// The tab reaches tabPadding past the right edge of the last of them, the same as the gap before the first.
 //
 // The look is set by the lines between the "glass-tool" markers. Tune them with the glass tool
 // (start the app with --glass-tool, "Navigation bar" tab), whose Save button rewrites those lines.
@@ -24,7 +24,9 @@ Item {
         id: glass
         width: container.width
         height: container.height
-        tabWidth: Math.max(minTabWidth, items.width + 2 * tabPadding)
+        // The Row is as wide as from its left to the right edge of its last item. Never narrower than its two round
+        // corners, which is only when there's nothing on it.
+        tabWidth: Math.max(2 * cornerRadius, tabPadding + items.width + tabPadding)
         tabHeight: container.topSpace
         // The mouse is watched over the tab only
         pointerArea: tab
@@ -33,7 +35,6 @@ Item {
 
         // glass-tool: begin
         property real tabPadding: 14
-        property real minTabWidth: 160
         property color barColor: "#e5ecbc"
         cornerRadius: 20
         contentPaddingX: 0

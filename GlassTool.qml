@@ -96,7 +96,6 @@ ApplicationWindow {
     // marked `declare` are its own, written there as new properties; the rest are GlassButton's, written as plain assignments.
     readonly property var barSettings: [
         { group: "Tab", name: "tabPadding", declare: true, type: "real", from: 0, to: 60, step: 1 },
-        { group: "Tab", name: "minTabWidth", declare: true, type: "real", from: 40, to: 600, step: 1 },
         { group: "Tab", name: "barColor", declare: true, type: "color" },
         { group: "Tab", name: "cornerRadius", type: "real", from: 0, to: 40, step: 0.5 }
     ].concat(buttonSettings.filter(setting => setting.name !== "orbSize"))
@@ -270,7 +269,7 @@ ApplicationWindow {
                     }
                     Label {
                         text: "Sample component"
-                        font.pixelSize: 16
+                        font.pixelSize: 18
                         font.bold: true
                         color: "#202020"
                     }

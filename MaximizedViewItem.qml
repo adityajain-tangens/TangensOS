@@ -210,6 +210,7 @@ Item {
     Repeater {
         model: view.frames
         ExpandedNavigationContainerItem {
+            id: navigation
             required property ComponentFrame modelData
             z: -1
             x: modelData.x
@@ -220,6 +221,16 @@ Item {
             opacity: !glide.running && !view.shrinking ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 150 } }
             visible: opacity > 0
+
+            // Its name, the way the workspace calls it. Cut short with "…" rather than reaching the X button.
+            Text {
+                width: Math.min(implicitWidth, navigation.width - 2 * view.closeSpace)
+                text: view.workspace.componentTitle(navigation.modelData)
+                elide: Text.ElideRight
+                font.pixelSize: 18
+                font.bold: true
+                color: "#1d1d1f"
+            }
         }
     }
 
