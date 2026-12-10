@@ -35,12 +35,16 @@ layout(std140, binding = 0) uniform buf {
 
 // What's seen in the glass, as a picture (LensItem.qml map): the workspace
 layout(binding = 1) uniform sampler2D map;
+// The maximized components in their places on it, the same part of the workspace (LensItem.qml standIns): laid over it
+layout(binding = 2) uniform sampler2D standIns;
 
 // The picture at this spot (0..1 each way), or nothing past its edges.
 // It's always read, then dropped when outside, rather than read only inside: the graphics card picks how smooth to
 // read it by comparing neighbouring pixels, and that only works when every pixel reads it.
 vec4 pictureAt(vec2 spot) {
-    vec4 c = texture(map, spot);
+    // The maximized components over the workspace. Both pictures are premultiplied (colour scaled by how opaque it is).
+    vec4 over = texture(standIns, spot);
+    vec4 c = over + texture(map, spot) * (1.0 - over.a);
     vec2 within = step(vec2(0.0), spot) * step(spot, vec2(1.0));
     return c * within.x * within.y;
 }

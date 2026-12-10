@@ -36,6 +36,11 @@ Item {
         const b = workspace.components.bounds, margin = 120
         return Qt.rect(b.x - margin, b.y - margin, b.width + 2 * margin, b.height + 2 * margin)
     }
+    // The size of the pictures of it: at most 1536 pixels across or down, keeping its shape
+    readonly property size mapTextureSize: {
+        const k = 1536 / Math.max(1, mapArea.width, mapArea.height)
+        return Qt.size(Math.max(1, Math.round(mapArea.width * k)), Math.max(1, Math.round(mapArea.height * k)))
+    }
 
     // The ball, with its shadow room around it. Only the ball itself takes the pointer (containmentMask).
     Item {
@@ -67,6 +72,8 @@ Item {
             property size itemSize: Qt.size(width, height)
             // What's seen through it: the picture of the workspace, and where on the workspace that is, at full size
             property var map: capture
+            // ... and the maximized components in their places, laid over it
+            property var standIns: standInCapture
             property rect mapRect: lens.mapArea
             // Where the ball looks, on the workspace at full size: the spot at its middle, and how far from it its rim would
             // reach with no bending. The bend enlarges the middle of that and gathers what's farther out toward the rim
@@ -111,13 +118,10 @@ Item {
     ShaderEffectSource {
         id: capture
         sourceItem: lens.workspace.contentLayer
-        // Where on the workspace, at full size, and at most 1536 pixels across or down, keeping its shape.
+        // Where on the workspace, at full size, and at most 1536 pixels across or down, keeping its shape (mapTextureSize).
         // Smaller copies of it are kept too (mipmap), so it stays smooth and doesn't shimmer squeezed into the ball.
         sourceRect: lens.mapArea
-        textureSize: {
-            const k = 1536 / Math.max(1, lens.mapArea.width, lens.mapArea.height)
-            return Qt.size(Math.max(1, Math.round(lens.mapArea.width * k)), Math.max(1, Math.round(lens.mapArea.height * k)))
-        }
+        textureSize: lens.mapTextureSize
         hideSource: false
         live: false
         mipmap: true
@@ -126,6 +130,21 @@ Item {
         y: 16
         width: 420
         height: width * lens.mapArea.height / Math.max(1, lens.mapArea.width)
+    }
+
+    // The maximized components, in their places on the workspace (Workspace.qml standInLayer), as a picture on its own,
+    // laid over the workspace's in the glass. The same part of the workspace, at the same size. Hidden from the window:
+    // only the glass shows them. Live, so the glass follows what's done in them (resizing, scrolling, typing); only
+    // they are drawn again, not the whole workspace.
+    ShaderEffectSource {
+        id: standInCapture
+        sourceItem: lens.workspace.standInLayer
+        sourceRect: lens.mapArea
+        textureSize: lens.mapTextureSize
+        hideSource: true
+        live: true
+        mipmap: true
+        visible: false
     }
 
     // To check the picture: Cmd+Shift+L shows it flat at the top left of the window, and hides it again.

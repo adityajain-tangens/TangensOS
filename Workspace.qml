@@ -14,6 +14,9 @@ Flickable {
     id: workspace
 
     required property WorkspaceModel components
+    // The components shown maximized (MaximizedViewItem), which have left the workspace meanwhile. A live picture of
+    // each stands in its place (standInLayer), for the lens's picture of the workspace, so it has no gap there.
+    property list<ComponentFrame> maximizedFrames
     // Sent when a component is clicked, without dragging it. Main.qml shows it maximized
     // (MaximizedViewItem), which takes it off the workspace until it hands it back with takeBack().
     signal componentClicked(ComponentFrame frame)
@@ -50,6 +53,9 @@ Flickable {
     // Everything in the workspace at full size (zoomLayer, below), for the lens (LensItem.qml) to take a picture of.
     // The zoom is its own scale, which a picture of it leaves out.
     readonly property Item contentLayer: zoomLayer
+    // The pictures standing in for the maximized components, in their places (standIns, below). Only for the lens: it
+    // takes a picture of them and hides them from the window, so nothing shows behind a maximized one made smaller.
+    readonly property Item standInLayer: standIns
 
     // How far the space reaches at full size: before (0, 0) on the left and top, and after it on the right and bottom.
     // The spare space past the components on every side. Before (0, 0), it's negative when the first components
@@ -809,6 +815,28 @@ Flickable {
                         showTitle()
                         focus = false
                     }
+                }
+            }
+        }
+
+        // While components are maximized: a live picture of each in its place, standing in for it, as it has left the
+        // workspace (maximizedFrames). Only for the lens (standInLayer), which hides them from the window. Not
+        // components, so they take no clicks and aren't found as ones. As big as the zoom layer: Qt takes no picture of
+        // an item with no size.
+        Item {
+            id: standIns
+            width: zoomLayer.width
+            height: zoomLayer.height
+
+            Repeater {
+                model: workspace.maximizedFrames
+                ComponentSnapshotItem {
+                    required property ComponentFrame modelData
+                    component: modelData
+                    x: modelData.area.x
+                    y: modelData.area.y
+                    width: modelData.area.width
+                    height: modelData.area.height
                 }
             }
         }
