@@ -28,12 +28,12 @@ Item {
     property real contentPaddingHoverY: 0
     property real magnificationX: 1
     property real magnificationY: 1
-    property real magnificationHoverX: 0.9
-    property real magnificationHoverY: 0.9
-    property real edgeDistortionX: 0.1
-    property real edgeDistortionY: 0.1
-    property real edgeDistortionHoverX: 0.25
-    property real edgeDistortionHoverY: 0.25
+    property real magnificationHoverX: 0.95
+    property real magnificationHoverY: 0.95
+    property real edgeDistortionX: 0.36
+    property real edgeDistortionY: 0.36
+    property real edgeDistortionHoverX: 0.8
+    property real edgeDistortionHoverY: 0.8
     property real distortionWidthX: 0.58
     property real distortionWidthY: 0.58
     property real distortionWidthHoverX: 0.4
@@ -75,11 +75,11 @@ Item {
     property real mouseFollowY: 0.6
     property real maxMove: 72
     property real followSpeed: 14
-    property real outsideReach: 60
-    property real outsideFollowSpeed: 1.5
+    property real outsideReach: 29
+    property real outsideFollowSpeed: 5
     property bool returnOnLeave: true
     property real pressedScale: 0.96
-    property real hoverScale: 1.2
+    property real hoverScale: 1.1
     // glass-tool: end
 
     // For a tab shape instead of a round one: a rectangle with a tab on top at the left this size, and its corners

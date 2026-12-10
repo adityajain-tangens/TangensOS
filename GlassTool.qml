@@ -195,7 +195,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            color: ["#101418", "#f4f2ee", "white", "white"][backgroundChoice.currentIndex]
+            color: ["#101418", "white", "white", "white"][backgroundChoice.currentIndex]
 
             // Colourful
             Rectangle {
@@ -323,7 +323,8 @@ ApplicationWindow {
                 anchors.margins: 12
                 ComboBox {
                     id: backgroundChoice
-                    model: ["Dark background", "Light background", "Colourful background", "Checkerboard"]
+                    model: ["Dark background", "White background", "Colourful background", "Checkerboard"]
+                    currentIndex: 1
                     implicitContentWidthPolicy: ComboBox.WidestText
                 }
                 ComboBox {
