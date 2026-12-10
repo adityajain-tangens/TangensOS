@@ -69,10 +69,10 @@ Rectangle {
     signal textEdited(string text)
     signal scrolled(var scroll)
 
-    // The size it's laid out at: the size it has when maximized on its own (MaximizedViewItem: as large as fits in 80%
-    // of the window's width and 90% of its height, keeping its shape). Before it's in a window, its own size.
+    // The size it's laid out at: the size it has when maximized on its own, not counting the tab above it
+    // (MaximizedSize.qml). Before it's in a window, its own size.
     readonly property real layoutWidth: Window.width > 0
-        ? Math.max(1, Math.round(Math.min(Window.width * 0.8, Window.height * 0.9 * width / Math.max(1, height))))
+        ? Math.max(1, Math.round(MaximizedSize.single(Window.width, Window.height, width / Math.max(1, height)).width))
         : Math.max(1, width)
     readonly property real layoutHeight: Math.max(1, Math.round(layoutWidth * height / Math.max(1, width)))
     // How much it's shrunk to fit: 1 when it's shown at the size it's laid out at
@@ -194,6 +194,7 @@ Rectangle {
                     if ("shaped" in item) item.shaped.connect(frame.reshapeWanted)
                     if ("screenAreaWanted" in item) item.screenAreaWanted.connect(frame.areaFor)
                     if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized)
+                    if ("shrink" in item) item.shrink = Qt.binding(() => frame.shrink)
                 }
             }
 

@@ -22,6 +22,8 @@ qt_add_shaders(appTangens "shaders"
 
 # The one web profile all web pages share (WebProfile.qml)
 set_source_files_properties(WebProfile.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+# How big components are when maximized (MaximizedSize.qml)
+set_source_files_properties(MaximizedSize.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 # The QML files, bundled into the app under the name "Tangens"
 qt_add_qml_module(appTangens
@@ -46,6 +48,7 @@ qt_add_qml_module(appTangens
         MaximizedComponentsViewItem.qml
         ComponentSnapshotItem.qml
         WebProfile.qml
+        MaximizedSize.qml
         AppSnapshotItem.qml
         TopMostViewItem.qml
         GlassButton.qml

@@ -41,15 +41,12 @@ Item {
     // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
 
-    // The X button above each one, and the space left above each for it: the button, and 10 pixels below it.
-    // The button is the size set in GlassButton.qml (orbSize), read from this one, which isn't shown.
-    GlassButton { id: closeSizing; visible: false }
-    readonly property real closeSize: closeSizing.orbSize
-    readonly property real closeSpace: closeSize + 10
+    // The space left above each one for its tab, with its X button (MaximizedSize.qml)
+    readonly property real closeSpace: MaximizedSize.closeSpace
 
     // Where each shown component sits once grown, in the same order as frames: in rows of two, the last one
-    // in the middle when there's an odd number. All rows are as tall as each other, as tall as fits 80% of
-    // the window's width and 90% of its height, with 20 pixels between them, counting the space for the
+    // in the middle when there's an odd number. All rows are as tall as each other, as tall as fits the share of
+    // the window's width and height set in MaximizedSize.qml, with 20 pixels between them, counting the space for the
     // X button above each one (closeSpace). Each keeps its shape: everything in a component is shrunk as one
     // (ComponentFrame), so it only grows, nothing in it is laid out again.
     readonly property list<rect> layout: {
@@ -58,16 +55,18 @@ Item {
         for (let i = 0; i < aspects.length; i += 2)
             rows.push(aspects.slice(i, i + 2))
         const sum = (row) => row.reduce((a, b) => a + b, 0)
-        let rowHeight = (height * 0.9 - gap * (rows.length - 1)) / rows.length - closeSpace
+        let rowHeight = (height * MaximizedSize.heightShare - gap * (rows.length - 1)) / rows.length - closeSpace
         for (const row of rows)
-            rowHeight = Math.min(rowHeight, (width * 0.8 - gap * (row.length - 1)) / sum(row))
+            rowHeight = Math.min(rowHeight, (width * MaximizedSize.widthShare - gap * (row.length - 1)) / sum(row))
         const top = (height - (closeSpace + rowHeight) * rows.length - gap * (rows.length - 1)) / 2
         const rects = []
         rows.forEach((row, r) => {
             const rowWidth = rowHeight * sum(row) + gap * (row.length - 1)
             let x = (width - rowWidth) / 2
             for (const aspect of row) {
-                rects.push(Qt.rect(x, top + r * (closeSpace + rowHeight + gap) + closeSpace, rowHeight * aspect, rowHeight))
+                // On whole pixels, so what's inside isn't drawn between them and blurred
+                rects.push(Qt.rect(Math.round(x), Math.round(top + r * (closeSpace + rowHeight + gap) + closeSpace),
+                                   Math.round(rowHeight * aspect), Math.round(rowHeight)))
                 x += rowHeight * aspect + gap
             }
         })

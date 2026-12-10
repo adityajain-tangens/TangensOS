@@ -18,6 +18,11 @@ Item {
     property bool showBar: true
     // The page, for buttons kept outside it
     property alias page: page
+    // How much it's shrunk where it's shown (ComponentFrame's shrink): 1 when shown at the size it's laid out at.
+    // The page is painted at the size it's shown at and zoomed out by this much instead of painted full size and
+    // shrunk as a picture, which would blur it. Web pages can only zoom between 0.25 and 5.
+    property real shrink: 1
+    readonly property real pageZoom: Math.min(5, Math.max(0.25, shrink))
     onTextChanged: if (text !== page.url.toString()) go(text)
 
     // How far the page is scrolled, in the page's own pixels. Until the page has been scrolled back to
@@ -49,7 +54,10 @@ Item {
     // the page's title, address and all the text that can be seen on it, and the image at that point, if there is one.
     // Leaves out menus, footers and sidebars, where promotions and link lists usually are, and hidden text.
     function askContext(point, done) {
+        // In the page's own pixels, which are zoomed by pageZoom
         const at = page.mapFromItem(web, point)
+        at.x /= page.zoomFactor
+        at.y /= page.zoomFactor
         page.runJavaScript(`(() => {
             const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
             const range = document.createRange()
@@ -112,13 +120,15 @@ Item {
     }
 
     // The page itself, filling the space below the bar
+    // It's pageZoom times its space's size and grown back by as much, so it's painted at the size it's shown at.
     WebEngineView {
         id: page
-        anchors.top: web.showBar ? bar.bottom : parent.top
-        anchors.topMargin: web.showBar ? 4 : 0
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
+        y: web.showBar ? bar.height + 4 : 0
+        width: web.width * web.pageZoom
+        height: (web.height - y) * web.pageZoom
+        scale: 1 / web.pageZoom
+        transformOrigin: Item.TopLeft
+        zoomFactor: web.pageZoom
         // Remembers cookies and logins between launches (WebProfile.qml)
         profile: WebProfile
         url: "https://www.google.com"
