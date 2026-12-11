@@ -11,12 +11,13 @@ import QtQuick.Dialogs
 // off a fridge, it shifts a little, then the sides nearest the pointer come up (the first lift) and the rest follow
 // (the second lift). Let go, the two sides go back down with timings of their own, where the card is now. Opens instead
 // of Tangens when the app is started with --snapping-tool. The rectangle stands in for a component. The timelines below
-// it, one for the press and one for letting go, set when each step starts and ends; the curves on the right set how each
-// one moves.
+// it, one for the press, one for letting go and one for letting go while snapped, set when each step starts and ends; the
+// curves on the right set how each one moves. Dragged near another card, a card snaps to it: the edge that touches goes
+// back down while the far side stays up, and its corners line up with the other card's when they're close.
 ApplicationWindow {
     id: tool
     width: 1400
-    height: 900
+    height: 1000
     visible: true
     title: "Snapping tool"
     color: "#e9ebee"
@@ -51,11 +52,33 @@ ApplicationWindow {
     property string glowColor: "#ffffff"
     property real glowBlur: 26          // px
     property real glowSpread: 0         // px it reaches past the card's edge before blurring, to make it stronger
+    // Snapping to another card while dragged
+    property real snapDistance: 30      // px from the other card's edge (or corner) where it snaps
+    property real snapRelease: 60       // px it has to be dragged away to let go again
+    property real snapGap: 0            // px between the two cards when snapped
+    property real snapDuration: 150     // ms to snap in, or to let go of the snap
+    property var snapCurve: [0.2, 0.8, 0.3, 1]
+    property real snapTilt: 6           // degrees it tips up away from the snapped edge
+    property real snapShadowShift: 10   // px the shadow moves toward the side that's still up
+    // The glow while snapped, moved toward the side that's still up so the snapped edge has less of it
+    property real snapGlowOpacity: 0.9
+    property string snapGlowColor: "#ffffff"
+    property real snapGlowBlur: 30      // px
+    property real snapGlowSpread: 6     // px
+    property real snapGlowOffset: 12    // px toward the side that's still up
+    // Letting go while snapped: the side that's still up comes down, then the glow fades
+    property real snapDropStart: 0
+    property real snapDropEnd: 180
+    property var snapDropCurve: [0.4, 0, 0.2, 1]
+    property real snapGlowFadeStart: 150
+    property real snapGlowFadeEnd: 450
+    property var snapGlowFadeCurve: [0.4, 0, 0.2, 1]
     property bool slowMotion: false
 
     // When the last step ends, pressed and let go
     readonly property real liftDuration: Math.max(moveEnd, lift1End, lift2End)
     readonly property real dropDuration: Math.max(drop1End, drop2End)
+    readonly property real snapDropDuration: Math.max(snapDropEnd, snapGlowFadeEnd)
     // One row for each component. A list rather than a count, so adding one makes only that one and keeps the
     // others where they are.
     ListModel {
@@ -68,7 +91,7 @@ ApplicationWindow {
     property real topZ: 0
     // Where its animation is, for the timelines
     readonly property real playTime: activeCard ? activeCard.time : 0
-    readonly property bool dropping: activeCard ? activeCard.dropping : false
+    readonly property string playMode: activeCard ? activeCard.mode : "lift"
     // Where the timeline's tracks start and end, inside the timeline
     readonly property real trackLeft: 120
     readonly property real trackRight: 16
@@ -78,7 +101,9 @@ ApplicationWindow {
         "lift1Start", "lift1End", "lift1Curve", "lift2Start", "lift2End", "lift2Curve", "drop1Start", "drop1End",
         "drop1Curve", "drop2Start", "drop2End", "drop2Curve", "tilt", "liftedScale", "restingRadius", "liftedRadius",
         "shadowBlur", "shadowOffset", "shadowOpacity", "restingGlow", "glowColor", "glowBlur",
-        "glowSpread"]
+        "glowSpread", "snapDistance", "snapRelease", "snapGap", "snapDuration", "snapCurve", "snapTilt",
+        "snapShadowShift", "snapGlowOpacity", "snapGlowColor", "snapGlowBlur", "snapGlowSpread", "snapGlowOffset",
+        "snapDropStart", "snapDropEnd", "snapDropCurve", "snapGlowFadeStart", "snapGlowFadeEnd", "snapGlowFadeCurve"]
 
     // How far along the cubic Bézier curve [x1, y1, x2, y2] is at x (0 to 1), as in CSS's cubic-bezier()
     function ease(curve, x) {
@@ -166,6 +191,26 @@ ApplicationWindow {
             value: tool[option.name]
             onPressedChanged: if (pressed) tool.remember()
             onMoved: tool[option.name] = value
+        }
+    }
+
+    // A colour setting: a swatch that opens the colour picker
+    component ColorOption: RowLayout {
+        id: colorOption
+        required property string label
+        required property string name
+        Label { text: colorOption.label }
+        Rectangle {
+            width: 60
+            height: 22
+            radius: 4
+            color: tool[colorOption.name]
+            border.color: "#c4cad1"
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: tool.pickColor(colorOption.name)
+            }
         }
     }
 
@@ -294,8 +339,8 @@ ApplicationWindow {
     component Timeline: Pane {
         id: timelinePane
         required property string title
-        // For letting go, or for the press
-        required property bool release
+        // Which the timeline is for: "lift" (the press), "drop" (letting go) or "snapDrop" (letting go while snapped)
+        required property string mode
         default property alias lanes: laneColumn.data
         Layout.fillWidth: true
         background: Rectangle { color: "white" }
@@ -357,7 +402,7 @@ ApplicationWindow {
                             preventStealing: true
                             function scrub(x) {
                                 tool.scrub(Math.max(0, Math.min(tool.timelineLength, x / width * tool.timelineLength)),
-                                           timelinePane.release)
+                                           timelinePane.mode)
                             }
                             onPressed: mouse => scrub(mouse.x)
                             onPositionChanged: mouse => scrub(mouse.x)
@@ -368,7 +413,7 @@ ApplicationWindow {
 
             // Where the animation is, on the timeline that's playing
             Rectangle {
-                visible: tool.dropping === timelinePane.release
+                visible: tool.playMode === timelinePane.mode
                 x: tool.trackLeft + tool.playTime / tool.timelineLength * (laneColumn.width - tool.trackLeft - tool.trackRight) - 1
                 width: 2
                 height: laneColumn.height
@@ -377,17 +422,69 @@ ApplicationWindow {
         }
     }
 
-    // Shows the last pressed card at this moment of the press (lifting from flat) or of letting go (dropping from all the way up)
-    function scrub(time, release) {
+    // Shows the last pressed card at this moment of the press (lifting from flat), of letting go (dropping from all the
+    // way up) or of letting go while snapped (from snapped, along its last snapped edge)
+    function scrub(time, mode) {
         const card = activeCard
         if (!card)
             return
         card.stop()
-        card.fromNear = release ? 1 : 0
-        card.fromFar = release ? 1 : 0
+        card.fromNear = mode === "lift" ? 0 : 1
+        card.fromFar = mode === "lift" ? 0 : 1
         card.fromMove = 0
-        card.dropping = release
+        card.snapLookRaw = mode === "snapDrop" ? 1 : 0
+        card.mode = mode
         card.time = time
+    }
+
+    // Where card a snaps to while dragged, from where the pointer would put it: next to the nearest edge of another card
+    // that's within snapDistance and side by side with it, plus its corners lined up with that card's when they're close
+    function findSnap(a) {
+        const w = a.width, h = a.height, fx = a.freeX, fy = a.freeY
+        let best = null
+        for (let i = 0; i < cardRepeater.count; i++) {
+            const b = cardRepeater.itemAt(i)
+            if (!b || b === a)
+                continue
+            let options = []
+            // Side by side, up and down: a's left edge to b's right edge, or a's right edge to b's left edge
+            if (fy < b.y + b.height && fy + h > b.y) {
+                options.push({ edge: "left", x: b.x + b.width + snapGap, distance: Math.abs(fx - (b.x + b.width + snapGap)) })
+                options.push({ edge: "right", x: b.x - snapGap - w, distance: Math.abs(fx + w - (b.x - snapGap)) })
+            }
+            // Side by side, left and right: a's top edge to b's bottom edge, or a's bottom edge to b's top edge
+            if (fx < b.x + b.width && fx + w > b.x) {
+                options.push({ edge: "top", y: b.y + b.height + snapGap, distance: Math.abs(fy - (b.y + b.height + snapGap)) })
+                options.push({ edge: "bottom", y: b.y - snapGap - h, distance: Math.abs(fy + h - (b.y - snapGap)) })
+            }
+            for (const option of options) {
+                // Once snapped, it holds on until dragged farther away
+                const limit = a.snapEdge === option.edge && a.snapTarget === b ? snapRelease : snapDistance
+                if (option.distance <= limit && (!best || option.distance < best.distance)) {
+                    option.target = b
+                    best = option
+                }
+            }
+        }
+        if (!best) {
+            a.setSnap("", null, null, null, false)
+            return
+        }
+        // The corners: the two ends of the snapped edge lined up with the other card's
+        const b = best.target
+        const across = best.x !== undefined
+        const free = across ? fy : fx
+        const ends = across ? [b.y, b.y + b.height - h] : [b.x, b.x + b.width - w]
+        const cornerLimit = a.cornerSnapped && a.snapTarget === b ? snapRelease : snapDistance
+        let corner = null
+        for (const end of ends) {
+            if (Math.abs(free - end) <= cornerLimit && (corner === null || Math.abs(free - end) < Math.abs(free - corner)))
+                corner = end
+        }
+        if (across)
+            a.setSnap(best.edge, b, best.x, corner, corner !== null)
+        else
+            a.setSnap(best.edge, b, corner, best.y, corner !== null)
     }
 
     // A graph of one step's curve, with its two control points dragged to change it
@@ -501,15 +598,78 @@ ApplicationWindow {
         height: 320
         // Starts in the middle, each one added after the first a little lower and to the right
         Component.onCompleted: {
-            x = (parent.width - width) / 2 + index * 40
-            y = (parent.height - height) / 2 + index * 40
+            freeX = (parent.width - width) / 2 + index * 40
+            freeY = (parent.height - height) / 2 + index * 40
             if (index === 0)
                 tool.activeCard = card
         }
 
-        // ms since the press, or since letting go when dropping
+        // Where the pointer would put it, and where snapping puts it. On each axis it goes between the two as that
+        // axis snaps (1) or lets go (0).
+        property real freeX: 0
+        property real freeY: 0
+        property real snapX: 0
+        property real snapY: 0
+        property real snapBlendX: 0
+        property real snapBlendY: 0
+        x: freeX + (snapX - freeX) * tool.ease(tool.snapCurve, snapBlendX)
+        y: freeY + (snapY - freeY) * tool.ease(tool.snapCurve, snapBlendY)
+
+        // Which of its edges is snapped to another card: "left", "right", "top", "bottom", or "" for none
+        property string snapEdge: ""
+        // The last one, which it tips away from, also while letting go of the snap
+        property string lastEdge: "left"
+        property Item snapTarget: null
+        property bool cornerSnapped: false
+        // How snapped it looks, 0 to 1: the snapped edge back down and the far side up
+        property real snapLookRaw: 0
+        readonly property real snapLook: tool.ease(tool.snapCurve, snapLookRaw)
+        // The way from the snapped edge to the side that's still up
+        readonly property real edgeX: lastEdge === "left" ? 1 : lastEdge === "right" ? -1 : 0
+        readonly property real edgeY: lastEdge === "top" ? 1 : lastEdge === "bottom" ? -1 : 0
+
+        NumberAnimation on snapBlendX { id: snapAnimationX; running: false }
+        NumberAnimation on snapBlendY { id: snapAnimationY; running: false }
+        NumberAnimation on snapLookRaw { id: snapLookAnimation; running: false }
+        // Animates one of the three to 0 or 1, unless it's on its way there already
+        function animateTo(animation, from, to) {
+            if (animation.running ? animation.to === to : from === to)
+                return
+            animation.stop()
+            animation.to = to
+            animation.duration = Math.abs(to - from) * tool.snapDuration * (tool.slowMotion ? 8 : 1)
+            animation.start()
+        }
+        // Snaps to this edge of target (or lets go, with ""), at x sx and y sy; null for an axis that's free
+        function setSnap(edge, target, sx, sy, corner) {
+            snapTarget = target
+            cornerSnapped = corner
+            if (sx !== null)
+                snapX = sx
+            if (sy !== null)
+                snapY = sy
+            animateTo(snapAnimationX, snapBlendX, sx !== null ? 1 : 0)
+            animateTo(snapAnimationY, snapBlendY, sy !== null ? 1 : 0)
+            if (edge !== "")
+                lastEdge = edge
+            snapEdge = edge
+            animateTo(snapLookAnimation, snapLookRaw, edge !== "" ? 1 : 0)
+        }
+        // Stays where it is now, with nothing moving it toward a snap any more
+        function settle() {
+            const nowX = x, nowY = y
+            snapAnimationX.stop()
+            snapAnimationY.stop()
+            freeX = nowX
+            freeY = nowY
+            snapBlendX = 0
+            snapBlendY = 0
+        }
+
+        // ms since the press, or since letting go
         property real time: 0
-        property bool dropping: false
+        // "lift" while pressed, "drop" after letting go, "snapDrop" after letting go while snapped
+        property string mode: "lift"
         // Where each side was, and how far it had shifted, when pressed or let go, so it carries on from
         // there even when that's part way
         property real fromNear: 0
@@ -524,19 +684,30 @@ ApplicationWindow {
 
         readonly property real lift1: tool.progress(time, tool.lift1Start, tool.lift1End, tool.lift1Curve)
         readonly property real drop1: tool.progress(time, tool.drop1Start, tool.drop1End, tool.drop1Curve)
+        readonly property real snapDown: tool.progress(time, tool.snapDropStart, tool.snapDropEnd, tool.snapDropCurve)
+        readonly property real snapGlowFade: tool.progress(time, tool.snapGlowFadeStart, tool.snapGlowFadeEnd, tool.snapGlowFadeCurve)
         // How far up each side is, 0 to 1
-        readonly property real nearSide: dropping ? fromNear * (1 - drop1) : fromNear + (1 - fromNear) * lift1
-        readonly property real farSide: dropping
-            ? fromFar * (1 - tool.progress(time, tool.drop2Start, tool.drop2End, tool.drop2Curve))
-            : fromFar + (1 - fromFar) * tool.progress(time, tool.lift2Start, tool.lift2End, tool.lift2Curve)
+        readonly property real nearSide: mode === "lift" ? fromNear + (1 - fromNear) * lift1
+            : mode === "drop" ? fromNear * (1 - drop1)
+            : fromNear * (1 - snapDown)
+        readonly property real farSide: mode === "lift"
+            ? fromFar + (1 - fromFar) * tool.progress(time, tool.lift2Start, tool.lift2End, tool.lift2Curve)
+            : mode === "drop" ? fromFar * (1 - tool.progress(time, tool.drop2Start, tool.drop2End, tool.drop2Curve))
+            : fromFar * (1 - snapDown)
         // How far it has shifted: out with the move, then back with the first lift, so the point that was
         // pressed is under the pointer again once it's up. Let go, there's no move: it lands where it is.
-        readonly property real move: dropping
-            ? fromMove * (1 - drop1)
-            : tool.progress(time, tool.moveStart, tool.moveEnd, tool.moveCurve) * (1 - lift1)
+        readonly property real move: mode === "lift"
+            ? tool.progress(time, tool.moveStart, tool.moveEnd, tool.moveCurve) * (1 - lift1)
+            : fromMove * (1 - (mode === "drop" ? drop1 : snapDown))
         // 0 lying flat, 1 lifted all the way
         readonly property real lift: (nearSide + farSide) / 2
         readonly property real tipping: nearSide - farSide
+        // Snapped, half of it is up: for the shadow and the corners
+        readonly property real raise: lift * (1 - snapLook / 2)
+        // How far it tips up away from the snapped edge; let go while snapped, it comes down
+        readonly property real snapped: snapLook * (mode === "snapDrop" ? 1 - snapDown : 1)
+        // The snapped glow; let go while snapped, it fades after landing
+        readonly property real snapGlow: snapLook * (mode === "snapDrop" ? 1 - snapGlowFade : 1)
 
         NumberAnimation on time {
             id: timeAnimation
@@ -544,17 +715,28 @@ ApplicationWindow {
         }
         function stop() {
             timeAnimation.stop()
+            snapLookAnimation.stop()
         }
-        // Plays the press (lifting) or letting go (dropping) from the start, carrying on from where it is
-        function play(release) {
+        // Plays the press ("lift"), letting go ("drop") or letting go while snapped ("snapDrop") from the start,
+        // carrying on from where it is
+        function play(newMode) {
             const near = nearSide, far = farSide, moved = move
             timeAnimation.stop()
             fromNear = near
             fromFar = far
             fromMove = moved
-            dropping = release
+            if (newMode === "lift") {
+                // Starts unsnapped; snaps again as soon as it's dragged if it's next to another card
+                snapLookAnimation.stop()
+                snapLookRaw = 0
+                snapEdge = ""
+                snapTarget = null
+                cornerSnapped = false
+            }
+            mode = newMode
             time = 0
-            timeAnimation.to = release ? tool.dropDuration : tool.liftDuration
+            timeAnimation.to = newMode === "lift" ? tool.liftDuration
+                : newMode === "drop" ? tool.dropDuration : tool.snapDropDuration
             timeAnimation.duration = timeAnimation.to * (tool.slowMotion ? 8 : 1)
             timeAnimation.start()
         }
@@ -565,18 +747,26 @@ ApplicationWindow {
                 origin.y: card.height / 2
                 // Around the line at right angles to the pointer, so the side toward the pointer comes up
                 axis { x: card.pressY; y: -card.pressX; z: 0 }
-                angle: tool.tilt * card.tipping * Math.min(1, Math.hypot(card.pressX, card.pressY))
+                angle: tool.tilt * card.tipping * Math.min(1, Math.hypot(card.pressX, card.pressY)) * (1 - card.snapLook)
             },
-            // Grows out from where it was pressed, so that point stays under the pointer
+            // Snapped: around the snapped edge, so that edge stays against the other card and the far side comes up
+            Rotation {
+                origin.x: card.lastEdge === "left" ? 0 : card.lastEdge === "right" ? card.width : card.width / 2
+                origin.y: card.lastEdge === "top" ? 0 : card.lastEdge === "bottom" ? card.height : card.height / 2
+                axis { x: card.edgeY; y: -card.edgeX; z: 0 }
+                angle: tool.snapTilt * card.snapped
+            },
+            // Grows out from where it was pressed, so that point stays under the pointer. Snapped, it's back to its
+            // own size, so the snapped edge meets the other card.
             Scale {
                 origin.x: (1 + card.pressX) * card.width / 2
                 origin.y: (1 + card.pressY) * card.height / 2
-                xScale: 1 + (tool.liftedScale - 1) * card.lift
+                xScale: 1 + (tool.liftedScale - 1) * card.lift * (1 - card.snapLook)
                 yScale: xScale
             },
             Translate {
-                x: tool.moveDistance * card.move * card.towardX
-                y: tool.moveDistance * card.move * card.towardY
+                x: tool.moveDistance * card.move * card.towardX * (1 - card.snapLook)
+                y: tool.moveDistance * card.move * card.towardY * (1 - card.snapLook)
             }
         ]
 
@@ -598,10 +788,31 @@ ApplicationWindow {
             }
         }
 
+        // The snapped glow, behind the card, moved toward the side that's still up
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -tool.snapGlowSpread
+            radius: face.radius + tool.snapGlowSpread
+            color: tool.snapGlowColor
+            opacity: tool.snapGlowOpacity * Math.max(0, Math.min(1, card.snapGlow))
+            visible: opacity > 0
+            transform: Translate {
+                x: tool.snapGlowOffset * card.edgeX
+                y: tool.snapGlowOffset * card.edgeY
+            }
+            layer.enabled: true
+            layer.effect: MultiEffect {
+                autoPaddingEnabled: true
+                blurEnabled: true
+                blurMax: 128
+                blur: tool.snapGlowBlur / 128
+            }
+        }
+
         Rectangle {
             id: face
             anchors.fill: parent
-            radius: Math.max(0, tool.restingRadius + (tool.liftedRadius - tool.restingRadius) * card.lift)
+            radius: Math.max(0, tool.restingRadius + (tool.liftedRadius - tool.restingRadius) * card.raise)
             gradient: Gradient {
                 GradientStop { position: 0; color: "#ffffff" }
                 GradientStop { position: 1; color: "#dfe6ee" }
@@ -616,31 +827,51 @@ ApplicationWindow {
 
             layer.enabled: true
             layer.effect: MultiEffect {
-                readonly property real lift: Math.max(0, Math.min(1, card.lift))
+                readonly property real raise: Math.max(0, Math.min(1, card.raise))
+                readonly property real snapped: Math.max(0, Math.min(1, card.snapped))
                 shadowEnabled: true
                 autoPaddingEnabled: true
-                // The shadow underneath, there only as it lifts
+                // The shadow underneath, there only as it lifts; snapped, it moves toward the side that's still up
                 shadowColor: "black"
-                shadowOpacity: tool.shadowOpacity * lift
+                shadowOpacity: tool.shadowOpacity * raise
                 // Blurs up to 128 px; MultiEffect's own blur only goes from 0 to 1 of that
                 blurMax: 128
                 shadowBlur: tool.shadowBlur / 128
-                shadowVerticalOffset: tool.shadowOffset * lift
+                shadowHorizontalOffset: tool.snapShadowShift * snapped * card.edgeX
+                shadowVerticalOffset: tool.shadowOffset * raise + tool.snapShadowShift * snapped * card.edgeY
             }
         }
 
         MouseArea {
             anchors.fill: parent
-            drag.target: card
+            // Where in the card the pointer grabbed it, in px
+            property real grabX: 0
+            property real grabY: 0
             onPressed: mouse => {
                 // On top of the others, and the one the timelines show
                 card.z = ++tool.topZ
                 tool.activeCard = card
+                card.settle()
+                const p = mapToItem(card.parent, mouse.x, mouse.y)
+                grabX = p.x - card.x
+                grabY = p.y - card.y
                 card.pressX = (mouse.x - width / 2) / (width / 2)
                 card.pressY = (mouse.y - height / 2) / (height / 2)
-                card.play(false)
+                card.play("lift")
             }
-            onReleased: card.play(true)
+            onPositionChanged: mouse => {
+                if (!pressed)
+                    return
+                const p = mapToItem(card.parent, mouse.x, mouse.y)
+                card.freeX = p.x - grabX
+                card.freeY = p.y - grabY
+                tool.findSnap(card)
+            }
+            onReleased: {
+                const snappedNow = card.snapEdge !== ""
+                card.settle()
+                card.play(snappedNow ? "snapDrop" : "drop")
+            }
         }
 
         // Dragging the bottom-right corner resizes it, without lifting it
@@ -722,6 +953,7 @@ ApplicationWindow {
                 clip: true
 
                 Repeater {
+                    id: cardRepeater
                     model: cards
                     Card {}
                 }
@@ -729,7 +961,7 @@ ApplicationWindow {
 
             Timeline {
                 title: "Press"
-                release: false
+                mode: "lift"
                 Lane { label: "Move"; startName: "moveStart"; endName: "moveEnd"; color: "#2f9e6e" }
                 Lane { label: "First lift"; startName: "lift1Start"; endName: "lift1End"; color: "#2f6fde" }
                 Lane { label: "Second lift"; startName: "lift2Start"; endName: "lift2End"; color: "#d9672b" }
@@ -741,9 +973,20 @@ ApplicationWindow {
             }
             Timeline {
                 title: "Let go"
-                release: true
+                mode: "drop"
                 Lane { label: "First lift"; startName: "drop1Start"; endName: "drop1End"; color: "#2f6fde" }
                 Lane { label: "Second lift"; startName: "drop2Start"; endName: "drop2End"; color: "#d9672b" }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: "#e3e6ea"
+            }
+            Timeline {
+                title: "Let go snapped"
+                mode: "snapDrop"
+                Lane { label: "Side down"; startName: "snapDropStart"; endName: "snapDropEnd"; color: "#8a4fd6" }
+                Lane { label: "Glow fade"; startName: "snapGlowFadeStart"; endName: "snapGlowFadeEnd"; color: "#c9a227" }
             }
         }
 
@@ -805,24 +1048,20 @@ ApplicationWindow {
                     Option { label: "Resting glow opacity"; name: "restingGlow"; from: 0; to: 1 }
                     Option { label: "Resting glow blur (px)"; name: "glowBlur"; from: 0; to: 128; step: 1 }
                     Option { label: "Resting glow spread (px)"; name: "glowSpread"; from: 0; to: 60; step: 0.5 }
-                    RowLayout {
-                        Label { text: "Resting glow colour" }
-                        Rectangle {
-                            width: 60
-                            height: 22
-                            radius: 4
-                            color: tool.glowColor
-                            border.color: "#c4cad1"
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    glowColorDialog.selectedColor = tool.glowColor
-                                    glowColorDialog.open()
-                                }
-                            }
-                        }
-                    }
+                    ColorOption { label: "Resting glow colour"; name: "glowColor" }
+
+                    Label { text: "Snapping"; font.weight: Font.DemiBold; Layout.topMargin: 8 }
+                    Option { label: "Snap distance (px)"; name: "snapDistance"; from: 0; to: 150; step: 1 }
+                    Option { label: "Let go of snap at (px)"; name: "snapRelease"; from: 0; to: 250; step: 1 }
+                    Option { label: "Gap (px)"; name: "snapGap"; from: 0; to: 80; step: 1 }
+                    Option { label: "Snap duration (ms)"; name: "snapDuration"; from: 0; to: 1000; step: 10 }
+                    Option { label: "Snapped tilt (degrees)"; name: "snapTilt"; from: 0; to: 40; step: 0.5 }
+                    Option { label: "Snapped shadow shift (px)"; name: "snapShadowShift"; from: -60; to: 60; step: 1 }
+                    Option { label: "Snapped glow opacity"; name: "snapGlowOpacity"; from: 0; to: 1 }
+                    Option { label: "Snapped glow blur (px)"; name: "snapGlowBlur"; from: 0; to: 128; step: 1 }
+                    Option { label: "Snapped glow spread (px)"; name: "snapGlowSpread"; from: 0; to: 60; step: 0.5 }
+                    Option { label: "Snapped glow offset (px)"; name: "snapGlowOffset"; from: -60; to: 60; step: 0.5 }
+                    ColorOption { label: "Snapped glow colour"; name: "snapGlowColor" }
 
                     Label { text: "Press"; font.weight: Font.DemiBold; Layout.topMargin: 8 }
                     CurveEditor { label: "Move"; name: "moveCurve"; color: "#2f9e6e" }
@@ -831,17 +1070,30 @@ ApplicationWindow {
                     Label { text: "Let go (how far down)"; font.weight: Font.DemiBold; Layout.topMargin: 8 }
                     CurveEditor { label: "First lift"; name: "drop1Curve"; color: "#2f6fde" }
                     CurveEditor { label: "Second lift"; name: "drop2Curve"; color: "#d9672b" }
+                    Label { text: "Snapping"; font.weight: Font.DemiBold; Layout.topMargin: 8 }
+                    CurveEditor { label: "Snap in and out"; name: "snapCurve"; color: "#2f9e6e" }
+                    Label { text: "Let go snapped (how far)"; font.weight: Font.DemiBold; Layout.topMargin: 8 }
+                    CurveEditor { label: "Side down"; name: "snapDropCurve"; color: "#8a4fd6" }
+                    CurveEditor { label: "Glow fade"; name: "snapGlowFadeCurve"; color: "#c9a227" }
                 }
             }
         }
     }
 
+    // Opens the colour picker for a colour setting
+    function pickColor(name) {
+        colorDialog.settingName = name
+        colorDialog.selectedColor = tool[name]
+        colorDialog.open()
+    }
     ColorDialog {
-        id: glowColorDialog
+        id: colorDialog
+        // The setting it's picking for
+        property string settingName
         options: ColorDialog.ShowAlphaChannel
         onAccepted: {
             tool.remember()
-            tool.glowColor = selectedColor.toString()
+            tool[settingName] = selectedColor.toString()
         }
     }
 }
