@@ -41,6 +41,8 @@ Item {
     property real distortionWidthHoverY: 0.4
     property real centerBulge: 0
     property real centerBulgeHover: 0.3
+    property real edgeMirror: 0
+    property real mirrorWidth: 10
     property real colorFringeX: 0.03
     property real colorFringeY: 0.03
     property real blurAmount: 0
@@ -283,6 +285,8 @@ Item {
         property real magnification: button.magnification / scale
         property real edgeDistortion: button.edgeDistortion
         property real centerBulge: button.centerBulgeAmount
+        property real edgeMirror: button.edgeMirror
+        property real mirrorWidth: button.mirrorWidth
         property real distortionWidth: button.distortionWidthPixels
         property real colorFringe: button.colorFringe
         property real blurAmount: button.blurAmount

@@ -2,7 +2,8 @@
 
 // Draws the glass orb of GlassButton.qml: the button's content, seen through a ball of glass.
 // Given a tab size, it's instead a rectangle with a tab on top at the left, like ExpandedNavigationContainerItem's.
-// The middle is magnified, the rim stretches and bends it outward, and the colours split slightly near the edge.
+// The middle is magnified, the rim stretches and bends it outward (or shows it flipped, edgeMirror), and the
+// colours split slightly near the edge.
 // Wherever the bending looks past the content, it's see-through, so what's behind the button shows.
 
 layout(location = 0) in vec2 qt_TexCoord0;
@@ -51,6 +52,9 @@ layout(std140, binding = 0) uniform buf {
     vec2 rightGlintPosition;
     float centerBulge;      // how much the whole orb bends the content like a ball: most magnified in the middle,
                             // less and less toward the rim. 0 is flat, the bending only at the rim.
+    float edgeMirror;       // 0 to 1: how much the rim shows a flipped copy of the content just inside it, like the
+                            // edge of a thick pane of glass, instead of only stretching it. 0 is off.
+    float mirrorWidth;      // in pixels in from the edge: how deep the flipped copy reaches
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -87,6 +91,14 @@ float fromEdgeAt(vec2 point)
     }
     // A rounded rectangle whose corners are as round as they can be: a circle when square
     return -roundedBox(point, vec2(0.0), orbSize, min(orbSize.x, orbSize.y) * 0.5);
+}
+
+// Which way is straight in from the nearest edge, at a point (in pixels from the orb's top-left)
+vec2 inwardAt(vec2 point)
+{
+    vec2 g = vec2(fromEdgeAt(point + vec2(1.0, 0.0)) - fromEdgeAt(point - vec2(1.0, 0.0)),
+                  fromEdgeAt(point + vec2(0.0, 1.0)) - fromEdgeAt(point - vec2(0.0, 1.0)));
+    return length(g) > 1e-4 ? normalize(g) : vec2(0.0);
 }
 
 // A glint: a line `inset` in from the edge, so it follows the edge's curve, `width` thick,
@@ -132,9 +144,15 @@ void main()
     scale *= 1.0 - centerBulge * (1.0 - r * r);
     float fringe = colorFringe * e;
 
-    vec4 g = blurred(halfSize + q * scale);
-    float red = blurred(halfSize + q * scale * (1.0 + fringe)).r;
-    float blue = blurred(halfSize + q * scale * (1.0 - fringe)).b;
+    // The mirror: within mirrorWidth of the edge, it looks at the content as far in past mirrorWidth as the point
+    // is in front of it, so the strip by the edge shows the strip inside it flipped, meeting it at mirrorWidth
+    vec2 seen = q;
+    if (edgeMirror > 0.0 && mirrorWidth > 0.0 && fromEdge < mirrorWidth)
+        seen += inwardAt(point) * edgeMirror * 2.0 * (mirrorWidth - max(fromEdge, 0.0));
+
+    vec4 g = blurred(halfSize + seen * scale);
+    float red = blurred(halfSize + seen * scale * (1.0 + fringe)).r;
+    float blue = blurred(halfSize + seen * scale * (1.0 - fringe)).b;
     vec4 col = vec4(red, g.g, blue, g.a);
 
     // Tint the content only, so empty space stays clear

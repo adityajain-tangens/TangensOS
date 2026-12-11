@@ -88,6 +88,8 @@ Item {
         distortionWidthHoverY: 0.58
         centerBulge: 0
         centerBulgeHover: 0
+        edgeMirror: 1
+        mirrorWidth: 5.5
         colorFringeX: 0
         colorFringeY: 0
         blurAmount: 0
@@ -102,7 +104,7 @@ Item {
         rimSheen: 0.35
         borderWidth: 0.5
         borderColor: "#000000"
-        borderOpacity: 0.23
+        borderOpacity: 0.05
         borderSoftness: 1.5
         shadowColor: "#000000"
         shadowOpacity: 0.08
