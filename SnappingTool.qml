@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Effects
 import QtQuick.Shapes
+import QtQuick.Dialogs
 
 // A tool for tuning how a component lifts off and goes back down when it's pressed and dragged: like a magnet taken
 // off a fridge, it shifts a little, then the sides nearest the pointer come up (the first lift) and the rest follow
@@ -45,7 +46,11 @@ ApplicationWindow {
     property real shadowBlur: 26        // px
     property real shadowOffset: 14
     property real shadowOpacity: 0.35
-    property real restingGlow: 0.9      // the soft white edge the card has when it lies flat
+    // The soft edge the card has when it lies flat, fading out as it lifts
+    property real restingGlow: 0.9      // its opacity
+    property string glowColor: "#ffffff"
+    property real glowBlur: 26          // px
+    property real glowSpread: 0         // px it reaches past the card's edge before blurring, to make it stronger
     property bool slowMotion: false
 
     // When the last step ends, pressed and let go
@@ -62,7 +67,8 @@ ApplicationWindow {
     readonly property var settingNames: ["timelineLength", "moveStart", "moveEnd", "moveDistance", "moveCurve",
         "lift1Start", "lift1End", "lift1Curve", "lift2Start", "lift2End", "lift2Curve", "drop1Start", "drop1End",
         "drop1Curve", "drop2Start", "drop2End", "drop2Curve", "tilt", "liftedScale", "restingRadius", "liftedRadius",
-        "shadowBlur", "shadowOffset", "shadowOpacity", "restingGlow"]
+        "shadowBlur", "shadowOffset", "shadowOpacity", "restingGlow", "glowColor", "glowBlur",
+        "glowSpread"]
 
     // How far along the cubic Bézier curve [x1, y1, x2, y2] is at x (0 to 1), as in CSS's cubic-bezier()
     function ease(curve, x) {
@@ -569,7 +575,26 @@ ApplicationWindow {
                         }
                     ]
 
+                    // The resting glow, behind the card
                     Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -tool.glowSpread
+                        radius: face.radius + tool.glowSpread
+                        color: tool.glowColor
+                        opacity: tool.restingGlow * (1 - Math.max(0, Math.min(1, card.lift)))
+                        visible: opacity > 0
+                        layer.enabled: true
+                        layer.effect: MultiEffect {
+                            autoPaddingEnabled: true
+                            blurEnabled: true
+                            // Blurs up to 128 px; MultiEffect's own blur only goes from 0 to 1 of that
+                            blurMax: 128
+                            blur: tool.glowBlur / 128
+                        }
+                    }
+
+                    Rectangle {
+                        id: face
                         anchors.fill: parent
                         radius: Math.max(0, tool.restingRadius + (tool.liftedRadius - tool.restingRadius) * card.lift)
                         gradient: Gradient {
@@ -589,9 +614,9 @@ ApplicationWindow {
                             readonly property real lift: Math.max(0, Math.min(1, card.lift))
                             shadowEnabled: true
                             autoPaddingEnabled: true
-                            // Flat: a soft white edge all round. Lifted: a dark shadow underneath.
-                            shadowColor: Qt.rgba(1 - lift, 1 - lift, 1 - lift, 1)
-                            shadowOpacity: tool.restingGlow + (tool.shadowOpacity - tool.restingGlow) * lift
+                            // The shadow underneath, there only as it lifts
+                            shadowColor: "black"
+                            shadowOpacity: tool.shadowOpacity * lift
                             // Blurs up to 128 px; MultiEffect's own blur only goes from 0 to 1 of that
                             blurMax: 128
                             shadowBlur: tool.shadowBlur / 128
@@ -663,7 +688,7 @@ ApplicationWindow {
                             text: "Copy settings"
                             onClicked: GlassToolFile.copy(tool.settingNames.map(name => {
                                 const value = tool[name]
-                                const type = Array.isArray(value) ? "var" : "real"
+                                const type = Array.isArray(value) ? "var" : typeof value === "string" ? "color" : "real"
                                 return "property " + type + " " + name + ": " + JSON.stringify(value)
                             }).join("\n"))
                         }
@@ -683,7 +708,27 @@ ApplicationWindow {
                     Option { label: "Shadow blur (px)"; name: "shadowBlur"; from: 0; to: 128; step: 1 }
                     Option { label: "Shadow offset"; name: "shadowOffset"; from: 0; to: 60; step: 1 }
                     Option { label: "Shadow opacity"; name: "shadowOpacity"; from: 0; to: 1 }
-                    Option { label: "Resting glow"; name: "restingGlow"; from: 0; to: 1 }
+                    Option { label: "Resting glow opacity"; name: "restingGlow"; from: 0; to: 1 }
+                    Option { label: "Resting glow blur (px)"; name: "glowBlur"; from: 0; to: 128; step: 1 }
+                    Option { label: "Resting glow spread (px)"; name: "glowSpread"; from: 0; to: 60; step: 0.5 }
+                    RowLayout {
+                        Label { text: "Resting glow colour" }
+                        Rectangle {
+                            width: 60
+                            height: 22
+                            radius: 4
+                            color: tool.glowColor
+                            border.color: "#c4cad1"
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    glowColorDialog.selectedColor = tool.glowColor
+                                    glowColorDialog.open()
+                                }
+                            }
+                        }
+                    }
 
                     Label { text: "Press"; font.weight: Font.DemiBold; Layout.topMargin: 8 }
                     CurveEditor { label: "Move"; name: "moveCurve"; color: "#2f9e6e" }
@@ -694,6 +739,15 @@ ApplicationWindow {
                     CurveEditor { label: "Second lift"; name: "drop2Curve"; color: "#d9672b" }
                 }
             }
+        }
+    }
+
+    ColorDialog {
+        id: glowColorDialog
+        options: ColorDialog.ShowAlphaChannel
+        onAccepted: {
+            tool.remember()
+            tool.glowColor = selectedColor.toString()
         }
     }
 }
