@@ -59,6 +59,7 @@ qt_add_qml_module(appTangens
         CloseIcon.qml
         GlassContent.qml
         GlassTool.qml
+        SnappingTool.qml
         ExpandedNavigationContainerItem.qml
         LensItem.qml
         LensMath.js

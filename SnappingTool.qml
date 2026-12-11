@@ -1,0 +1,699 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Effects
+import QtQuick.Shapes
+
+// A tool for tuning how a component lifts off and goes back down when it's pressed and dragged: like a magnet taken
+// off a fridge, it shifts a little, then the sides nearest the pointer come up (the first lift) and the rest follow
+// (the second lift). Let go, the two sides go back down with timings of their own, where the card is now. Opens instead
+// of Tangens when the app is started with --snapping-tool. The rectangle stands in for a component. The timelines below
+// it, one for the press and one for letting go, set when each step starts and ends; the curves on the right set how each
+// one moves.
+ApplicationWindow {
+    id: tool
+    width: 1400
+    height: 900
+    visible: true
+    title: "Snapping tool"
+    color: "#e9ebee"
+
+    // The options, with what they start at. Times are in ms from the press, or from letting go for the drops.
+    property real timelineLength: 500
+    property real moveStart: 0
+    property real moveEnd: 90
+    property real moveDistance: 6       // px it moves before lifting, toward the pointer (away from it when below 0); the first lift moves it back
+    property var moveCurve: [0.3, 0, 0.2, 1]
+    property real lift1Start: 30        // the sides nearest the pointer
+    property real lift1End: 160
+    property var lift1Curve: [0.2, 0.8, 0.3, 1]
+    property real lift2Start: 80        // the sides farthest from it
+    property real lift2End: 240
+    property var lift2Curve: [0.4, 0, 0.2, 1]
+    property real drop1Start: 50        // letting go: the sides nearest the pointer going back down
+    property real drop1End: 200
+    property var drop1Curve: [0.4, 0, 0.2, 1]
+    property real drop2Start: 0         // and the sides farthest from it
+    property real drop2End: 120
+    property var drop2Curve: [0.4, 0, 0.2, 1]
+    property real tilt: 9               // degrees the card tips when one side is all the way up and the other is down
+    property real liftedScale: 1.04
+    property real restingRadius: 0
+    property real liftedRadius: 18
+    property real shadowBlur: 26        // px
+    property real shadowOffset: 14
+    property real shadowOpacity: 0.35
+    property real restingGlow: 0.9      // the soft white edge the card has when it lies flat
+    property bool slowMotion: false
+
+    // When the last step ends, pressed and let go
+    readonly property real liftDuration: Math.max(moveEnd, lift1End, lift2End)
+    readonly property real dropDuration: Math.max(drop1End, drop2End)
+    // Where the card's animation is, for the timelines
+    readonly property real playTime: card.time
+    readonly property bool dropping: card.dropping
+    // Where the timeline's tracks start and end, inside the timeline
+    readonly property real trackLeft: 120
+    readonly property real trackRight: 16
+
+    // The settings undo, redo and Copy settings work on (not slow motion, which is only for watching)
+    readonly property var settingNames: ["timelineLength", "moveStart", "moveEnd", "moveDistance", "moveCurve",
+        "lift1Start", "lift1End", "lift1Curve", "lift2Start", "lift2End", "lift2Curve", "drop1Start", "drop1End",
+        "drop1Curve", "drop2Start", "drop2End", "drop2Curve", "tilt", "liftedScale", "restingRadius", "liftedRadius",
+        "shadowBlur", "shadowOffset", "shadowOpacity", "restingGlow"]
+
+    // How far along the cubic Bézier curve [x1, y1, x2, y2] is at x (0 to 1), as in CSS's cubic-bezier()
+    function ease(curve, x) {
+        if (x <= 0)
+            return 0
+        if (x >= 1)
+            return 1
+        const bezier = (a, b, t) => 3 * a * (1 - t) * (1 - t) * t + 3 * b * (1 - t) * t * t + t * t * t
+        let low = 0, high = 1, t = x
+        for (let i = 0; i < 24; i++) {
+            t = (low + high) / 2
+            if (bezier(curve[0], curve[2], t) < x)
+                low = t
+            else
+                high = t
+        }
+        return bezier(curve[1], curve[3], t)
+    }
+    // How far a step is at this time: 0 before it starts, 1 after it ends
+    function progress(time, start, end, curve) {
+        return ease(curve, (time - start) / Math.max(1, end - start))
+    }
+
+    // Undo and redo: each change saves all the settings as they were just before it
+    property var undoStack: []
+    property var redoStack: []
+
+    function snapshot() {
+        let values = {}
+        for (const name of settingNames)
+            values[name] = tool[name]
+        return values
+    }
+    function restore(values) {
+        for (const name in values)
+            tool[name] = values[name]
+    }
+    // Call just before changing a setting
+    function remember() {
+        undoStack = undoStack.concat([snapshot()])
+        redoStack = []
+    }
+    function undo() {
+        if (undoStack.length === 0)
+            return
+        redoStack = redoStack.concat([snapshot()])
+        restore(undoStack[undoStack.length - 1])
+        undoStack = undoStack.slice(0, -1)
+    }
+    function redo() {
+        if (redoStack.length === 0)
+            return
+        undoStack = undoStack.concat([snapshot()])
+        restore(redoStack[redoStack.length - 1])
+        redoStack = redoStack.slice(0, -1)
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Undo]
+        onActivated: tool.undo()
+    }
+    Shortcut {
+        sequences: [StandardKey.Redo]
+        onActivated: tool.redo()
+    }
+
+    // A slider for one setting
+    component Option: ColumnLayout {
+        id: option
+        required property string label
+        required property string name
+        property real from: 0
+        property real to: 1
+        property real step: 0.01
+        spacing: 0
+        Layout.fillWidth: true
+        Label {
+            text: option.label + ": " + +tool[option.name].toFixed(2)
+        }
+        Slider {
+            Layout.fillWidth: true
+            from: option.from
+            to: option.to
+            stepSize: option.step
+            value: tool[option.name]
+            onPressedChanged: if (pressed) tool.remember()
+            onMoved: tool[option.name] = value
+        }
+    }
+
+    // A point on the timeline, dragged left and right to change when a step starts or ends. Sits in a lane's track.
+    component TimePoint: Rectangle {
+        id: point
+        required property string name
+        property real minimum: 0
+        property real maximum: tool.timelineLength
+        width: 16
+        height: 16
+        radius: 8
+        border.color: "white"
+        border.width: 2
+        x: tool[name] / tool.timelineLength * parent.width - width / 2
+        anchors.verticalCenter: parent.verticalCenter
+
+        Label {
+            visible: pointMouse.pressed || pointMouse.containsMouse
+            anchors.bottom: parent.top
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: Math.round(tool[point.name]) + " ms"
+            font.pixelSize: 11
+        }
+        MouseArea {
+            id: pointMouse
+            anchors.fill: parent
+            anchors.margins: -6
+            hoverEnabled: true
+            preventStealing: true
+            cursorShape: Qt.SizeHorCursor
+            onPressed: tool.remember()
+            onPositionChanged: mouse => {
+                if (!pressed)
+                    return
+                const x = mapToItem(point.parent, mouse.x, 0).x
+                const time = Math.round(x / point.parent.width * tool.timelineLength)
+                tool[point.name] = Math.max(point.minimum, Math.min(point.maximum, time))
+            }
+        }
+    }
+
+    // One step's row on the timeline: its name, a bar from its start to its end, and a point at each end
+    component Lane: Item {
+        id: lane
+        required property string label
+        required property string startName
+        required property string endName
+        required property color color
+        Layout.fillWidth: true
+        Layout.preferredHeight: 34
+
+        Label {
+            anchors.verticalCenter: parent.verticalCenter
+            x: 8
+            text: lane.label
+        }
+        Item {
+            id: track
+            anchors.fill: parent
+            anchors.leftMargin: tool.trackLeft
+            anchors.rightMargin: tool.trackRight
+
+            Rectangle {
+                width: parent.width
+                height: 2
+                anchors.verticalCenter: parent.verticalCenter
+                color: "#dde1e6"
+            }
+            Rectangle {
+                x: tool[lane.startName] / tool.timelineLength * track.width
+                width: (tool[lane.endName] - tool[lane.startName]) / tool.timelineLength * track.width
+                height: 8
+                radius: 4
+                anchors.verticalCenter: parent.verticalCenter
+                color: lane.color
+                opacity: barMouse.pressed || barMouse.containsMouse ? 0.7 : 0.4
+
+                // Dragging the bar moves its start and end together
+                MouseArea {
+                    id: barMouse
+                    anchors.fill: parent
+                    anchors.topMargin: -8
+                    anchors.bottomMargin: -8
+                    hoverEnabled: true
+                    preventStealing: true
+                    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                    // Where it was pressed, in ms, and the start and end then
+                    property real pressTime: 0
+                    property real pressStart: 0
+                    property real pressEnd: 0
+                    function timeAt(mouseX) {
+                        return mapToItem(track, mouseX, 0).x / track.width * tool.timelineLength
+                    }
+                    onPressed: mouse => {
+                        tool.remember()
+                        pressTime = timeAt(mouse.x)
+                        pressStart = tool[lane.startName]
+                        pressEnd = tool[lane.endName]
+                    }
+                    onPositionChanged: mouse => {
+                        if (!pressed)
+                            return
+                        // Kept inside the timeline
+                        const shift = Math.max(-pressStart, Math.min(tool.timelineLength - pressEnd,
+                                                                     Math.round(timeAt(mouse.x) - pressTime)))
+                        tool[lane.startName] = pressStart + shift
+                        tool[lane.endName] = pressEnd + shift
+                    }
+                }
+            }
+            TimePoint {
+                name: lane.startName
+                maximum: tool[lane.endName]
+                color: lane.color
+            }
+            TimePoint {
+                name: lane.endName
+                minimum: tool[lane.startName]
+                color: lane.color
+            }
+        }
+    }
+
+    // A timeline: a ruler along the top that can be dragged on to see any moment, then a lane for each step
+    component Timeline: Pane {
+        id: timelinePane
+        required property string title
+        // For letting go, or for the press
+        required property bool release
+        default property alias lanes: laneColumn.data
+        Layout.fillWidth: true
+        background: Rectangle { color: "white" }
+
+        Item {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            implicitHeight: laneColumn.implicitHeight
+
+            ColumnLayout {
+                id: laneColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: 0
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 26
+
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: 8
+                        text: timelinePane.title
+                        font.weight: Font.DemiBold
+                    }
+                    Item {
+                        id: rulerTrack
+                        anchors.fill: parent
+                        anchors.leftMargin: tool.trackLeft
+                        anchors.rightMargin: tool.trackRight
+
+                        // A tick every 50 ms, with a number every 100 ms (every 500 ms on a long timeline)
+                        Repeater {
+                            model: Math.floor(tool.timelineLength / 50) + 1
+                            Item {
+                                id: tick
+                                required property int index
+                                readonly property int ms: index * 50
+                                readonly property bool numbered: ms % (tool.timelineLength > 1500 ? 500 : 100) === 0
+                                x: ms / tool.timelineLength * rulerTrack.width
+                                height: rulerTrack.height
+                                Rectangle {
+                                    anchors.bottom: parent.bottom
+                                    width: 1
+                                    height: tick.numbered ? 8 : 4
+                                    color: "#b4bac2"
+                                }
+                                Label {
+                                    visible: tick.numbered
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: tick.ms
+                                    font.pixelSize: 10
+                                    color: "#6c747e"
+                                }
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            preventStealing: true
+                            function scrub(x) {
+                                tool.scrub(Math.max(0, Math.min(tool.timelineLength, x / width * tool.timelineLength)),
+                                           timelinePane.release)
+                            }
+                            onPressed: mouse => scrub(mouse.x)
+                            onPositionChanged: mouse => scrub(mouse.x)
+                        }
+                    }
+                }
+            }
+
+            // Where the animation is, on the timeline that's playing
+            Rectangle {
+                visible: tool.dropping === timelinePane.release
+                x: tool.trackLeft + tool.playTime / tool.timelineLength * (laneColumn.width - tool.trackLeft - tool.trackRight) - 1
+                width: 2
+                height: laneColumn.height
+                color: "#e0384b"
+            }
+        }
+    }
+
+    // Shows the card at this moment of the press (lifting from flat) or of letting go (dropping from all the way up)
+    function scrub(time, release) {
+        card.stop()
+        card.fromNear = release ? 1 : 0
+        card.fromFar = release ? 1 : 0
+        card.fromMove = 0
+        card.dropping = release
+        card.time = time
+    }
+
+    // A graph of one step's curve, with its two control points dragged to change it
+    component CurveEditor: ColumnLayout {
+        id: editor
+        required property string label
+        required property string name
+        required property color color
+        readonly property var curve: tool[name]
+        Layout.fillWidth: true
+        spacing: 4
+
+        Label {
+            text: editor.label + "   " + editor.curve.map(value => value.toFixed(2)).join(", ")
+        }
+        Rectangle {
+            id: plot
+            Layout.fillWidth: true
+            Layout.preferredHeight: width
+            color: "#f6f7f9"
+            border.color: "#dde1e6"
+
+            // The curve's 0-to-1 square, with room above and below it for curves that go past the ends
+            readonly property real margin: 12
+            readonly property real roomY: height * 0.2
+            function toX(value) { return margin + value * (width - 2 * margin) }
+            function toY(value) { return height - roomY - value * (height - 2 * roomY) }
+
+            Rectangle {
+                x: plot.toX(0)
+                y: plot.toY(1)
+                width: plot.toX(1) - x
+                height: plot.toY(0) - y
+                color: "transparent"
+                border.color: "#e3e6ea"
+            }
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+                // The handles' lines
+                ShapePath {
+                    strokeColor: "#a0a7b0"
+                    strokeWidth: 1
+                    fillColor: "transparent"
+                    startX: plot.toX(0)
+                    startY: plot.toY(0)
+                    PathLine { x: plot.toX(editor.curve[0]); y: plot.toY(editor.curve[1]) }
+                    PathMove { x: plot.toX(1); y: plot.toY(1) }
+                    PathLine { x: plot.toX(editor.curve[2]); y: plot.toY(editor.curve[3]) }
+                }
+                // The curve
+                ShapePath {
+                    strokeColor: editor.color
+                    strokeWidth: 3
+                    fillColor: "transparent"
+                    startX: plot.toX(0)
+                    startY: plot.toY(0)
+                    PathCubic {
+                        x: plot.toX(1)
+                        y: plot.toY(1)
+                        control1X: plot.toX(editor.curve[0])
+                        control1Y: plot.toY(editor.curve[1])
+                        control2X: plot.toX(editor.curve[2])
+                        control2Y: plot.toY(editor.curve[3])
+                    }
+                }
+            }
+
+            Repeater {
+                model: 2
+                Rectangle {
+                    id: handle
+                    required property int index
+                    width: 14
+                    height: 14
+                    radius: 7
+                    color: editor.color
+                    border.color: "white"
+                    border.width: 2
+                    x: plot.toX(editor.curve[index * 2]) - width / 2
+                    y: plot.toY(editor.curve[index * 2 + 1]) - height / 2
+
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -6
+                        preventStealing: true
+                        cursorShape: Qt.SizeAllCursor
+                        onPressed: tool.remember()
+                        onPositionChanged: mouse => {
+                            const p = mapToItem(plot, mouse.x, mouse.y)
+                            const x = (p.x - plot.margin) / (plot.width - 2 * plot.margin)
+                            const y = (plot.height - plot.roomY - p.y) / (plot.height - 2 * plot.roomY)
+                            const lowest = -plot.roomY / (plot.height - 2 * plot.roomY)
+                            let curve = editor.curve.slice()
+                            curve[handle.index * 2] = Math.round(Math.max(0, Math.min(1, x)) * 100) / 100
+                            curve[handle.index * 2 + 1] = Math.round(Math.max(lowest, Math.min(1 - lowest, y)) * 100) / 100
+                            tool[editor.name] = curve
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+
+            // Where the card is
+            Item {
+                id: board
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+
+                Item {
+                    id: card
+                    width: 520
+                    height: 320
+                    x: (board.width - width) / 2
+                    y: (board.height - height) / 2
+
+                    // ms since the press, or since letting go when dropping
+                    property real time: 0
+                    property bool dropping: false
+                    // Where each side was, and how far it had shifted, when pressed or let go, so it carries on from
+                    // there even when that's part way
+                    property real fromNear: 0
+                    property real fromFar: 0
+                    property real fromMove: 0
+                    // Where it was pressed, from its centre, -1 to 1 on each side
+                    property real pressX: 0
+                    property real pressY: 0
+                    // The way to the pointer, in px, as a direction
+                    readonly property real towardX: pressX * width / 2 / Math.max(1, Math.hypot(pressX * width / 2, pressY * height / 2))
+                    readonly property real towardY: pressY * height / 2 / Math.max(1, Math.hypot(pressX * width / 2, pressY * height / 2))
+
+                    readonly property real lift1: tool.progress(time, tool.lift1Start, tool.lift1End, tool.lift1Curve)
+                    readonly property real drop1: tool.progress(time, tool.drop1Start, tool.drop1End, tool.drop1Curve)
+                    // How far up each side is, 0 to 1
+                    readonly property real nearSide: dropping ? fromNear * (1 - drop1) : fromNear + (1 - fromNear) * lift1
+                    readonly property real farSide: dropping
+                        ? fromFar * (1 - tool.progress(time, tool.drop2Start, tool.drop2End, tool.drop2Curve))
+                        : fromFar + (1 - fromFar) * tool.progress(time, tool.lift2Start, tool.lift2End, tool.lift2Curve)
+                    // How far it has shifted: out with the move, then back with the first lift, so the point that was
+                    // pressed is under the pointer again once it's up. Let go, there's no move: it lands where it is.
+                    readonly property real move: dropping
+                        ? fromMove * (1 - drop1)
+                        : tool.progress(time, tool.moveStart, tool.moveEnd, tool.moveCurve) * (1 - lift1)
+                    // 0 lying flat, 1 lifted all the way
+                    readonly property real lift: (nearSide + farSide) / 2
+                    readonly property real tipping: nearSide - farSide
+
+                    NumberAnimation on time {
+                        id: timeAnimation
+                        running: false
+                    }
+                    function stop() {
+                        timeAnimation.stop()
+                    }
+                    // Plays the press (lifting) or letting go (dropping) from the start, carrying on from where it is
+                    function play(release) {
+                        const near = nearSide, far = farSide, moved = move
+                        timeAnimation.stop()
+                        fromNear = near
+                        fromFar = far
+                        fromMove = moved
+                        dropping = release
+                        time = 0
+                        timeAnimation.to = release ? tool.dropDuration : tool.liftDuration
+                        timeAnimation.duration = timeAnimation.to * (tool.slowMotion ? 8 : 1)
+                        timeAnimation.start()
+                    }
+
+                    transform: [
+                        Rotation {
+                            origin.x: card.width / 2
+                            origin.y: card.height / 2
+                            // Around the line at right angles to the pointer, so the side toward the pointer comes up
+                            axis { x: card.pressY; y: -card.pressX; z: 0 }
+                            angle: tool.tilt * card.tipping * Math.min(1, Math.hypot(card.pressX, card.pressY))
+                        },
+                        // Grows out from where it was pressed, so that point stays under the pointer
+                        Scale {
+                            origin.x: (1 + card.pressX) * card.width / 2
+                            origin.y: (1 + card.pressY) * card.height / 2
+                            xScale: 1 + (tool.liftedScale - 1) * card.lift
+                            yScale: xScale
+                        },
+                        Translate {
+                            x: tool.moveDistance * card.move * card.towardX
+                            y: tool.moveDistance * card.move * card.towardY
+                        }
+                    ]
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Math.max(0, tool.restingRadius + (tool.liftedRadius - tool.restingRadius) * card.lift)
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: "#ffffff" }
+                            GradientStop { position: 1; color: "#dfe6ee" }
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Component"
+                            font.pixelSize: 28
+                            font.weight: Font.DemiBold
+                            color: "#5a6470"
+                        }
+
+                        layer.enabled: true
+                        layer.effect: MultiEffect {
+                            readonly property real lift: Math.max(0, Math.min(1, card.lift))
+                            shadowEnabled: true
+                            autoPaddingEnabled: true
+                            // Flat: a soft white edge all round. Lifted: a dark shadow underneath.
+                            shadowColor: Qt.rgba(1 - lift, 1 - lift, 1 - lift, 1)
+                            shadowOpacity: tool.restingGlow + (tool.shadowOpacity - tool.restingGlow) * lift
+                            // Blurs up to 128 px; MultiEffect's own blur only goes from 0 to 1 of that
+                            blurMax: 128
+                            shadowBlur: tool.shadowBlur / 128
+                            shadowVerticalOffset: tool.shadowOffset * lift
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        drag.target: card
+                        onPressed: mouse => {
+                            card.pressX = (mouse.x - width / 2) / (width / 2)
+                            card.pressY = (mouse.y - height / 2) / (height / 2)
+                            card.play(false)
+                        }
+                        onReleased: card.play(true)
+                    }
+                }
+            }
+
+            Timeline {
+                title: "Press"
+                release: false
+                Lane { label: "Move"; startName: "moveStart"; endName: "moveEnd"; color: "#2f9e6e" }
+                Lane { label: "First lift"; startName: "lift1Start"; endName: "lift1End"; color: "#2f6fde" }
+                Lane { label: "Second lift"; startName: "lift2Start"; endName: "lift2End"; color: "#d9672b" }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: "#e3e6ea"
+            }
+            Timeline {
+                title: "Let go"
+                release: true
+                Lane { label: "First lift"; startName: "drop1Start"; endName: "drop1End"; color: "#2f6fde" }
+                Lane { label: "Second lift"; startName: "drop2Start"; endName: "drop2End"; color: "#d9672b" }
+            }
+        }
+
+        // The options
+        Pane {
+            Layout.preferredWidth: 320
+            Layout.fillHeight: true
+            background: Rectangle { color: "white" }
+
+            ScrollView {
+                id: scroll
+                anchors.fill: parent
+                contentWidth: availableWidth
+
+                ColumnLayout {
+                    // Room on the right for the scroll bar
+                    width: scroll.availableWidth - 14
+                    spacing: 6
+
+                    RowLayout {
+                        Button {
+                            text: "Undo"
+                            enabled: tool.undoStack.length > 0
+                            onClicked: tool.undo()
+                        }
+                        Button {
+                            text: "Redo"
+                            enabled: tool.redoStack.length > 0
+                            onClicked: tool.redo()
+                        }
+                        Button {
+                            text: "Copy settings"
+                            onClicked: GlassToolFile.copy(tool.settingNames.map(name => {
+                                const value = tool[name]
+                                const type = Array.isArray(value) ? "var" : "real"
+                                return "property " + type + " " + name + ": " + JSON.stringify(value)
+                            }).join("\n"))
+                        }
+                    }
+                    CheckBox {
+                        text: "Slow motion (8×)"
+                        checked: tool.slowMotion
+                        onToggled: tool.slowMotion = checked
+                    }
+
+                    Option { label: "Timeline length (ms)"; name: "timelineLength"; from: 200; to: 3000; step: 50 }
+                    Option { label: "Move distance (px)"; name: "moveDistance"; from: -40; to: 40; step: 0.5 }
+                    Option { label: "Tilt (degrees)"; name: "tilt"; from: 0; to: 40; step: 0.5 }
+                    Option { label: "Lifted scale"; name: "liftedScale"; from: 1; to: 1.3; step: 0.005 }
+                    Option { label: "Resting corner radius"; name: "restingRadius"; from: 0; to: 60; step: 1 }
+                    Option { label: "Lifted corner radius"; name: "liftedRadius"; from: 0; to: 60; step: 1 }
+                    Option { label: "Shadow blur (px)"; name: "shadowBlur"; from: 0; to: 128; step: 1 }
+                    Option { label: "Shadow offset"; name: "shadowOffset"; from: 0; to: 60; step: 1 }
+                    Option { label: "Shadow opacity"; name: "shadowOpacity"; from: 0; to: 1 }
+                    Option { label: "Resting glow"; name: "restingGlow"; from: 0; to: 1 }
+
+                    Label { text: "Press"; font.weight: Font.DemiBold; Layout.topMargin: 8 }
+                    CurveEditor { label: "Move"; name: "moveCurve"; color: "#2f9e6e" }
+                    CurveEditor { label: "First lift"; name: "lift1Curve"; color: "#2f6fde" }
+                    CurveEditor { label: "Second lift"; name: "lift2Curve"; color: "#d9672b" }
+                    Label { text: "Let go (how far down)"; font.weight: Font.DemiBold; Layout.topMargin: 8 }
+                    CurveEditor { label: "First lift"; name: "drop1Curve"; color: "#2f6fde" }
+                    CurveEditor { label: "Second lift"; name: "drop2Curve"; color: "#d9672b" }
+                }
+            }
+        }
+    }
+}
