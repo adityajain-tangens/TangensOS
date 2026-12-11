@@ -24,6 +24,8 @@ qt_add_shaders(appTangens "shaders"
 set_source_files_properties(WebProfile.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 # How big components are when maximized (MaximizedSize.qml)
 set_source_files_properties(MaximizedSize.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+# The colours an expanded tab bar can have (ComponentColors.qml)
+set_source_files_properties(ComponentColors.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 # The QML files, bundled into the app under the name "Tangens"
 qt_add_qml_module(appTangens
@@ -49,6 +51,7 @@ qt_add_qml_module(appTangens
         ComponentSnapshotItem.qml
         WebProfile.qml
         MaximizedSize.qml
+        ComponentColors.qml
         AppSnapshotItem.qml
         TopMostViewItem.qml
         GlassButton.qml
@@ -71,6 +74,7 @@ qt_add_qml_module(appTangens
         GlassToolFile.h
         GlassToolFile.cpp
         MousePosition.h
+        ContentColor.h
 )
 
 # The glass orb of GlassButton.qml, compiled to qrc:/GlassOrb.frag.qsb. Named apart from the shaders above:

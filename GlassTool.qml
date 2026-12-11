@@ -102,7 +102,6 @@ ApplicationWindow {
     // marked `declare` are its own, written there as new properties; the rest are GlassButton's, written as plain assignments.
     readonly property var barSettings: [
         { group: "Tab", name: "tabPadding", declare: true, type: "real", from: 0, to: 60, step: 1 },
-        { group: "Tab", name: "barColor", declare: true, type: "color" },
         { group: "Tab", name: "hoverPadding", declare: true, type: "real", from: 0, to: 30, step: 0.5 },
         { group: "Tab", name: "hoverRadius", declare: true, type: "real", from: 0, to: 30, step: 0.5 },
         { group: "Tab", name: "hoverSpring", declare: true, type: "real", from: 0.5, to: 20, step: 0.1 },

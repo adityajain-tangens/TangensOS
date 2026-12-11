@@ -23,8 +23,12 @@ Video {
     fillMode: VideoOutput.PreserveAspectFit
     // Show the first frame once the file has loaded, instead of a blank space
     onHasVideoChanged: if (hasVideo && !isPlaying) pause()
+    // Sent when it's paused, so its component's tab takes the colour of the frame it stopped on (ComponentFrame)
+    signal contentShown()
     // Then go to where it was left. Only once it's paused: before, the player ignores it.
     onPlaybackStateChanged: {
+        if (playbackState === MediaPlayer.PausedState)
+            contentShown()
         if (playbackState !== MediaPlayer.PausedState || startAt <= 0)
             return
         seek(startAt)

@@ -16,6 +16,9 @@ Item {
 
     // The space above the component: the tab's height
     property real topSpace: 48
+    // The tab's colour: one of the set colours (ComponentColors.qml). The component's own (ComponentFrame's
+    // tabColor) where it's used, in MaximizedViewItem.
+    property color barColor: ComponentColors.green
     // The items lined up on the tab
     default property alias navigationItems: items.data
     // The glass, for the glass tool
@@ -64,7 +67,6 @@ Item {
 
         // glass-tool: begin
         property real tabPadding: 14
-        property color barColor: "#a6eea9"
         property real hoverPadding: 6
         property real hoverRadius: 15
         property real hoverSpring: 11.5
@@ -167,7 +169,7 @@ Item {
                 width: target.width
                 height: target.height
                 radius: container.hoveredItem ? glass.hoverRadius : 0
-                color: glass.barColor
+                color: container.barColor
             }
         }
     }

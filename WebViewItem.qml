@@ -23,6 +23,8 @@ Item {
     // shrunk as a picture, which would blur it. Web pages can only zoom between 0.25 and 5.
     property real shrink: 1
     readonly property real pageZoom: Math.min(5, Math.max(0.25, shrink))
+    // Sent each time a page has loaded, so its component's tab takes the page's colour (ComponentFrame)
+    signal contentShown()
     onTextChanged: if (text !== page.url.toString()) go(text)
 
     // How far the page is scrolled, in the page's own pixels. Until the page has been scrolled back to
@@ -134,6 +136,8 @@ Item {
         url: "https://www.google.com"
         onUrlChanged: web.text = url.toString()
         onLoadingChanged: (loading) => {
+            if (loading.status === WebEngineView.LoadSucceededStatus)
+                web.contentShown()
             if (loading.status !== WebEngineView.LoadSucceededStatus || web.pendingScroll === null)
                 return
             rescroll.left = 10

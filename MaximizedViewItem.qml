@@ -235,6 +235,7 @@ Item {
             width: modelData.width
             height: modelData.height + view.closeSpace
             topSpace: view.closeSpace
+            barColor: modelData.tabColor
             opacity: !glide.running && !view.shrinking ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 150 } }
             visible: opacity > 0

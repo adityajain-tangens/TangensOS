@@ -30,6 +30,23 @@ Rectangle {
     readonly property string title: content.item !== null && "title" in content.item ? content.item.title : ""
     // The item inside, like a WebViewItem, once it's loaded; null before
     readonly property Item loadedItem: content.item
+    // The colour of its tab when maximized: the one of ComponentColors nearest the overall colour of what's inside.
+    // Looked at once after it loads, and again each time an item that changes says it has (contentShown), like a
+    // VideoItem being paused or a WebViewItem loading a page.
+    // White until it's been looked at, or when there's hardly any colour in it.
+    property color tabColor: ComponentColors.white
+    function updateTabColor() {
+        if (content.item === null || content.width <= 0 || content.height <= 0)
+            return
+        content.grabToImage(result => frame.tabColor = ComponentColors.nearest(ContentColor.of(result.image)),
+                            Qt.size(48, 48))
+    }
+    // A moment later, so what was shown has been drawn
+    Timer {
+        id: tabColorLater
+        interval: 500
+        onTriggered: frame.updateTabColor()
+    }
 
     // True while it's shown big in MaximizedViewItem: what's inside can be used,
     // and it can't be dragged or deleted
@@ -195,6 +212,8 @@ Rectangle {
                     if ("screenAreaWanted" in item) item.screenAreaWanted.connect(frame.areaFor)
                     if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized)
                     if ("shrink" in item) item.shrink = Qt.binding(() => frame.shrink)
+                    if ("contentShown" in item) item.contentShown.connect(tabColorLater.restart)
+                    tabColorLater.restart()
                 }
             }
 
