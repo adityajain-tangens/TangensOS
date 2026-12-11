@@ -59,7 +59,6 @@ ApplicationWindow {
     property real snapDuration: 150     // ms to snap in, or to let go of the snap
     property var snapCurve: [0.2, 0.8, 0.3, 1]
     property real snapTilt: 6           // degrees it tips up away from the snapped edge
-    property real snapShadowShift: 10   // px the shadow moves toward the side that's still up
     // The glow while snapped, moved toward the side that's still up so the snapped edge has less of it
     property real snapGlowOpacity: 0.9
     property string snapGlowColor: "#ffffff"
@@ -102,7 +101,7 @@ ApplicationWindow {
         "drop1Curve", "drop2Start", "drop2End", "drop2Curve", "tilt", "liftedScale", "restingRadius", "liftedRadius",
         "shadowBlur", "shadowOffset", "shadowOpacity", "restingGlow", "glowColor", "glowBlur",
         "glowSpread", "snapDistance", "snapRelease", "snapGap", "snapDuration", "snapCurve", "snapTilt",
-        "snapShadowShift", "snapGlowOpacity", "snapGlowColor", "snapGlowBlur", "snapGlowSpread", "snapGlowOffset",
+        "snapGlowOpacity", "snapGlowColor", "snapGlowBlur", "snapGlowSpread", "snapGlowOffset",
         "snapDropStart", "snapDropEnd", "snapDropCurve", "snapGlowFadeStart", "snapGlowFadeEnd", "snapGlowFadeCurve"]
 
     // How far along the cubic Bézier curve [x1, y1, x2, y2] is at x (0 to 1), as in CSS's cubic-bezier()
@@ -432,7 +431,10 @@ ApplicationWindow {
         card.fromNear = mode === "lift" ? 0 : 1
         card.fromFar = mode === "lift" ? 0 : 1
         card.fromMove = 0
-        card.snapLookRaw = mode === "snapDrop" ? 1 : 0
+        if (mode === "snapDrop")
+            card.setLook(card.lastLookX, card.lastLookY, true)
+        else
+            card.setLook(0, 0, true)
         card.mode = mode
         card.time = time
     }
@@ -604,66 +606,119 @@ ApplicationWindow {
                 tool.activeCard = card
         }
 
-        // Where the pointer would put it, and where snapping puts it. On each axis it goes between the two as that
-        // axis snaps (1) or lets go (0).
+        // Where the pointer would put it, and where snapping puts it. Each time where it's headed on an axis changes
+        // (snapping, letting go, or going from one snap to another), it glides there from where it was: from start, as
+        // blend goes from 0 to 1. Once there, it follows its target, the pointer or the snap, exactly.
         property real freeX: 0
         property real freeY: 0
+        property bool snappedX: false
+        property bool snappedY: false
         property real snapX: 0
         property real snapY: 0
-        property real snapBlendX: 0
-        property real snapBlendY: 0
-        x: freeX + (snapX - freeX) * tool.ease(tool.snapCurve, snapBlendX)
-        y: freeY + (snapY - freeY) * tool.ease(tool.snapCurve, snapBlendY)
+        property real startX: 0
+        property real startY: 0
+        property real blendX: 1
+        property real blendY: 1
+        x: startX + ((snappedX ? snapX : freeX) - startX) * tool.ease(tool.snapCurve, blendX)
+        y: startY + ((snappedY ? snapY : freeY) - startY) * tool.ease(tool.snapCurve, blendY)
+        NumberAnimation on blendX { id: blendAnimationX; running: false; from: 0; to: 1 }
+        NumberAnimation on blendY { id: blendAnimationY; running: false; from: 0; to: 1 }
 
         // Which of its edges is snapped to another card: "left", "right", "top", "bottom", or "" for none
         property string snapEdge: ""
-        // The last one, which it tips away from, also while letting go of the snap
-        property string lastEdge: "left"
         property Item snapTarget: null
         property bool cornerSnapped: false
+        // How it tips: the way from the snapped edge to the side that's still up, as long as it's snapped (0 when
+        // not). Animated, so going from one edge to another turns smoothly.
+        property real lookX: 0
+        property real lookY: 0
+        // The last way, for showing letting go while snapped
+        property real lastLookX: 1
+        property real lastLookY: 0
+        // Set while lookX and lookY are changed at once, without animating
+        property bool lookInstantly: false
+        Behavior on lookX {
+            enabled: !card.lookInstantly
+            NumberAnimation {
+                duration: tool.snapDuration * (tool.slowMotion ? 8 : 1)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: tool.snapCurve.concat([1, 1])
+            }
+        }
+        Behavior on lookY {
+            enabled: !card.lookInstantly
+            NumberAnimation {
+                duration: tool.snapDuration * (tool.slowMotion ? 8 : 1)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: tool.snapCurve.concat([1, 1])
+            }
+        }
+        function setLook(lx, ly, instantly) {
+            lookInstantly = instantly
+            lookX = lx
+            lookY = ly
+            lookInstantly = false
+        }
         // How snapped it looks, 0 to 1: the snapped edge back down and the far side up
-        property real snapLookRaw: 0
-        readonly property real snapLook: tool.ease(tool.snapCurve, snapLookRaw)
-        // The way from the snapped edge to the side that's still up
-        readonly property real edgeX: lastEdge === "left" ? 1 : lastEdge === "right" ? -1 : 0
-        readonly property real edgeY: lastEdge === "top" ? 1 : lastEdge === "bottom" ? -1 : 0
+        readonly property real snapLook: Math.min(1, Math.hypot(lookX, lookY))
+        // Which way it tips, as a direction
+        readonly property real edgeX: snapLook > 0 ? lookX / snapLook : lastLookX
+        readonly property real edgeY: snapLook > 0 ? lookY / snapLook : lastLookY
 
-        NumberAnimation on snapBlendX { id: snapAnimationX; running: false }
-        NumberAnimation on snapBlendY { id: snapAnimationY; running: false }
-        NumberAnimation on snapLookRaw { id: snapLookAnimation; running: false }
-        // Animates one of the three to 0 or 1, unless it's on its way there already
-        function animateTo(animation, from, to) {
-            if (animation.running ? animation.to === to : from === to)
+        // Heads for this target on one axis, gliding there from where it is, unless it's headed there already
+        function retargetX(snapped, value) {
+            if (snapped === snappedX && (!snapped || value === snapX))
                 return
-            animation.stop()
-            animation.to = to
-            animation.duration = Math.abs(to - from) * tool.snapDuration * (tool.slowMotion ? 8 : 1)
-            animation.start()
+            startX = x
+            snappedX = snapped
+            if (snapped)
+                snapX = value
+            blendAnimationX.stop()
+            blendX = 0
+            blendAnimationX.duration = tool.snapDuration * (tool.slowMotion ? 8 : 1)
+            blendAnimationX.start()
+        }
+        function retargetY(snapped, value) {
+            if (snapped === snappedY && (!snapped || value === snapY))
+                return
+            startY = y
+            snappedY = snapped
+            if (snapped)
+                snapY = value
+            blendAnimationY.stop()
+            blendY = 0
+            blendAnimationY.duration = tool.snapDuration * (tool.slowMotion ? 8 : 1)
+            blendAnimationY.start()
         }
         // Snaps to this edge of target (or lets go, with ""), at x sx and y sy; null for an axis that's free
         function setSnap(edge, target, sx, sy, corner) {
             snapTarget = target
             cornerSnapped = corner
-            if (sx !== null)
-                snapX = sx
-            if (sy !== null)
-                snapY = sy
-            animateTo(snapAnimationX, snapBlendX, sx !== null ? 1 : 0)
-            animateTo(snapAnimationY, snapBlendY, sy !== null ? 1 : 0)
-            if (edge !== "")
-                lastEdge = edge
+            retargetX(sx !== null, sx)
+            retargetY(sy !== null, sy)
             snapEdge = edge
-            animateTo(snapLookAnimation, snapLookRaw, edge !== "" ? 1 : 0)
+            const lx = edge === "left" ? 1 : edge === "right" ? -1 : 0
+            const ly = edge === "top" ? 1 : edge === "bottom" ? -1 : 0
+            if (edge !== "") {
+                lastLookX = lx
+                lastLookY = ly
+            }
+            if (lx !== lookX || ly !== lookY)
+                setLook(lx, ly, false)
         }
         // Stays where it is now, with nothing moving it toward a snap any more
         function settle() {
             const nowX = x, nowY = y
-            snapAnimationX.stop()
-            snapAnimationY.stop()
+            blendAnimationX.stop()
+            blendAnimationY.stop()
             freeX = nowX
             freeY = nowY
-            snapBlendX = 0
-            snapBlendY = 0
+            startX = nowX
+            startY = nowY
+            snappedX = false
+            snappedY = false
+            blendX = 1
+            blendY = 1
         }
 
         // ms since the press, or since letting go
@@ -715,7 +770,6 @@ ApplicationWindow {
         }
         function stop() {
             timeAnimation.stop()
-            snapLookAnimation.stop()
         }
         // Plays the press ("lift"), letting go ("drop") or letting go while snapped ("snapDrop") from the start,
         // carrying on from where it is
@@ -727,8 +781,7 @@ ApplicationWindow {
             fromMove = moved
             if (newMode === "lift") {
                 // Starts unsnapped; snaps again as soon as it's dragged if it's next to another card
-                snapLookAnimation.stop()
-                snapLookRaw = 0
+                setLook(0, 0, true)
                 snapEdge = ""
                 snapTarget = null
                 cornerSnapped = false
@@ -751,8 +804,9 @@ ApplicationWindow {
             },
             // Snapped: around the snapped edge, so that edge stays against the other card and the far side comes up
             Rotation {
-                origin.x: card.lastEdge === "left" ? 0 : card.lastEdge === "right" ? card.width : card.width / 2
-                origin.y: card.lastEdge === "top" ? 0 : card.lastEdge === "bottom" ? card.height : card.height / 2
+                // On the snapped edge: the side opposite the way it tips
+                origin.x: card.width / 2 * (1 - card.edgeX)
+                origin.y: card.height / 2 * (1 - card.edgeY)
                 axis { x: card.edgeY; y: -card.edgeX; z: 0 }
                 angle: tool.snapTilt * card.snapped
             },
@@ -828,17 +882,15 @@ ApplicationWindow {
             layer.enabled: true
             layer.effect: MultiEffect {
                 readonly property real raise: Math.max(0, Math.min(1, card.raise))
-                readonly property real snapped: Math.max(0, Math.min(1, card.snapped))
                 shadowEnabled: true
                 autoPaddingEnabled: true
-                // The shadow underneath, there only as it lifts; snapped, it moves toward the side that's still up
+                // The shadow underneath, there only as it lifts. Snapped, it fades out and only the glow shows.
                 shadowColor: "black"
-                shadowOpacity: tool.shadowOpacity * raise
+                shadowOpacity: tool.shadowOpacity * raise * (1 - card.snapLook)
                 // Blurs up to 128 px; MultiEffect's own blur only goes from 0 to 1 of that
                 blurMax: 128
                 shadowBlur: tool.shadowBlur / 128
-                shadowHorizontalOffset: tool.snapShadowShift * snapped * card.edgeX
-                shadowVerticalOffset: tool.shadowOffset * raise + tool.snapShadowShift * snapped * card.edgeY
+                shadowVerticalOffset: tool.shadowOffset * raise
             }
         }
 
@@ -1056,7 +1108,6 @@ ApplicationWindow {
                     Option { label: "Gap (px)"; name: "snapGap"; from: 0; to: 80; step: 1 }
                     Option { label: "Snap duration (ms)"; name: "snapDuration"; from: 0; to: 1000; step: 10 }
                     Option { label: "Snapped tilt (degrees)"; name: "snapTilt"; from: 0; to: 40; step: 0.5 }
-                    Option { label: "Snapped shadow shift (px)"; name: "snapShadowShift"; from: -60; to: 60; step: 1 }
                     Option { label: "Snapped glow opacity"; name: "snapGlowOpacity"; from: 0; to: 1 }
                     Option { label: "Snapped glow blur (px)"; name: "snapGlowBlur"; from: 0; to: 128; step: 1 }
                     Option { label: "Snapped glow spread (px)"; name: "snapGlowSpread"; from: 0; to: 60; step: 0.5 }
