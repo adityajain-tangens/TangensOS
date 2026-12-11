@@ -12,7 +12,8 @@ import QtQuick.Shapes
 // it here too. They're laid out in rows of two, the last one in the middle when there's an odd number,
 // placed like on the workspace: higher ones in higher rows, left ones on the left,
 // as big as fits in 80% of the window's width and 90% of its height, each keeping its shape.
-// Their corners resize them, like on the workspace. Above each, at the right, a glass X button deletes it.
+// Their corners resize them, like on the workspace. Above each, at the right, a glass X button
+// shrinks them back, like clicking outside them (it doesn't delete anything).
 // Clicking outside them shrinks them all back to their places and hands them back to the workspace, while the
 // workspace flies back out to where it was. Being the
 // same frames, they keep everything done to them, like a note's edits or the page a web view is on.
@@ -115,27 +116,6 @@ Item {
         if (!resizedFrames.includes(frame))
             resizedFrames.push(frame)
         glideTo(layout)
-    }
-
-    // Deletes a shown component: the others move to fill its place, and with none left, it's like hide()
-    function close(frame) {
-        if (shrinking)
-            return
-        const i = frames.indexOf(frame)
-        // It no longer follows the layout, which is about to change; it's gone once the workspace deletes it
-        frame.x = frame.x
-        frame.y = frame.y
-        frame.width = frame.width
-        frame.height = frame.height
-        frame.visible = false
-        const left = Array.from(aspects)
-        left.splice(i, 1)
-        aspects = left
-        frames = frames.filter(f => f !== frame)
-        resizedFrames = resizedFrames.filter(f => f !== frame)
-        if (frames.length > 0)
-            glideTo(layout)
-        frame.closeClicked()
     }
 
     function hide() {
@@ -378,7 +358,7 @@ Item {
                 opacity: !glide.running && !view.shrinking ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
                 visible: opacity > 0
-                onClicked: view.close(watcher.modelData)
+                onClicked: view.hide()
 
                 CloseIcon {}
             }
