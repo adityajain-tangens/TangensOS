@@ -1,30 +1,154 @@
 import QtQuick
+import "LensMath.js" as LensMath
 
 // The lens: a small glass ball at the bottom left of the window, like the prototype's (its lens/ folder).
 // It's there while components are maximized (MaximizedViewItem), once the first one has finished growing, and gone
 // as soon as they start shrinking back. Clicking it goes back out to the workspace, like clicking outside them.
-// It's drawn by its own shader (shaders/glass.frag): a test card (testCard) seen as through a lit crystal ball.
-// Later the whole workspace takes the test card's place, and the ball grows into a large sphere when the pointer
-// rests on it.
+// It's drawn by its own shader (shaders/lens.frag): the whole workspace (capture) seen as through a lit crystal ball.
+// While the pointer is on it, it's a large sphere (for now at once, without growing), opened on your group, where you
+// can look around: drag (or two fingers on the trackpad) to move, pinch (or the mouse wheel) to zoom in steps.
+// Its geometry is in LensMath.js.
 // It fills the window, like TopMostViewItem. Where it has nothing, clicks go through to what's underneath.
 Item {
     id: lens
 
     // The maximized components it goes back out from
     required property MaximizedViewItem maximizedView
+    // The workspace it shows
+    required property Workspace workspace
 
-    // The glass ball's size and place, like the prototype's (config.js GLASS): 82 pixels across,
+    // True while the pointer is on the glass, or it's being dragged or pinched: then it's the large sphere (for now at
+    // once, without growing). A drag that slips past its edge doesn't close it.
+    readonly property bool open: hover.hovered || panDrag.active || pinch.active
+    // Each time it opens, it looks at your group again
+    onOpenChanged: if (open) lookAt(LensMath.fitCamera(groupArea, seeBox, bigCenter, 1.2))
+
+    // The small glass ball's size and place, like the prototype's (config.js GLASS): 82 pixels across,
     // 24 pixels in from the left, its middle 48 pixels above the bottom
-    readonly property real radius: 41
-    readonly property point center: Qt.point(24 + radius, height - 48)
+    readonly property real smallRadius: 41
+    readonly property point smallCenter: Qt.point(24 + smallRadius, height - 48)
+    // The large sphere's, like the prototype's (config.js BIG): its middle one small radius up and to the right of the
+    // small one's (SHIFT), and its top a quarter of the way down the window (TOP), so it's about three quarters of the
+    // window tall, past the window's left and bottom edges
+    readonly property point bigCenter: Qt.point(smallCenter.x + smallRadius, smallCenter.y - smallRadius)
+    readonly property real bigRadius: Math.max(smallRadius * 2, bigCenter.y - height * 0.25)
+    // The glass as it is now: small, or the large sphere while the pointer is on it
+    readonly property real radius: open ? bigRadius : smallRadius
+    readonly property point center: open ? bigCenter : smallCenter
     // Room kept around it on every side for the shadow the glass will cast
     readonly property real shadowRoom: 44
     // Where the ball is in the window. The edge thumbnails (MaximizedComponentsViewItem) stay hidden while the
     // pointer is on it.
     readonly property rect area: Qt.rect(center.x - radius, center.y - radius, radius * 2, radius * 2)
 
-    // True while it's shown
-    readonly property bool shown: maximizedView.arrived
+    // True while it's shown: once the first one has grown, and while there's still one maximized (deleting the last
+    // one with its X button leaves none)
+    readonly property bool shown: maximizedView.arrived && maximizedView.frames.length > 0
+    // Each time it comes, a new picture of the workspace
+    onShownChanged: if (shown) capture.scheduleUpdate()
+
+    // The part of the workspace it takes a picture of, at full size: the area around all its components, with some
+    // background past them on every side
+    readonly property rect mapArea: {
+        const b = workspace.components.bounds, margin = 120
+        return Qt.rect(b.x - margin, b.y - margin, b.width + 2 * margin, b.height + 2 * margin)
+    }
+    // Where the glass looks, on the workspace at full size: the spot at its middle, and how far from it its rim would
+    // reach with no bending (the shader's viewCenter and viewRadius).
+    // Small: the middle of all the components, its rim at 40% of the picture's longer side, so it shows them all.
+    readonly property point smallViewCenter: Qt.point(mapArea.x + mapArea.width / 2, mapArea.y + mapArea.height / 2)
+    readonly property real smallViewRadius: 0.4 * Math.max(mapArea.width, mapArea.height)
+    // Large: through its camera (camCenter, camScale), which opens on the group of the component you're on
+    // (Workspace.qml groupOf()), or of each when two are maximized, with 40 pixels around it, fitted in the clearest
+    // part of the sphere (seeBox), like the prototype's (lens.js fitVL)
+    readonly property rect groupArea: {
+        let all = null
+        for (const frame of maximizedView.frames)
+            for (const member of workspace.groupOf(frame))
+                all = all === null ? member.area : workspace.unite(all, member.area)
+        if (all === null)
+            return mapArea
+        return Qt.rect(all.x - 40, all.y - 40, all.width + 80, all.height + 80)
+    }
+    // The clearest part of the large sphere, in the window, where what you zoom to is fitted
+    readonly property rect seeBox: LensMath.seeBox(bigCenter, bigRadius, width, height)
+
+    // The large sphere's camera: the spot on the workspace at its middle, and how many window pixels a workspace pixel
+    // takes there (LensMath.js)
+    property point camCenter
+    property real camScale: 1
+    // How far toward its group the closest zoom level reaches from the component it's on: 0 is just the component,
+    // 1 its whole group. At 0.3 it's mostly the component, with its neighbours peeking in.
+    readonly property real focusShare: 0.3
+
+    // Look here at once
+    function lookAt(camera) {
+        glide.stop()
+        camCenter = camera.center
+        camScale = camera.scale
+    }
+    // Move what's seen by this many window pixels, with the pointer
+    function panBy(dx, dy) {
+        glide.stop()
+        camCenter = Qt.point(camCenter.x - dx / camScale, camCenter.y - dy / camScale)
+    }
+    // One zoom level in or out (LensMath.ladder()), around the spot under this point in the window
+    function step(inward, windowPoint) {
+        const now = glide.running ? glideTo : { center: camCenter, scale: camScale }
+        const p = LensMath.toWorkspace(windowPoint, bigCenter, now)
+        const cameras = LensMath.ladder(p, groups(), mapArea, seeBox, bigCenter, focusShare)
+        const next = inward ? cameras.find(c => c.scale > now.scale * 1.1)
+                            : cameras.slice().reverse().find(c => c.scale < now.scale / 1.1)
+        if (next === undefined)
+            return
+        glideFrom = { center: camCenter, scale: camScale }
+        glideTo = next
+        glide.restart()
+    }
+    // The groups on the workspace, each a list of its components' areas: the maximized ones' (with them in it), then
+    // the others (Workspace.qml allGroups(), which leaves the maximized ones out)
+    function groups() {
+        const out = [], taken = []
+        for (const frame of maximizedView.frames) {
+            if (taken.includes(frame))
+                continue
+            const group = workspace.groupOf(frame)
+            taken.push(...group)
+            out.push(group.map(f => f.area))
+        }
+        for (const group of workspace.allGroups()) {
+            const left = group.filter(f => !taken.includes(f))
+            if (left.length > 0)
+                out.push(left.map(f => f.area))
+        }
+        return out
+    }
+
+    // Gliding from one zoom level to the next: quick, and even to the eye (the scale changes by equal ratios)
+    property var glideFrom: ({ center: Qt.point(0, 0), scale: 1 })
+    property var glideTo: ({ center: Qt.point(0, 0), scale: 1 })
+    property real glided: 0
+    onGlidedChanged: {
+        const k = glided
+        camScale = Math.exp(Math.log(glideFrom.scale) + (Math.log(glideTo.scale) - Math.log(glideFrom.scale)) * k)
+        camCenter = Qt.point(glideFrom.center.x + (glideTo.center.x - glideFrom.center.x) * k,
+                             glideFrom.center.y + (glideTo.center.y - glideFrom.center.y) * k)
+    }
+    NumberAnimation {
+        id: glide
+        target: lens
+        property: "glided"
+        from: 0
+        to: 1
+        duration: 260
+        easing.type: Easing.OutCubic
+    }
+
+    // The size of the pictures of it: at most 1536 pixels across or down, keeping its shape
+    readonly property size mapTextureSize: {
+        const k = 1536 / Math.max(1, mapArea.width, mapArea.height)
+        return Qt.size(Math.max(1, Math.round(mapArea.width * k)), Math.max(1, Math.round(mapArea.height * k)))
+    }
 
     // The ball, with its shadow room around it. Only the ball itself takes the pointer (containmentMask).
     Item {
@@ -45,22 +169,25 @@ Item {
             }
         }
 
-        // The glass, drawn pixel by pixel by shaders/glass.frag, over the whole item: the ball, and the room around it
+        // The glass, drawn pixel by pixel by shaders/lens.frag, over the whole item: the ball, and the room around it
         // for its shadow. Each property here reaches the shader as the value with the same name.
         ShaderEffect {
             anchors.fill: parent
-            fragmentShader: "qrc:/shaders/glass.frag.qsb"
+            fragmentShader: "qrc:/shaders/lens.frag.qsb"
             // The ball's radius, in pixels
             property real radius: lens.radius
             // The item's size, in pixels
             property size itemSize: Qt.size(width, height)
-            // What's seen through it: the test card, as a picture
-            property var map: cardPicture
-            // How much of the picture the ball's radius would cover with no bending, from its middle, as a share of its
-            // size: its middle 80%. The bend enlarges the middle of that and gathers the rest of the card, and a little
-            // background past it, toward the rim (about twice as far out there). Later: the part of the workspace you'd
-            // go back out to.
-            property real reach: 0.4
+            // What's seen through it: the picture of the workspace, and where on the workspace that is, at full size
+            property var map: capture
+            // ... and the maximized components in their places, laid over it
+            property var standIns: standInCapture
+            property rect mapRect: lens.mapArea
+            // Where the glass looks, on the workspace at full size: the spot at its middle, and how far from it its rim
+            // would reach with no bending. The bend enlarges the middle of that and gathers what's farther out toward the
+            // rim. Small: all the components; large: through its camera.
+            property point viewCenter: lens.open ? lens.camCenter : lens.smallViewCenter
+            property real viewRadius: lens.open ? lens.bigRadius / lens.camScale : lens.smallViewRadius
             // The workspace's background (Workspace.qml), seen past the picture's edges
             property color ground: "#ebeef0"
             // 1 while the pointer is on it, below 0 while it's pressed. For now always 0: not on it.
@@ -69,135 +196,129 @@ Item {
             property real lit: 1
         }
 
+        // The pointer on the glass: it's the large sphere while it is (open)
         HoverHandler {
+            id: hover
             cursorShape: Qt.PointingHandCursor
         }
 
-        // Takes the press, so the click doesn't also land behind it on the maximized view's outside area
+        // Takes the press, so the click doesn't also land behind it on the maximized view's outside area.
+        // A drag takes over from it (panDrag), so a drag isn't a click.
         TapHandler {
             gesturePolicy: TapHandler.ReleaseWithinBounds
             onTapped: lens.maximizedView.hide()
         }
+
+        // Open, dragging moves what's seen with the pointer
+        DragHandler {
+            id: panDrag
+            target: null
+            enabled: lens.open
+            property point last
+            onActiveChanged: last = Qt.point(0, 0)
+            onActiveTranslationChanged: {
+                if (!active)
+                    return
+                lens.panBy(activeTranslation.x - last.x, activeTranslation.y - last.y)
+                last = Qt.point(activeTranslation.x, activeTranslation.y)
+            }
+        }
+
+        // Open, pinching zooms one level in or out each time it has gone this far (as a logarithm of the pinch)
+        PinchHandler {
+            id: pinch
+            target: null
+            enabled: lens.open
+            property real stepScale: 1
+            onActiveChanged: stepScale = 1
+            onActiveScaleChanged: {
+                const moved = Math.log(activeScale / stepScale)
+                if (Math.abs(moved) < 0.15)
+                    return
+                lens.step(moved > 0, lens.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y))
+                stepScale = activeScale
+            }
+        }
+
+        // Open: two fingers on the trackpad move what's seen; a mouse wheel zooms one level per turn, like the
+        // workspace's (turns while it glides are left out, so one flick is one level). Only the wheel: clicks go past it.
+        // It covers the ball's square, so it checks itself that the pointer is on the round ball; off it, the wheel
+        // goes on to what's underneath.
+        MouseArea {
+            anchors.fill: parent
+            enabled: lens.open
+            acceptedButtons: Qt.NoButton
+            onWheel: (wheel) => {
+                if (Math.hypot(wheel.x - width / 2, wheel.y - height / 2) >= lens.radius) {
+                    wheel.accepted = false
+                    return
+                }
+                if (wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0)
+                    lens.panBy(wheel.pixelDelta.x, wheel.pixelDelta.y)
+                else if (wheel.angleDelta.y !== 0 && !glide.running)
+                    lens.step(wheel.angleDelta.y > 0, mapToItem(lens, wheel.x, wheel.y))
+            }
+        }
     }
 
-    // For now, what's seen in the glass: a test card that shows how the glass bends and blurs what's in it. A fine
-    // grid, a few cards with titles like a small workspace, and a different mark in each corner, so it's easy to tell
-    // it isn't flipped or cut off. Never shown in the window itself: it's only there to be taken a picture of
-    // (cardPicture). Later, the workspace drawn small takes its place.
+    // What's seen in the glass: a picture of the whole workspace, the area around all its components, as it is at full
+    // size (its zoom left out). Taken each time the lens comes (shown), as nothing on the workspace can change while
+    // components are maximized; the maximized ones are out of it, so their places are empty. The workspace itself
+    // stays as it is: it's only drawn once more, into the picture.
+    // Shown in the window too, flat at the top left with a frame round it, while showCapture is on: to check what it took.
     Rectangle {
-        id: testCard
-        width: 1024
-        height: 1024
-        // The workspace's background (Workspace.qml)
-        color: "#ebeef0"
-
-        // The grid: a line every 64 pixels each way
-        Repeater {
-            model: 15
-            Rectangle {
-                required property int index
-                x: (index + 1) * 64 - 1
-                width: 2
-                height: testCard.height
-                color: "#c3cad1"
-            }
-        }
-        Repeater {
-            model: 15
-            Rectangle {
-                required property int index
-                y: (index + 1) * 64 - 1
-                width: testCard.width
-                height: 2
-                color: "#c3cad1"
-            }
-        }
-
-        // Cards like components, each with a coloured top bar and a title
-        Repeater {
-            model: [
-                { x: 200, y: 180, w: 260, h: 200, color: "#5b5bd6", title: "Notes" },
-                { x: 520, y: 150, w: 300, h: 240, color: "#e5484d", title: "Maps" },
-                { x: 160, y: 440, w: 220, h: 300, color: "#30a46c", title: "Photos" },
-                { x: 430, y: 450, w: 400, h: 160, color: "#f76b15", title: "Research" },
-                { x: 430, y: 660, w: 180, h: 180, color: "#0090ff", title: "PDF" },
-                { x: 650, y: 660, w: 200, h: 200, color: "#8e4ec6", title: "Claude" }
-            ]
-            Rectangle {
-                id: card
-                required property var modelData
-                x: modelData.x
-                y: modelData.y
-                width: modelData.w
-                height: modelData.h
-                radius: 18
-                // The prototype's card colour, like ComponentFrame
-                color: "#f5f7f9"
-                border.color: "#d5dbe1"
-                border.width: 2
-
-                Rectangle {
-                    width: parent.width
-                    height: 44
-                    radius: 18
-                    color: card.modelData.color
-                    // Square bottom corners, under the rounded top ones
-                    Rectangle {
-                        y: parent.height - 18
-                        width: parent.width
-                        height: 18
-                        color: card.modelData.color
-                    }
-                }
-                Text {
-                    x: 16
-                    y: 6
-                    text: card.modelData.title
-                    color: "white"
-                    font.pixelSize: 26
-                    font.weight: Font.DemiBold
-                }
-            }
-        }
-
-        // A different mark in each corner: top left, top right, bottom left, bottom right
-        Repeater {
-            model: [
-                { x: 24, y: 24, color: "#e5484d", label: "TL" },
-                { x: 1024 - 24 - 110, y: 24, color: "#30a46c", label: "TR" },
-                { x: 24, y: 1024 - 24 - 110, color: "#0090ff", label: "BL" },
-                { x: 1024 - 24 - 110, y: 1024 - 24 - 110, color: "#f76b15", label: "BR" }
-            ]
-            Rectangle {
-                id: mark
-                required property var modelData
-                x: modelData.x
-                y: modelData.y
-                width: 110
-                height: 110
-                radius: 55
-                color: modelData.color
-                Text {
-                    anchors.centerIn: parent
-                    text: mark.modelData.label
-                    color: "white"
-                    font.pixelSize: 40
-                    font.weight: Font.Bold
-                }
-            }
-        }
+        visible: lens.showCapture
+        x: capture.x - 4
+        y: capture.y - 4
+        width: capture.width + 8
+        height: capture.height + 8
+        color: "white"
+        border.color: "#e5484d"
+        border.width: 2
     }
-
-    // A picture of the test card, for the glass to show. Taken once: the card never changes. Hides the card itself,
-    // so it's never drawn in the window. Smaller copies of it are kept too (mipmap), so it stays smooth and doesn't
-    // shimmer when it's squeezed into the small ball.
     ShaderEffectSource {
-        id: cardPicture
-        sourceItem: testCard
-        hideSource: true
+        id: capture
+        sourceItem: lens.workspace.contentLayer
+        // Where on the workspace, at full size, and at most 1536 pixels across or down, keeping its shape (mapTextureSize).
+        // Smaller copies of it are kept too (mipmap), so it stays smooth and doesn't shimmer squeezed into the ball.
+        sourceRect: lens.mapArea
+        textureSize: lens.mapTextureSize
+        hideSource: false
         live: false
         mipmap: true
+        visible: lens.showCapture
+        x: 16
+        y: 16
+        width: 420
+        height: width * lens.mapArea.height / Math.max(1, lens.mapArea.width)
+    }
+
+    // The maximized components, in their places on the workspace (Workspace.qml standInLayer), as a picture on its own,
+    // laid over the workspace's in the glass. The same part of the workspace, at the same size. Hidden from the window:
+    // only the glass shows them. Live, so the glass follows what's done in them (resizing, scrolling, typing); only
+    // they are drawn again, not the whole workspace.
+    ShaderEffectSource {
+        id: standInCapture
+        sourceItem: lens.workspace.standInLayer
+        sourceRect: lens.mapArea
+        textureSize: lens.mapTextureSize
+        hideSource: true
+        live: true
+        mipmap: true
         visible: false
-        Component.onCompleted: scheduleUpdate()
+    }
+
+    // To check the picture: Cmd+Shift+L shows it flat at the top left of the window, and hides it again.
+    // Only while the lens is being built; it goes once the workspace in the ball is done.
+    property bool showCapture: false
+    Shortcut {
+        sequence: "Ctrl+Shift+L"
+        // Even while a web page or a note has the keys
+        context: Qt.ApplicationShortcut
+        onActivated: {
+            lens.showCapture = !lens.showCapture
+            if (lens.showCapture)
+                capture.scheduleUpdate()
+        }
     }
 }

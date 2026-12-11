@@ -19,9 +19,12 @@ layout(std140, binding = 0) uniform buf {
     float radius;
     // The item's size, in pixels: the ball and the room around it
     vec2 itemSize;
-    // How much of the picture the ball's radius would cover with no bending, from the picture's middle, as a share of
-    // the picture's size: 0.5 is all of it, 0.25 its middle half
-    float reach;
+    // Where on the workspace the picture is, at full size: x, y, width, height
+    vec4 mapRect;
+    // Where the ball looks, on the workspace at full size: the spot at its middle, and how far from it its rim would
+    // reach with no bending
+    vec2 viewCenter;
+    float viewRadius;
     // The workspace's background, seen past the picture's edges
     vec4 ground;
     // 1 while the pointer is on it, 0 when it isn't; below 0 while it's pressed. It bends a little differently then.
@@ -30,14 +33,18 @@ layout(std140, binding = 0) uniform buf {
     float lit;
 };
 
-// What's seen in the glass, as a picture (LensItem.qml map): for now the test card
+// What's seen in the glass, as a picture (LensItem.qml map): the workspace
 layout(binding = 1) uniform sampler2D map;
+// The maximized components in their places on it, the same part of the workspace (LensItem.qml standIns): laid over it
+layout(binding = 2) uniform sampler2D standIns;
 
 // The picture at this spot (0..1 each way), or nothing past its edges.
 // It's always read, then dropped when outside, rather than read only inside: the graphics card picks how smooth to
 // read it by comparing neighbouring pixels, and that only works when every pixel reads it.
 vec4 pictureAt(vec2 spot) {
-    vec4 c = texture(map, spot);
+    // The maximized components over the workspace. Both pictures are premultiplied (colour scaled by how opaque it is).
+    vec4 over = texture(standIns, spot);
+    vec4 c = over + texture(map, spot) * (1.0 - over.a);
     vec2 within = step(vec2(0.0), spot) * step(spot, vec2(1.0));
     return c * within.x * within.y;
 }
@@ -45,6 +52,11 @@ vec4 pictureAt(vec2 spot) {
 // A different tiny number for each screen pixel, 0..1: noise that hides steps in smooth shades
 float noise(vec2 at) {
     return fract(sin(dot(at, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+// The spot in the picture (0..1 each way) for a point on the workspace this far from where the ball looks
+vec2 spotFor(vec2 offset) {
+    return (viewCenter + offset - mapRect.xy) / mapRect.zw;
 }
 
 void main() {
@@ -75,14 +87,15 @@ void main() {
     float ball = mix(0.8, 0.54, hover) + mix(0.62, 1.02, hover) * rr / (z + 0.13);
     // At the very rim (its outer 5%) it turns over, like a real glass ball's edge
     float turnOver = smoothstep(0.95, 1.0, r) * 0.75;
-    vec2 reachOut = (p / radius) * reach * ball * (1.0 - 1.55 * turnOver);
+    // How far from where the ball looks, on the workspace, this pixel shows
+    vec2 reachOut = (p / radius) * viewRadius * ball * (1.0 - 1.55 * turnOver);
 
     // Colours part at the rim: red is read a little farther out, blue a little farther in, green where it is.
     // Hardly at all in the middle, a few pixels at the rim.
     float split = 0.004 + 0.022 * pow(r, 5.0);
-    vec4 g = pictureAt(0.5 + reachOut);
-    vec4 red = pictureAt(0.5 + reachOut * (1.0 + split));
-    vec4 blue = pictureAt(0.5 + reachOut * (1.0 - split));
+    vec4 g = pictureAt(spotFor(reachOut));
+    vec4 red = pictureAt(spotFor(reachOut * (1.0 + split)));
+    vec4 blue = pictureAt(spotFor(reachOut * (1.0 - split)));
     // Each colour over the background, as the picture is premultiplied (its colour already scaled by how opaque it is)
     vec3 col = vec3(ground.r * (1.0 - red.a) + red.r,
                     ground.g * (1.0 - g.a) + g.g,
