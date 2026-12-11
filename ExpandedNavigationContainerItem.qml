@@ -1,10 +1,9 @@
 import QtQuick
 
-// The glass behind a maximized component: as big as the component plus the space above it (topSpace), shaped
-// like a tab: the component's rectangle, with a tab on top at the left that curves into it. It's one orb of glass,
-// like GlassButton, over a rectangle that gives it its colour. The component covers most of it, so mostly
-// the tab shows. The mouse over the tab makes the whole glass lean toward it a little, showing its edges
-// around the component.
+// The glass tab above a maximized component, in the space above it (topSpace), at its left. It's one orb of glass,
+// like GlassButton, over a rectangle that gives it its colour. It reaches a little down behind the component, so
+// its bottom stays hidden as it leans. The mouse over the tab makes the glass lean toward it a little.
+// This one is as big as the component plus topSpace; the glass covers only the tab.
 // The items put inside this one are lined up left to right on the tab, on top of the glass, and move with it.
 // The tab reaches tabPadding past the right edge of the last of them, the same as the gap before the first.
 // While the mouse is over the tab, the colour shrinks to the item nearest it (hoverPadding around it, its corners
@@ -47,8 +46,13 @@ Item {
 
     GlassButton {
         id: glass
-        width: container.width
-        height: container.height
+        // Just the tab, reaching down behind the component (overhang) so its bottom never shows as it leans: far
+        // enough that its round bottom corners stay hidden too, even past the component's own round top-left corner.
+        // Wider than the tab by the curve on its right where it meets the component (cornerRadius), and by as far
+        // as it can lean, so that curve isn't cut off.
+        readonly property real overhang: Math.min(container.height - tabHeight, maxMove + 2 * cornerRadius)
+        width: Math.min(container.width, tabWidth + cornerRadius + maxMove)
+        height: tabHeight + overhang
         // The Row is as wide as from its left to the right edge of its last item. Never narrower than its two round
         // corners, which is only when there's nothing on it.
         tabWidth: Math.max(2 * cornerRadius, tabPadding + items.width + tabPadding)
@@ -60,7 +64,7 @@ Item {
 
         // glass-tool: begin
         property real tabPadding: 14
-        property color barColor: "#e5ecbc"
+        property color barColor: "#a6eea9"
         property real hoverPadding: 6
         property real hoverRadius: 15
         property real hoverSpring: 11.5
@@ -102,7 +106,7 @@ Item {
         borderSoftness: 1.5
         shadowColor: "#000000"
         shadowOpacity: 0.08
-        shadowSize: 38.5
+        shadowSize: 2.5
         shadowOffsetX: 0
         shadowOffsetY: 2
         leftGlintStrength: 1
