@@ -56,9 +56,19 @@ ApplicationWindow {
     // When the last step ends, pressed and let go
     readonly property real liftDuration: Math.max(moveEnd, lift1End, lift2End)
     readonly property real dropDuration: Math.max(drop1End, drop2End)
-    // Where the card's animation is, for the timelines
-    readonly property real playTime: card.time
-    readonly property bool dropping: card.dropping
+    // One row for each component. A list rather than a count, so adding one makes only that one and keeps the
+    // others where they are.
+    ListModel {
+        id: cards
+        Component.onCompleted: append({})
+    }
+    // The one last pressed, which the timelines show and scrub
+    property Item activeCard: null
+    // The highest z so far, so the one pressed goes on top
+    property real topZ: 0
+    // Where its animation is, for the timelines
+    readonly property real playTime: activeCard ? activeCard.time : 0
+    readonly property bool dropping: activeCard ? activeCard.dropping : false
     // Where the timeline's tracks start and end, inside the timeline
     readonly property real trackLeft: 120
     readonly property real trackRight: 16
@@ -367,8 +377,11 @@ ApplicationWindow {
         }
     }
 
-    // Shows the card at this moment of the press (lifting from flat) or of letting go (dropping from all the way up)
+    // Shows the last pressed card at this moment of the press (lifting from flat) or of letting go (dropping from all the way up)
     function scrub(time, release) {
+        const card = activeCard
+        if (!card)
+            return
         card.stop()
         card.fromNear = release ? 1 : 0
         card.fromFar = release ? 1 : 0
@@ -479,6 +492,219 @@ ApplicationWindow {
         }
     }
 
+    // A component: a card that lifts when pressed, can be dragged, and drops when let go
+    component Card: Item {
+        id: card
+        // Which one it is, counting from 0 in the order they were added
+        required property int index
+        width: 520
+        height: 320
+        // Starts in the middle, each one added after the first a little lower and to the right
+        Component.onCompleted: {
+            x = (parent.width - width) / 2 + index * 40
+            y = (parent.height - height) / 2 + index * 40
+            if (index === 0)
+                tool.activeCard = card
+        }
+
+        // ms since the press, or since letting go when dropping
+        property real time: 0
+        property bool dropping: false
+        // Where each side was, and how far it had shifted, when pressed or let go, so it carries on from
+        // there even when that's part way
+        property real fromNear: 0
+        property real fromFar: 0
+        property real fromMove: 0
+        // Where it was pressed, from its centre, -1 to 1 on each side
+        property real pressX: 0
+        property real pressY: 0
+        // The way to the pointer, in px, as a direction
+        readonly property real towardX: pressX * width / 2 / Math.max(1, Math.hypot(pressX * width / 2, pressY * height / 2))
+        readonly property real towardY: pressY * height / 2 / Math.max(1, Math.hypot(pressX * width / 2, pressY * height / 2))
+
+        readonly property real lift1: tool.progress(time, tool.lift1Start, tool.lift1End, tool.lift1Curve)
+        readonly property real drop1: tool.progress(time, tool.drop1Start, tool.drop1End, tool.drop1Curve)
+        // How far up each side is, 0 to 1
+        readonly property real nearSide: dropping ? fromNear * (1 - drop1) : fromNear + (1 - fromNear) * lift1
+        readonly property real farSide: dropping
+            ? fromFar * (1 - tool.progress(time, tool.drop2Start, tool.drop2End, tool.drop2Curve))
+            : fromFar + (1 - fromFar) * tool.progress(time, tool.lift2Start, tool.lift2End, tool.lift2Curve)
+        // How far it has shifted: out with the move, then back with the first lift, so the point that was
+        // pressed is under the pointer again once it's up. Let go, there's no move: it lands where it is.
+        readonly property real move: dropping
+            ? fromMove * (1 - drop1)
+            : tool.progress(time, tool.moveStart, tool.moveEnd, tool.moveCurve) * (1 - lift1)
+        // 0 lying flat, 1 lifted all the way
+        readonly property real lift: (nearSide + farSide) / 2
+        readonly property real tipping: nearSide - farSide
+
+        NumberAnimation on time {
+            id: timeAnimation
+            running: false
+        }
+        function stop() {
+            timeAnimation.stop()
+        }
+        // Plays the press (lifting) or letting go (dropping) from the start, carrying on from where it is
+        function play(release) {
+            const near = nearSide, far = farSide, moved = move
+            timeAnimation.stop()
+            fromNear = near
+            fromFar = far
+            fromMove = moved
+            dropping = release
+            time = 0
+            timeAnimation.to = release ? tool.dropDuration : tool.liftDuration
+            timeAnimation.duration = timeAnimation.to * (tool.slowMotion ? 8 : 1)
+            timeAnimation.start()
+        }
+
+        transform: [
+            Rotation {
+                origin.x: card.width / 2
+                origin.y: card.height / 2
+                // Around the line at right angles to the pointer, so the side toward the pointer comes up
+                axis { x: card.pressY; y: -card.pressX; z: 0 }
+                angle: tool.tilt * card.tipping * Math.min(1, Math.hypot(card.pressX, card.pressY))
+            },
+            // Grows out from where it was pressed, so that point stays under the pointer
+            Scale {
+                origin.x: (1 + card.pressX) * card.width / 2
+                origin.y: (1 + card.pressY) * card.height / 2
+                xScale: 1 + (tool.liftedScale - 1) * card.lift
+                yScale: xScale
+            },
+            Translate {
+                x: tool.moveDistance * card.move * card.towardX
+                y: tool.moveDistance * card.move * card.towardY
+            }
+        ]
+
+        // The resting glow, behind the card
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -tool.glowSpread
+            radius: face.radius + tool.glowSpread
+            color: tool.glowColor
+            opacity: tool.restingGlow * (1 - Math.max(0, Math.min(1, card.lift)))
+            visible: opacity > 0
+            layer.enabled: true
+            layer.effect: MultiEffect {
+                autoPaddingEnabled: true
+                blurEnabled: true
+                // Blurs up to 128 px; MultiEffect's own blur only goes from 0 to 1 of that
+                blurMax: 128
+                blur: tool.glowBlur / 128
+            }
+        }
+
+        Rectangle {
+            id: face
+            anchors.fill: parent
+            radius: Math.max(0, tool.restingRadius + (tool.liftedRadius - tool.restingRadius) * card.lift)
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#ffffff" }
+                GradientStop { position: 1; color: "#dfe6ee" }
+            }
+            Text {
+                anchors.centerIn: parent
+                text: "Component"
+                font.pixelSize: 28
+                font.weight: Font.DemiBold
+                color: "#5a6470"
+            }
+
+            layer.enabled: true
+            layer.effect: MultiEffect {
+                readonly property real lift: Math.max(0, Math.min(1, card.lift))
+                shadowEnabled: true
+                autoPaddingEnabled: true
+                // The shadow underneath, there only as it lifts
+                shadowColor: "black"
+                shadowOpacity: tool.shadowOpacity * lift
+                // Blurs up to 128 px; MultiEffect's own blur only goes from 0 to 1 of that
+                blurMax: 128
+                shadowBlur: tool.shadowBlur / 128
+                shadowVerticalOffset: tool.shadowOffset * lift
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            drag.target: card
+            onPressed: mouse => {
+                // On top of the others, and the one the timelines show
+                card.z = ++tool.topZ
+                tool.activeCard = card
+                card.pressX = (mouse.x - width / 2) / (width / 2)
+                card.pressY = (mouse.y - height / 2) / (height / 2)
+                card.play(false)
+            }
+            onReleased: card.play(true)
+        }
+
+        // Dragging the bottom-right corner resizes it, without lifting it
+        Item {
+            width: 24
+            height: 24
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+
+            // Two short diagonal lines, a grip
+            Repeater {
+                model: 2
+                Rectangle {
+                    required property int index
+                    width: 12 - index * 6
+                    height: 2
+                    radius: 1
+                    color: "#9aa3ad"
+                    rotation: -45
+                    // Centred along the corner's diagonal, the shorter one nearer the corner
+                    x: 15 + index * 4 - width / 2
+                    y: 15 + index * 4 - height / 2
+                }
+            }
+            MouseArea {
+                anchors.fill: parent
+                preventStealing: true
+                cursorShape: Qt.SizeFDiagCursor
+                // Where it was pressed, in the board, and the size then
+                property point pressPoint
+                property size pressSize
+                onPressed: mouse => {
+                    card.z = ++tool.topZ
+                    pressPoint = mapToItem(card.parent, mouse.x, mouse.y)
+                    pressSize = Qt.size(card.width, card.height)
+                }
+                onPositionChanged: mouse => {
+                    if (!pressed)
+                        return
+                    const p = mapToItem(card.parent, mouse.x, mouse.y)
+                    card.width = Math.max(120, Math.round(pressSize.width + p.x - pressPoint.x))
+                    card.height = Math.max(80, Math.round(pressSize.height + p.y - pressPoint.y))
+                }
+            }
+        }
+
+        // Its size while resizing
+        Label {
+            visible: resizeLabelTimer.running
+            anchors.right: parent.right
+            anchors.bottom: parent.top
+            anchors.bottomMargin: 4
+            text: Math.round(card.width) + " × " + Math.round(card.height)
+            font.pixelSize: 11
+            color: "#5a6470"
+        }
+        Timer {
+            id: resizeLabelTimer
+            interval: 800
+        }
+        onWidthChanged: resizeLabelTimer.restart()
+        onHeightChanged: resizeLabelTimer.restart()
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -488,152 +714,16 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
 
-            // Where the card is
+            // Where the cards are
             Item {
                 id: board
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
 
-                Item {
-                    id: card
-                    width: 520
-                    height: 320
-                    x: (board.width - width) / 2
-                    y: (board.height - height) / 2
-
-                    // ms since the press, or since letting go when dropping
-                    property real time: 0
-                    property bool dropping: false
-                    // Where each side was, and how far it had shifted, when pressed or let go, so it carries on from
-                    // there even when that's part way
-                    property real fromNear: 0
-                    property real fromFar: 0
-                    property real fromMove: 0
-                    // Where it was pressed, from its centre, -1 to 1 on each side
-                    property real pressX: 0
-                    property real pressY: 0
-                    // The way to the pointer, in px, as a direction
-                    readonly property real towardX: pressX * width / 2 / Math.max(1, Math.hypot(pressX * width / 2, pressY * height / 2))
-                    readonly property real towardY: pressY * height / 2 / Math.max(1, Math.hypot(pressX * width / 2, pressY * height / 2))
-
-                    readonly property real lift1: tool.progress(time, tool.lift1Start, tool.lift1End, tool.lift1Curve)
-                    readonly property real drop1: tool.progress(time, tool.drop1Start, tool.drop1End, tool.drop1Curve)
-                    // How far up each side is, 0 to 1
-                    readonly property real nearSide: dropping ? fromNear * (1 - drop1) : fromNear + (1 - fromNear) * lift1
-                    readonly property real farSide: dropping
-                        ? fromFar * (1 - tool.progress(time, tool.drop2Start, tool.drop2End, tool.drop2Curve))
-                        : fromFar + (1 - fromFar) * tool.progress(time, tool.lift2Start, tool.lift2End, tool.lift2Curve)
-                    // How far it has shifted: out with the move, then back with the first lift, so the point that was
-                    // pressed is under the pointer again once it's up. Let go, there's no move: it lands where it is.
-                    readonly property real move: dropping
-                        ? fromMove * (1 - drop1)
-                        : tool.progress(time, tool.moveStart, tool.moveEnd, tool.moveCurve) * (1 - lift1)
-                    // 0 lying flat, 1 lifted all the way
-                    readonly property real lift: (nearSide + farSide) / 2
-                    readonly property real tipping: nearSide - farSide
-
-                    NumberAnimation on time {
-                        id: timeAnimation
-                        running: false
-                    }
-                    function stop() {
-                        timeAnimation.stop()
-                    }
-                    // Plays the press (lifting) or letting go (dropping) from the start, carrying on from where it is
-                    function play(release) {
-                        const near = nearSide, far = farSide, moved = move
-                        timeAnimation.stop()
-                        fromNear = near
-                        fromFar = far
-                        fromMove = moved
-                        dropping = release
-                        time = 0
-                        timeAnimation.to = release ? tool.dropDuration : tool.liftDuration
-                        timeAnimation.duration = timeAnimation.to * (tool.slowMotion ? 8 : 1)
-                        timeAnimation.start()
-                    }
-
-                    transform: [
-                        Rotation {
-                            origin.x: card.width / 2
-                            origin.y: card.height / 2
-                            // Around the line at right angles to the pointer, so the side toward the pointer comes up
-                            axis { x: card.pressY; y: -card.pressX; z: 0 }
-                            angle: tool.tilt * card.tipping * Math.min(1, Math.hypot(card.pressX, card.pressY))
-                        },
-                        // Grows out from where it was pressed, so that point stays under the pointer
-                        Scale {
-                            origin.x: (1 + card.pressX) * card.width / 2
-                            origin.y: (1 + card.pressY) * card.height / 2
-                            xScale: 1 + (tool.liftedScale - 1) * card.lift
-                            yScale: xScale
-                        },
-                        Translate {
-                            x: tool.moveDistance * card.move * card.towardX
-                            y: tool.moveDistance * card.move * card.towardY
-                        }
-                    ]
-
-                    // The resting glow, behind the card
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: -tool.glowSpread
-                        radius: face.radius + tool.glowSpread
-                        color: tool.glowColor
-                        opacity: tool.restingGlow * (1 - Math.max(0, Math.min(1, card.lift)))
-                        visible: opacity > 0
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            autoPaddingEnabled: true
-                            blurEnabled: true
-                            // Blurs up to 128 px; MultiEffect's own blur only goes from 0 to 1 of that
-                            blurMax: 128
-                            blur: tool.glowBlur / 128
-                        }
-                    }
-
-                    Rectangle {
-                        id: face
-                        anchors.fill: parent
-                        radius: Math.max(0, tool.restingRadius + (tool.liftedRadius - tool.restingRadius) * card.lift)
-                        gradient: Gradient {
-                            GradientStop { position: 0; color: "#ffffff" }
-                            GradientStop { position: 1; color: "#dfe6ee" }
-                        }
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Component"
-                            font.pixelSize: 28
-                            font.weight: Font.DemiBold
-                            color: "#5a6470"
-                        }
-
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            readonly property real lift: Math.max(0, Math.min(1, card.lift))
-                            shadowEnabled: true
-                            autoPaddingEnabled: true
-                            // The shadow underneath, there only as it lifts
-                            shadowColor: "black"
-                            shadowOpacity: tool.shadowOpacity * lift
-                            // Blurs up to 128 px; MultiEffect's own blur only goes from 0 to 1 of that
-                            blurMax: 128
-                            shadowBlur: tool.shadowBlur / 128
-                            shadowVerticalOffset: tool.shadowOffset * lift
-                        }
-                    }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        drag.target: card
-                        onPressed: mouse => {
-                            card.pressX = (mouse.x - width / 2) / (width / 2)
-                            card.pressY = (mouse.y - height / 2) / (height / 2)
-                            card.play(false)
-                        }
-                        onReleased: card.play(true)
-                    }
+                Repeater {
+                    model: cards
+                    Card {}
                 }
             }
 
@@ -692,6 +782,10 @@ ApplicationWindow {
                                 return "property " + type + " " + name + ": " + JSON.stringify(value)
                             }).join("\n"))
                         }
+                    }
+                    Button {
+                        text: "Add component"
+                        onClicked: cards.append({})
                     }
                     CheckBox {
                         text: "Slow motion (8×)"
