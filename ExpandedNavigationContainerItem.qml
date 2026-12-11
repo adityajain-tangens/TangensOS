@@ -124,7 +124,7 @@ Item {
         outsideReach: 0
         outsideFollowSpeed: 4
         returnOnLeave: true
-        pressedScale: 1
+        orbPressedScale: 1
         hoverScale: 1
         // glass-tool: end
 

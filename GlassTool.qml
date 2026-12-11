@@ -91,7 +91,7 @@ ApplicationWindow {
         { group: "Mouse", name: "outsideReach", type: "real", from: 0, to: 300, step: 1 },
         { group: "Mouse", name: "outsideFollowSpeed", type: "real", from: 0, to: 40, step: 0.5 },
         { group: "Mouse", name: "returnOnLeave", type: "bool" },
-        { group: "Mouse", name: "pressedScale", type: "real", from: 0.8, to: 1, step: 0.01 },
+        { group: "Mouse", name: "orbPressedScale", type: "real", from: 0.8, to: 1, step: 0.01 },
         { group: "Mouse", name: "hoverScale", type: "real", from: 1, to: 1.6, step: 0.01 }
     ]
 
@@ -236,11 +236,15 @@ ApplicationWindow {
                 height: customSize.checked ? previewHeight.value : orbSize
                 onClicked: clickCount.count++
 
-                // The test content picked above. Hovering is passed on to it, for the ones that change on hover.
+                // The test content picked above. Hovering and pressing are passed on to it, for the ones that change then.
                 GlassContent {
                     function orbHovered(hovered: bool) {
                         if (testContent.item && "orbHovered" in testContent.item)
                             testContent.item.orbHovered(hovered)
+                    }
+                    function orbPressed(pressed: bool) {
+                        if (testContent.item && "orbPressed" in testContent.item)
+                            testContent.item.orbPressed(pressed)
                     }
                     Loader {
                         id: testContent

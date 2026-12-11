@@ -2,7 +2,8 @@ import QtQuick
 
 // A button that looks like a ball of glass sitting on its content. Put a GlassContent inside it as the
 // content; it's drawn a little smaller than the orb, and the orb magnifies and bends it (GlassOrb.frag).
-// The content's orbHovered() is called when the mouse comes over the button and leaves it.
+// The content's orbHovered() is called when the mouse comes over the button and leaves it, and its orbPressed()
+// when the button is pressed and let go.
 // Where the orb looks past the content, it's see-through. The orb leans toward the mouse.
 //
 // The look is set by the properties between the "glass-tool" lines. For the ones with an X and a Y,
@@ -80,7 +81,7 @@ Item {
     property real outsideReach: 29
     property real outsideFollowSpeed: 5
     property bool returnOnLeave: true
-    property real pressedScale: 0.96
+    property real orbPressedScale: 0.96
     property real hoverScale: 1.1
     // glass-tool: end
 
@@ -104,8 +105,6 @@ Item {
     // Square by default; give it a different width and height for a pill-shaped orb
     implicitWidth: orbSize
     implicitHeight: orbSize
-    scale: tap.pressed ? pressedScale : 1
-    Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
 
     // The orb also leans toward the mouse while it's outside pointerRect but no more than outsideReach pixels from
     // its edge, gliding there at outsideFollowSpeed (slower than followSpeed). The pull grows as the mouse comes
@@ -165,6 +164,11 @@ Item {
     // True while the mouse is over it, or previewHovered
     readonly property bool isHovered: hover.hovered || previewHovered
     onIsHoveredChanged: if (content) content.orbHovered(isHovered)
+    // True while it's pressed. The content is told (orbPressed()), and the orb, not the content, shrinks by orbPressedScale.
+    readonly property bool isPressed: tap.pressed
+    onIsPressedChanged: if (content) content.orbPressed(isPressed)
+    property real pressAmount: isPressed ? 1 : 0
+    Behavior on pressAmount { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
 
     // 0 to 1 as the mouse comes over it, for the hover growth and the Hover values
     property real hoverAmount: isHovered ? 1 : 0
@@ -230,6 +234,11 @@ Item {
         }
         TapHandler {
             id: tap
+            // Stays pressed while the mouse is dragged around inside, and clicks when let go there. Dragged out, it's
+            // no longer pressed, and letting go does nothing.
+            gesturePolicy: TapHandler.WithinBounds
+            // However long it's held, letting go still clicks
+            longPressThreshold: 3600
             onTapped: button.clicked()
         }
     }
@@ -260,8 +269,9 @@ Item {
         // Round when the button is square; a pill shape when it's wider or taller
         width: button.width
         height: button.height
-        // Grows by hoverScale while the mouse is over it
-        scale: 1 + (button.hoverScale - 1) * button.hoverAmount
+        // Grows by hoverScale while the mouse is over it, and shrinks by orbPressedScale while pressed. The content
+        // keeps its size (magnification below).
+        scale: (1 + (button.hoverScale - 1) * button.hoverAmount) * (1 + (button.orbPressedScale - 1) * button.pressAmount)
         fragmentShader: "qrc:/GlassOrb.frag.qsb"
 
         property variant source: contentTexture
