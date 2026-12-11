@@ -1,10 +1,13 @@
 import QtQuick
+import "LensMath.js" as LensMath
 
 // The lens: a small glass ball at the bottom left of the window, like the prototype's (its lens/ folder).
 // It's there while components are maximized (MaximizedViewItem), once the first one has finished growing, and gone
 // as soon as they start shrinking back. Clicking it goes back out to the workspace, like clicking outside them.
 // It's drawn by its own shader (shaders/lens.frag): the whole workspace (capture) seen as through a lit crystal ball.
-// Later the ball grows into a large sphere when the pointer rests on it.
+// While the pointer is on it, it's a large sphere (for now at once, without growing), opened on your group, where you
+// can look around: drag (or two fingers on the trackpad) to move, pinch (or the mouse wheel) to zoom in steps.
+// Its geometry is in LensMath.js.
 // It fills the window, like TopMostViewItem. Where it has nothing, clicks go through to what's underneath.
 Item {
     id: lens
@@ -14,8 +17,11 @@ Item {
     // The workspace it shows
     required property Workspace workspace
 
-    // True while the pointer is on the glass: then it's the large sphere (for now at once, without growing)
-    readonly property bool open: hover.hovered
+    // True while the pointer is on the glass, or it's being dragged or pinched: then it's the large sphere (for now at
+    // once, without growing). A drag that slips past its edge doesn't close it.
+    readonly property bool open: hover.hovered || panDrag.active || pinch.active
+    // Each time it opens, it looks at your group again
+    onOpenChanged: if (open) lookAt(LensMath.fitCamera(groupArea, seeBox, bigCenter, 1.2))
 
     // The small glass ball's size and place, like the prototype's (config.js GLASS): 82 pixels across,
     // 24 pixels in from the left, its middle 48 pixels above the bottom
@@ -52,8 +58,9 @@ Item {
     // Small: the middle of all the components, its rim at 40% of the picture's longer side, so it shows them all.
     readonly property point smallViewCenter: Qt.point(mapArea.x + mapArea.width / 2, mapArea.y + mapArea.height / 2)
     readonly property real smallViewRadius: 0.4 * Math.max(mapArea.width, mapArea.height)
-    // Large: the group of the component you're on (Workspace.qml groupOf()), or of each when two are maximized, with
-    // 40 pixels around it, fitted in the clearest part of the sphere (seeBox), like the prototype's (lens.js fitVL)
+    // Large: through its camera (camCenter, camScale), which opens on the group of the component you're on
+    // (Workspace.qml groupOf()), or of each when two are maximized, with 40 pixels around it, fitted in the clearest
+    // part of the sphere (seeBox), like the prototype's (lens.js fitVL)
     readonly property rect groupArea: {
         let all = null
         for (const frame of maximizedView.frames)
@@ -63,21 +70,79 @@ Item {
             return mapArea
         return Qt.rect(all.x - 40, all.y - 40, all.width + 80, all.height + 80)
     }
-    // The clearest part of the large sphere, in the window: around its middle, mostly up and to the right of it, where
-    // it's least bent, and inside the window (the prototype's BIG.SEE)
-    readonly property rect seeBox: {
-        const left = Math.max(16, bigCenter.x - 0.7 * bigRadius), right = Math.min(width - 16, bigCenter.x + 0.78 * bigRadius)
-        const top = Math.max(16, bigCenter.y - 0.8 * bigRadius), bottom = Math.min(height - 16, bigCenter.y + 0.16 * bigRadius)
-        return Qt.rect(left, top, right - left, bottom - top)
+    // The clearest part of the large sphere, in the window, where what you zoom to is fitted
+    readonly property rect seeBox: LensMath.seeBox(bigCenter, bigRadius, width, height)
+
+    // The large sphere's camera: the spot on the workspace at its middle, and how many window pixels a workspace pixel
+    // takes there (LensMath.js)
+    property point camCenter
+    property real camScale: 1
+    // How far toward its group the closest zoom level reaches from the component it's on: 0 is just the component,
+    // 1 its whole group. At 0.3 it's mostly the component, with its neighbours peeking in.
+    readonly property real focusShare: 0.3
+
+    // Look here at once
+    function lookAt(camera) {
+        glide.stop()
+        camCenter = camera.center
+        camScale = camera.scale
     }
-    // How many window pixels a workspace pixel takes in the sphere so the group fits the clearest part, at most 1.2
-    readonly property real bigScale: Math.min(seeBox.width / Math.max(1, groupArea.width),
-                                              seeBox.height / Math.max(1, groupArea.height), 1.2)
-    // The group's middle lands on the clearest part's middle
-    readonly property point bigViewCenter: Qt.point(
-        groupArea.x + groupArea.width / 2 - (seeBox.x + seeBox.width / 2 - bigCenter.x) / bigScale,
-        groupArea.y + groupArea.height / 2 - (seeBox.y + seeBox.height / 2 - bigCenter.y) / bigScale)
-    readonly property real bigViewRadius: bigRadius / bigScale
+    // Move what's seen by this many window pixels, with the pointer
+    function panBy(dx, dy) {
+        glide.stop()
+        camCenter = Qt.point(camCenter.x - dx / camScale, camCenter.y - dy / camScale)
+    }
+    // One zoom level in or out (LensMath.ladder()), around the spot under this point in the window
+    function step(inward, windowPoint) {
+        const now = glide.running ? glideTo : { center: camCenter, scale: camScale }
+        const p = LensMath.toWorkspace(windowPoint, bigCenter, now)
+        const cameras = LensMath.ladder(p, groups(), mapArea, seeBox, bigCenter, focusShare)
+        const next = inward ? cameras.find(c => c.scale > now.scale * 1.1)
+                            : cameras.slice().reverse().find(c => c.scale < now.scale / 1.1)
+        if (next === undefined)
+            return
+        glideFrom = { center: camCenter, scale: camScale }
+        glideTo = next
+        glide.restart()
+    }
+    // The groups on the workspace, each a list of its components' areas: the maximized ones' (with them in it), then
+    // the others (Workspace.qml allGroups(), which leaves the maximized ones out)
+    function groups() {
+        const out = [], taken = []
+        for (const frame of maximizedView.frames) {
+            if (taken.includes(frame))
+                continue
+            const group = workspace.groupOf(frame)
+            taken.push(...group)
+            out.push(group.map(f => f.area))
+        }
+        for (const group of workspace.allGroups()) {
+            const left = group.filter(f => !taken.includes(f))
+            if (left.length > 0)
+                out.push(left.map(f => f.area))
+        }
+        return out
+    }
+
+    // Gliding from one zoom level to the next: quick, and even to the eye (the scale changes by equal ratios)
+    property var glideFrom: ({ center: Qt.point(0, 0), scale: 1 })
+    property var glideTo: ({ center: Qt.point(0, 0), scale: 1 })
+    property real glided: 0
+    onGlidedChanged: {
+        const k = glided
+        camScale = Math.exp(Math.log(glideFrom.scale) + (Math.log(glideTo.scale) - Math.log(glideFrom.scale)) * k)
+        camCenter = Qt.point(glideFrom.center.x + (glideTo.center.x - glideFrom.center.x) * k,
+                             glideFrom.center.y + (glideTo.center.y - glideFrom.center.y) * k)
+    }
+    NumberAnimation {
+        id: glide
+        target: lens
+        property: "glided"
+        from: 0
+        to: 1
+        duration: 260
+        easing.type: Easing.OutCubic
+    }
 
     // The size of the pictures of it: at most 1536 pixels across or down, keeping its shape
     readonly property size mapTextureSize: {
@@ -120,9 +185,9 @@ Item {
             property rect mapRect: lens.mapArea
             // Where the glass looks, on the workspace at full size: the spot at its middle, and how far from it its rim
             // would reach with no bending. The bend enlarges the middle of that and gathers what's farther out toward the
-            // rim. Small: all the components; large: your group (for now at once, without moving there).
-            property point viewCenter: lens.open ? lens.bigViewCenter : lens.smallViewCenter
-            property real viewRadius: lens.open ? lens.bigViewRadius : lens.smallViewRadius
+            // rim. Small: all the components; large: through its camera.
+            property point viewCenter: lens.open ? lens.camCenter : lens.smallViewCenter
+            property real viewRadius: lens.open ? lens.bigRadius / lens.camScale : lens.smallViewRadius
             // The workspace's background (Workspace.qml), seen past the picture's edges
             property color ground: "#ebeef0"
             // 1 while the pointer is on it, below 0 while it's pressed. For now always 0: not on it.
@@ -137,10 +202,62 @@ Item {
             cursorShape: Qt.PointingHandCursor
         }
 
-        // Takes the press, so the click doesn't also land behind it on the maximized view's outside area
+        // Takes the press, so the click doesn't also land behind it on the maximized view's outside area.
+        // A drag takes over from it (panDrag), so a drag isn't a click.
         TapHandler {
             gesturePolicy: TapHandler.ReleaseWithinBounds
             onTapped: lens.maximizedView.hide()
+        }
+
+        // Open, dragging moves what's seen with the pointer
+        DragHandler {
+            id: panDrag
+            target: null
+            enabled: lens.open
+            property point last
+            onActiveChanged: last = Qt.point(0, 0)
+            onActiveTranslationChanged: {
+                if (!active)
+                    return
+                lens.panBy(activeTranslation.x - last.x, activeTranslation.y - last.y)
+                last = Qt.point(activeTranslation.x, activeTranslation.y)
+            }
+        }
+
+        // Open, pinching zooms one level in or out each time it has gone this far (as a logarithm of the pinch)
+        PinchHandler {
+            id: pinch
+            target: null
+            enabled: lens.open
+            property real stepScale: 1
+            onActiveChanged: stepScale = 1
+            onActiveScaleChanged: {
+                const moved = Math.log(activeScale / stepScale)
+                if (Math.abs(moved) < 0.15)
+                    return
+                lens.step(moved > 0, lens.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y))
+                stepScale = activeScale
+            }
+        }
+
+        // Open: two fingers on the trackpad move what's seen; a mouse wheel zooms one level per turn, like the
+        // workspace's (turns while it glides are left out, so one flick is one level). Only the wheel: clicks go past it.
+        // It covers the ball's square, so it checks itself that the pointer is on the round ball; off it, the wheel
+        // goes on to what's underneath.
+        MouseArea {
+            anchors.fill: parent
+            enabled: lens.open
+            acceptedButtons: Qt.NoButton
+            onWheel: (wheel) => {
+                if (Math.hypot(wheel.x - width / 2, wheel.y - height / 2) >= lens.radius) {
+                    wheel.accepted = false
+                    return
+                }
+                if (wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0)
+                    lens.panBy(wheel.pixelDelta.x, wheel.pixelDelta.y)
+                else if (wheel.angleDelta.y !== 0 && !glide.running)
+                    lens.step(wheel.angleDelta.y > 0, mapToItem(lens, wheel.x, wheel.y))
+            }
         }
     }
 

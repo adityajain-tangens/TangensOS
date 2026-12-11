@@ -1,0 +1,81 @@
+// The lens's geometry (LensItem.qml): plain functions, numbers in and numbers out, nothing kept between calls.
+// Positions on the workspace are at full size (like WorkspaceModel's areas); positions in the window are in pixels.
+//
+// The large sphere looks through a camera: the spot on the workspace at the sphere's middle (center), and how many
+// window pixels one workspace pixel takes there (scale). The shader's viewCenter is that spot, and its viewRadius is the
+// sphere's radius divided by the scale. The sphere bends what's farther from its middle (shaders/lens.frag); the
+// functions here leave the bend out for now, which is close enough near the middle.
+
+// The smallest rectangle holding both, like Workspace.qml unite()
+function unite(a, b) {
+    const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y)
+    return Qt.rect(left, top, Math.max(a.x + a.width, b.x + b.width) - left, Math.max(a.y + a.height, b.y + b.height) - top)
+}
+
+// A rectangle with this much more room on every side
+function grow(r, by) {
+    return Qt.rect(r.x - by, r.y - by, r.width + 2 * by, r.height + 2 * by)
+}
+
+// The rectangle this share of the way from `a` to `b`: 0 is `a`, 1 is `b`
+function between(a, b, share) {
+    const mix = (u, v) => u + (v - u) * share
+    return Qt.rect(mix(a.x, b.x), mix(a.y, b.y), mix(a.width, b.width), mix(a.height, b.height))
+}
+
+// How far a point is from a rectangle: 0 inside it
+function distance(r, p) {
+    return Math.hypot(Math.max(r.x - p.x, 0, p.x - (r.x + r.width)), Math.max(r.y - p.y, 0, p.y - (r.y + r.height)))
+}
+
+// The clearest part of the large sphere, in the window: around its middle, mostly up and to the right of it, where it's
+// least bent, and inside the window with 16 pixels to spare (the prototype's BIG.SEE)
+function seeBox(center, radius, windowWidth, windowHeight) {
+    const left = Math.max(16, center.x - 0.7 * radius), right = Math.min(windowWidth - 16, center.x + 0.78 * radius)
+    const top = Math.max(16, center.y - 0.8 * radius), bottom = Math.min(windowHeight - 16, center.y + 0.16 * radius)
+    return Qt.rect(left, top, right - left, bottom - top)
+}
+
+// The camera that shows this area of the workspace as large as fits in `box` (the clearest part), its middle on the
+// box's middle, at most `maxScale` times full size
+function fitCamera(area, box, sphereCenter, maxScale) {
+    const scale = Math.min(box.width / Math.max(1, area.width), box.height / Math.max(1, area.height), maxScale)
+    return {
+        center: Qt.point(area.x + area.width / 2 - (box.x + box.width / 2 - sphereCenter.x) / scale,
+                         area.y + area.height / 2 - (box.y + box.height / 2 - sphereCenter.y) / scale),
+        scale: scale
+    }
+}
+
+// The spot on the workspace under a point in the window, through this camera
+function toWorkspace(windowPoint, sphereCenter, camera) {
+    return Qt.point(camera.center.x + (windowPoint.x - sphereCenter.x) / camera.scale,
+                    camera.center.y + (windowPoint.y - sphereCenter.y) / camera.scale)
+}
+
+// The ladder of zoom levels around the spot p on the workspace, farthest first, each a camera:
+//   1. the whole workspace (`whole`);
+//   2. the group under p, or the nearest one to it, with 40 pixels around it, as the sphere opens on;
+//   3. its component under p, or the nearest one, with a little of the group around it: the rectangle
+//      `focusShare` of the way from the component to its group (0.3: mostly the component, its neighbours peeking in).
+// `groups` is a list of groups, each a list of its components' areas. A level that isn't at least 18% closer than the one
+// before is left out, like the workspace's zoom stops: a component on its own has no third level.
+function ladder(p, groups, whole, box, sphereCenter, focusShare) {
+    const cameras = [fitCamera(whole, box, sphereCenter, 1.2)]
+    const add = (camera) => { if (camera.scale >= cameras[cameras.length - 1].scale * 1.18) cameras.push(camera) }
+    let group = null, groupArea = null
+    for (const members of groups) {
+        const area = members.reduce(unite)
+        if (groupArea === null || distance(area, p) < distance(groupArea, p)) {
+            group = members
+            groupArea = area
+        }
+    }
+    if (group === null)
+        return cameras
+    const around = grow(groupArea, 40)
+    add(fitCamera(around, box, sphereCenter, 1.2))
+    const member = group.reduce((a, b) => distance(b, p) < distance(a, p) ? b : a)
+    add(fitCamera(between(member, around, focusShare), box, sphereCenter, 2.5))
+    return cameras
+}

@@ -55,6 +55,7 @@ qt_add_qml_module(appTangens
         GlassTool.qml
         ExpandedNavigationContainerItem.qml
         LensItem.qml
+        LensMath.js
     SOURCES
         WorkspaceModel.h
         WorkspaceModel.cpp
