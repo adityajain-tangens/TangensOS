@@ -155,6 +155,52 @@ Rectangle {
     // Its glow's colour: its group's (Workspace.qml gives it). White, the glow of a group with no colour, until then.
     property color glowColor: ComponentColors.whiteGlow
 
+    // Hovering it wakes its glow, like the prototype's (renderer.js hoverTile()): stronger and reaching farther. Not
+    // while it's maximized, nor while hovering is off (Workspace.qml: something is dragged, or the workspace is zooming).
+    // Just dragged, it isn't, until the pointer has left it, like the prototype's.
+    property bool hoverAllowed: true
+    property bool hoverBlocked: false
+    readonly property bool hovered: hoverDetector.hovered && hoverAllowed && !hoverBlocked && !maximized
+    // How hovered its glow is: 0 not at all, 1 fully. Eased like the prototype's (config.js LIGHT): waking over
+    // 0.4 seconds, a soft start then a long gentle settle; settling back over 0.47 seconds, easing in, landing softly.
+    property real hoverAmount: 0
+    onHoveredChanged: {
+        hoverEase.stop()
+        hoverEase.to = hovered ? 1 : 0
+        hoverEase.duration = hovered ? 400 : 470
+        hoverEase.easing.bezierCurve = hovered ? [0.3, 0.2, 0.1, 1, 1, 1] : [0.6, 0.2, 0.8, 1, 1, 1]
+        hoverEase.start()
+    }
+    NumberAnimation {
+        id: hoverEase
+        target: frame
+        property: "hoverAmount"
+        easing.type: Easing.BezierSpline
+    }
+    // Held, picked up and carried by a drag (it, or its whole group with it), its glow is at its strongest and widest,
+    // like the prototype's. How much: 0 not at all, 1 fully. It rises in 0.3 seconds as it's picked up, and settles
+    // back as a hover does when it's let go.
+    property real heldAmount: 0
+    onHeldChanged: {
+        heldEase.stop()
+        heldEase.to = held ? 1 : 0
+        heldEase.duration = held ? 300 : 470
+        heldEase.easing.bezierCurve = held ? [0.33, 1, 0.68, 1, 1, 1] : [0.6, 0.2, 0.8, 1, 1, 1]
+        heldEase.start()
+    }
+    NumberAnimation {
+        id: heldEase
+        target: frame
+        property: "heldAmount"
+        easing.type: Easing.BezierSpline
+    }
+
+    // Only notices the pointer: clicks, drags and hovering still reach everything in it
+    HoverHandler {
+        id: hoverDetector
+        onHoveredChanged: if (!hovered) frame.hoverBlocked = false
+    }
+
     // Its glow: soft light on the surface round it, following its rounded corners, like the prototype's (surface/glow.js,
     // config.js SURFACE GLOW_RING), drawn by shaders/glow.frag. Written here, so it's its own and goes with it, but drawn
     // in the glow layer, where it follows it: moved, glided, resized or dragged. Faint while it rests.
@@ -189,9 +235,19 @@ Rectangle {
         // over to the new one, like the prototype's (surface/glow.js, about a quarter of a second)
         property color color: frame.glowColor
         Behavior on color { ColorAnimation { duration: 400; easing.type: Easing.OutCubic } }
+        // How hovered it is (hoverAmount): stronger, and reaching farther
+        property real hover: frame.hoverAmount
+        // How held it is (heldAmount): at its strongest and widest
+        property real held: frame.heldAmount
     }
 
-    onDraggingChanged: if (dragging) forceActiveFocus()
+    // Picked up: it takes the focus. Let go: its glow stays resting until the pointer has left it (hoverBlocked).
+    onDraggingChanged: {
+        if (dragging)
+            forceActiveFocus()
+        else
+            hoverBlocked = true
+    }
 
     // Hold anywhere on the frame to drag it. Behind what's inside, so in a GridItem a press on a file drags the file.
     Item {

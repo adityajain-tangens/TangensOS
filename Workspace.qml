@@ -223,6 +223,10 @@ Flickable {
     // Every group, a component on its own included. Updates by itself whenever a component is added, removed,
     // moved or resized, as it reads them all.
     readonly property var groups: allGroups()
+    // True while hovering a component doesn't wake its glow: while something is dragged, or the workspace is zooming
+    // (ComponentFrame.qml hoverAllowed), like the prototype's
+    readonly property bool hoverQuiet: movingFrame !== null || fitGlide.running
+
     // The same, the maximized ones counted in their places, for the groups' glow colours: a group keeps its colour
     // while one of it is maximized
     readonly property var glowGroups: allGroups(frames().concat(Array.from(maximizedFrames)))
@@ -892,6 +896,7 @@ Flickable {
                     // Its glow goes in the glow layer, under all the components, and knows the zoom
                     glowLayer: glows
                     workspaceZoom: workspace.zoom
+                    hoverAllowed: !workspace.hoverQuiet
 
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
