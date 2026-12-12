@@ -758,26 +758,17 @@ Flickable {
             }
         }
 
-        // Each group's title above it, and a faint box around the ones of two or more, behind the components.
-        // The box takes no clicks. Clicking a title edits it (in front of clickArea, so it doesn't add a prompt).
+        // Each group's title above it. No box around a group: like the prototype, its members' glows will show they
+        // belong together. Clicking a title edits it (in front of clickArea, so it doesn't add a prompt).
         Repeater {
             model: workspace.groups
             Item {
                 id: groupView
                 required property var modelData
-                // What it covers, and how far the box reaches past that
+                // What it covers, and how far past that its title reaches on the left and right, and sits above it: for
+                // a group of two or more, where its box used to reach, so the titles stay where they were
                 readonly property rect box: modelData.map(f => f.area).reduce(workspace.unite)
                 readonly property real pad: modelData.length > 1 ? 16 : 0
-
-                Rectangle {
-                    visible: groupView.modelData.length > 1
-                    x: groupView.box.x - groupView.pad
-                    y: groupView.box.y - groupView.pad
-                    width: groupView.box.width + groupView.pad * 2
-                    height: groupView.box.height + groupView.pad * 2
-                    radius: 16
-                    color: "#14000000"
-                }
 
                 // Its size follows how wide the group is, at full size, so it zooms with everything:
                 // 6% of the width, from 22 to 120 pixels. A little space under it.
