@@ -3,7 +3,8 @@
 // The lens's glass (LensItem.qml), drawn pixel by pixel. Like the prototype's (lens/glass.js), the small ball once it's
 // all glass: what's seen in it (map) as through a crystal ball. The middle enlarged, the rest gathered smaller and
 // smaller toward the rim, where it turns over; colours part a little there. The large sphere bends it as a globe
-// instead: true to size in the middle, curving away only toward the rim (globe()). Lit by one light at the top left, like
+// instead: true to size in the middle, curving away only toward the rim (globe()); there what it looks at is also seen
+// sharp and live, from a second pair of pictures of just that part (seenAt()). Lit by one light at the top left, like
 // every space and button in the prototype: a shadow cast away from it, a clear rim, a glint and the light it gathers.
 // The room around the ball in the item is for its shadow.
 
@@ -35,12 +36,21 @@ layout(std140, binding = 0) uniform buf {
     // How much it bends like the large sphere: 0 the small ball (a crystal ball), 1 the large sphere (a globe).
     // For now it's 0 or 1; later it slides between them as the ball grows.
     float big;
+    // Where on the workspace the sharp pictures are, at full size: x, y, width, height. Only the part the large sphere
+    // is looking at (LensItem.qml sharpArea).
+    vec4 sharpRect;
+    // 1 while the sharp pictures are there to use (the large sphere is open), 0 when they aren't
+    float sharpOn;
 };
 
 // What's seen in the glass, as a picture (LensItem.qml map): the workspace
 layout(binding = 1) uniform sampler2D map;
 // The maximized components in their places on it, the same part of the workspace (LensItem.qml standIns): laid over it
 layout(binding = 2) uniform sampler2D standIns;
+// The same two again, live and as sharp as the screen, but only of the part the large sphere is looking at (sharpRect).
+// Used over the coarse ones wherever they reach (seenAt()).
+layout(binding = 3) uniform sampler2D sharpMap;
+layout(binding = 4) uniform sampler2D sharpStandIns;
 
 // The picture at this spot (0..1 each way), or nothing past its edges.
 // It's always read, then dropped when outside, rather than read only inside: the graphics card picks how smooth to
@@ -67,9 +77,25 @@ float globe(float r) {
     return r < 1e-3 ? 1.0 : asin(r) / r;
 }
 
-// The spot in the picture (0..1 each way) for a point on the workspace this far from where the ball looks
-vec2 spotFor(vec2 offset) {
-    return (viewCenter + offset - mapRect.xy) / mapRect.zw;
+// The maximized components over the workspace, from the sharp pictures, at this spot in them (0..1 each way)
+vec4 sharpAt(vec2 spot) {
+    vec4 over = texture(sharpStandIns, spot);
+    return over + texture(sharpMap, spot) * (1.0 - over.a);
+}
+
+// What's seen at a point on the workspace this far from where the ball looks: from the sharp pictures where they
+// reach, fading over to the coarse ones across a thin band just inside their edge (3% of their width or height), and
+// from the coarse ones past them, or while there are no sharp ones (sharpOn 0).
+// Both are always read, then weighed, rather than one or the other, for the same reason as in pictureAt().
+vec4 seenAt(vec2 offset) {
+    vec2 onWorkspace = viewCenter + offset;
+    vec4 coarse = pictureAt((onWorkspace - mapRect.xy) / mapRect.zw);
+    vec2 sharpSpot = (onWorkspace - sharpRect.xy) / max(sharpRect.zw, vec2(1e-3));
+    vec4 sharp = sharpAt(sharpSpot);
+    // How far inside the sharp pictures' edge this is, as a share of them: below 0 outside them
+    vec2 fromEdge = min(sharpSpot, 1.0 - sharpSpot);
+    float sharpShare = smoothstep(0.0, 0.03, min(fromEdge.x, fromEdge.y)) * sharpOn;
+    return mix(coarse, sharp, sharpShare);
 }
 
 void main() {
@@ -109,9 +135,9 @@ void main() {
     // Hardly at all in the middle, a few pixels at the rim. On the large sphere only a twentieth as much, so it parts
     // by about as few pixels as on the small ball.
     float split = (0.004 + 0.022 * pow(r, 5.0)) * mix(1.0, 0.05, big);
-    vec4 g = pictureAt(spotFor(reachOut));
-    vec4 red = pictureAt(spotFor(reachOut * (1.0 + split)));
-    vec4 blue = pictureAt(spotFor(reachOut * (1.0 - split)));
+    vec4 g = seenAt(reachOut);
+    vec4 red = seenAt(reachOut * (1.0 + split));
+    vec4 blue = seenAt(reachOut * (1.0 - split));
     // Each colour over the background, as the picture is premultiplied (its colour already scaled by how opaque it is)
     vec3 col = vec3(ground.r * (1.0 - red.a) + red.r,
                     ground.g * (1.0 - g.a) + g.g,

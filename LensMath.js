@@ -62,6 +62,24 @@ function toWorkspace(windowPoint, sphereCenter, sphereRadius, camera) {
     return Qt.point(camera.center.x + dx * reach, camera.center.y + dy * reach)
 }
 
+// The part of the workspace, at full size, the large sphere shows sharp: what it sees through the part of it that's in
+// the window, out to `inner` of its radius (past that it's squeezed so small that the coarse picture is enough), and
+// on the workspace's picture (`within`, LensItem's mapArea). A box in the window round that part of the sphere, seen
+// through the camera; made as much larger as the globe bends at `inner` (globe()), so it holds all that's seen in it.
+// Empty (no width or height) when none of it is in the window or on the picture.
+function sharpArea(sphereCenter, sphereRadius, camera, windowWidth, windowHeight, within, inner) {
+    const reach = inner * sphereRadius
+    const left = Math.max(0, sphereCenter.x - reach), right = Math.min(windowWidth, sphereCenter.x + reach)
+    const top = Math.max(0, sphereCenter.y - reach), bottom = Math.min(windowHeight, sphereCenter.y + reach)
+    const k = globe(inner) / camera.scale
+    const box = Qt.rect(camera.center.x + (left - sphereCenter.x) * k, camera.center.y + (top - sphereCenter.y) * k,
+                        Math.max(0, right - left) * k, Math.max(0, bottom - top) * k)
+    // Only what's on the picture too
+    const x0 = Math.max(box.x, within.x), y0 = Math.max(box.y, within.y)
+    const x1 = Math.min(box.x + box.width, within.x + within.width), y1 = Math.min(box.y + box.height, within.y + within.height)
+    return Qt.rect(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0))
+}
+
 // The ladder of zoom levels around the spot p on the workspace, farthest first, each a camera:
 //   1. the whole workspace (`whole`);
 //   2. the group under p, or the nearest one to it, with 40 pixels around it, as the sphere opens on;

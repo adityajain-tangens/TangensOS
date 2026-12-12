@@ -6,7 +6,8 @@ import "LensMath.js" as LensMath
 // as soon as they start shrinking back. Clicking it goes back out to the workspace, like clicking outside them.
 // It's drawn by its own shader (shaders/lens.frag): the whole workspace (capture) seen as through a lit crystal ball.
 // While the pointer is on it, it's a large sphere (for now at once, without growing), opened on your group, where you
-// can look around: drag (or two fingers on the trackpad) to move, pinch (or the mouse wheel) to zoom in steps.
+// can look around: drag (or two fingers on the trackpad) to move, pinch (or the mouse wheel) to zoom in steps. What it's
+// looking at is seen there sharp and live (sharpCapture), the rest from the picture taken when it came.
 // Its geometry is in LensMath.js.
 // It fills the window, like TopMostViewItem. Where it has nothing, clicks go through to what's underneath.
 Item {
@@ -144,6 +145,27 @@ Item {
         easing.type: Easing.OutCubic
     }
 
+    // The part of the workspace the sharp pictures show (sharpCapture, sharpStandInCapture), at full size, while it's
+    // open: what the large sphere is looking at through the part of it in the window, out to 85% of its radius. Past
+    // that it's squeezed so small that the coarse pictures are enough. It follows the camera as it moves.
+    readonly property rect sharpArea: open
+        ? LensMath.sharpArea(bigCenter, bigRadius, { center: camCenter, scale: camScale }, width, height, mapArea, 0.85)
+        : Qt.rect(0, 0, 0, 0)
+    // True while there are sharp pictures to use: it's open, and some of what it's looking at is on the workspace
+    readonly property bool sharpOn: sharpArea.width > 0 && sharpArea.height > 0
+    // Their size, in pixels: as many as the screen shows of that part in the sphere's middle (its size at the camera's
+    // scale, times the screen's pixels per point), so it's as sharp there as the screen. At most 4096 across or down,
+    // keeping its shape. Rounded up to steps of 64 pixels: the size hardly changes as the camera moves (zooming in, the
+    // part gets smaller as each of its pixels gets bigger), and this way the pictures aren't made anew for every
+    // pixel it does change.
+    readonly property size sharpTextureSize: {
+        const w = sharpArea.width * camScale * Screen.devicePixelRatio
+        const h = sharpArea.height * camScale * Screen.devicePixelRatio
+        const k = Math.min(1, 4096 / Math.max(1, w, h))
+        const step = (v) => Math.max(64, Math.ceil(v * k / 64) * 64)
+        return Qt.size(step(w), step(h))
+    }
+
     // The size of the pictures of it: at most 1536 pixels across or down, keeping its shape
     readonly property size mapTextureSize: {
         const k = 1536 / Math.max(1, mapArea.width, mapArea.height)
@@ -183,6 +205,12 @@ Item {
             // ... and the maximized components in their places, laid over it
             property var standIns: standInCapture
             property rect mapRect: lens.mapArea
+            // ... and the same two again, sharp and live, of just the part the large sphere is looking at, used over
+            // those where they reach (sharpCapture, sharpStandInCapture)
+            property var sharpMap: sharpCapture
+            property var sharpStandIns: sharpStandInCapture
+            property rect sharpRect: lens.sharpArea
+            property real sharpOn: lens.sharpOn ? 1 : 0
             // Where the glass looks, on the workspace at full size: the spot at its middle, and how far from it its rim
             // would reach with no bending. The bend enlarges the middle of that and gathers what's farther out toward the
             // rim. Small: all the components; large: through its camera.
@@ -308,6 +336,33 @@ Item {
         hideSource: true
         live: true
         mipmap: true
+        visible: false
+    }
+
+    // Sharp pictures, while the large sphere is open: the workspace (sharpCapture) and the maximized components in their
+    // places (sharpStandInCapture), like the two above, but only of the part it's looking at (sharpArea), as sharp as the
+    // screen (sharpTextureSize). The glass uses them over the coarse ones where they reach. Live: they're drawn again
+    // whenever something in that part changes (a video playing, a page changing, typing in a maximized one) or the camera
+    // moves, so what's in the middle of the sphere is always sharp and as it is now. Drawn at the size they're used at, so
+    // with no smaller copies (mipmap), which would only be made anew each time for nothing.
+    // Closed, they show nothing (no sourceItem), so they cost nothing and keep no memory.
+    // The stand-ins are hidden from the window by standInCapture above; this second picture of them still sees them.
+    ShaderEffectSource {
+        id: sharpCapture
+        sourceItem: lens.sharpOn ? lens.workspace.contentLayer : null
+        sourceRect: lens.sharpArea
+        textureSize: lens.sharpTextureSize
+        hideSource: false
+        live: true
+        visible: false
+    }
+    ShaderEffectSource {
+        id: sharpStandInCapture
+        sourceItem: lens.sharpOn ? lens.workspace.standInLayer : null
+        sourceRect: lens.sharpArea
+        textureSize: lens.sharpTextureSize
+        hideSource: false
+        live: true
         visible: false
     }
 
