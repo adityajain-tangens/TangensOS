@@ -152,6 +152,8 @@ Rectangle {
     property Item glowLayer: null
     // How big the workspace is drawn now (Workspace.qml zoom), for the glow never to reach too far on screen
     property real workspaceZoom: 1
+    // Its glow's colour: its group's (Workspace.qml gives it). White, the glow of a group with no colour, until then.
+    property color glowColor: ComponentColors.whiteGlow
 
     // Its glow: soft light on the surface round it, following its rounded corners, like the prototype's (surface/glow.js,
     // config.js SURFACE GLOW_RING), drawn by shaders/glow.frag. Written here, so it's its own and goes with it, but drawn
@@ -183,9 +185,10 @@ Rectangle {
         property real reach: glowReach
         // How strong: the prototype's at rest
         property real strength: 0.15
-        // Its colour: for now the prototype's for a group with no colour of its own, white with a hint of cold blue
-        // ("#fafcff"). TEMPORARY: a clear blue (the prototype's primary colour), to see it, until groups have colours.
-        property color color: "#4c52d7"
+        // Its colour: its group's. When that changes (it joins another group, or what's shown in it changes), it eases
+        // over to the new one, like the prototype's (surface/glow.js, about a quarter of a second)
+        property color color: frame.glowColor
+        Behavior on color { ColorAnimation { duration: 400; easing.type: Easing.OutCubic } }
     }
 
     onDraggingChanged: if (dragging) forceActiveFocus()
