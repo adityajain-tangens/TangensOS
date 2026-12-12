@@ -12,13 +12,14 @@ qt_add_executable(appTangens
     main.cpp
 )
 
-# The lens's glass (LensItem.qml), compiled with every build into a .qsb file that runs on Metal (and Qt's other
-# graphics backends), bundled into the app at qrc:/shaders/lens.frag.qsb. Each qt_add_shaders needs a name of its own:
-# two with the same name clash.
+# The lens's glass (LensItem.qml) and the glow under each component (ComponentFrame.qml), compiled with every build into
+# .qsb files that run on Metal (and Qt's other graphics backends), bundled into the app at qrc:/shaders/lens.frag.qsb and
+# qrc:/shaders/glow.frag.qsb. Each qt_add_shaders needs a name of its own: two with the same name clash.
 qt_add_shaders(appTangens "shaders"
     PREFIX "/"
     FILES
         shaders/lens.frag
+        shaders/glow.frag
 )
 
 # The one web profile all web pages share (WebProfile.qml)

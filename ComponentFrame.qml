@@ -147,6 +147,47 @@ Rectangle {
     Behavior on width { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     Behavior on height { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
+    // Where its glow is drawn: the workspace's glow layer, under every component (Workspace.qml fills it in), so no
+    // glow covers a neighbour. Null: no glow.
+    property Item glowLayer: null
+    // How big the workspace is drawn now (Workspace.qml zoom), for the glow never to reach too far on screen
+    property real workspaceZoom: 1
+
+    // Its glow: soft light on the surface round it, following its rounded corners, like the prototype's (surface/glow.js,
+    // config.js SURFACE GLOW_RING), drawn by shaders/glow.frag. Written here, so it's its own and goes with it, but drawn
+    // in the glow layer, where it follows it: moved, glided, resized or dragged. Faint while it rests.
+    // Gone at once when it's maximized, and fading in again when it's back on the workspace, or when it's new.
+    ShaderEffect {
+        id: glow
+        parent: frame.glowLayer
+        // How far it reaches out from its edge, in workspace pixels: 30, less for a small component and more for a big
+        // one (by its shorter side against 420, from 0.35 to 1.5 times), and never more than 18 pixels on screen
+        readonly property real glowReach: Math.min(18 / Math.max(0.01, frame.workspaceZoom),
+                                                   30 * Math.min(1.5, Math.max(0.35, Math.min(frame.width, frame.height) / 420)))
+        // Room round the component for all of it: it's gone 8 reaches out
+        readonly property real room: glowReach * 8
+        x: frame.x - room
+        y: frame.y - room
+        width: frame.width + room * 2
+        height: frame.height + room * 2
+        visible: frame.glowLayer !== null && !frame.maximized
+        onVisibleChanged: if (visible) glowFadeIn.restart()
+        Component.onCompleted: glowFadeIn.restart()
+        NumberAnimation { id: glowFadeIn; target: glow; property: "opacity"; from: 0; to: 1; duration: 400; easing.type: Easing.OutCubic }
+
+        fragmentShader: "qrc:/shaders/glow.frag.qsb"
+        // Each property here reaches the shader as the value with the same name
+        property size itemSize: Qt.size(width, height)
+        property size boxSize: Qt.size(frame.width, frame.height)
+        property real corner: frame.radius
+        property real reach: glowReach
+        // How strong: the prototype's at rest
+        property real strength: 0.15
+        // Its colour: for now the prototype's for a group with no colour of its own, white with a hint of cold blue
+        // ("#fafcff"). TEMPORARY: a clear blue (the prototype's primary colour), to see it, until groups have colours.
+        property color color: "#4c52d7"
+    }
+
     onDraggingChanged: if (dragging) forceActiveFocus()
 
     // Hold anywhere on the frame to drag it. Behind what's inside, so in a GridItem a press on a file drags the file.

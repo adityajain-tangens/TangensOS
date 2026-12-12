@@ -658,6 +658,12 @@ Flickable {
             color: "#ebeef0"
         }
 
+        // The glows under the components (ComponentFrame.qml): on the surface, under all of them, so no component's glow
+        // covers a neighbour. Each component puts its own here.
+        Item {
+            id: glows
+        }
+
         // Dropping an image, video or PDF file on an empty spot adds a component that shows it
         DropArea {
             id: dropArea
@@ -845,6 +851,10 @@ Flickable {
                     y: area.y
                     width: area.width
                     height: area.height
+
+                    // Its glow goes in the glow layer, under all the components, and knows the zoom
+                    glowLayer: glows
+                    workspaceZoom: workspace.zoom
 
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
