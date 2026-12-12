@@ -109,7 +109,30 @@ Rectangle {
     // context has the selected text, the text around it and an image, each only if there is one.
     signal askAbout(var context, point scenePosition)
 
-    radius: 12 * shrink
+    // Its corners, like the prototype's (config.js CANVAS RADIUS and RADIUS_PIC, FOCUS R; renderer.js radiusOf()).
+    // On the workspace, in workspace pixels, so they zoom with everything: 32, or 10 for a picture, so little of it is
+    // cut away. Maximized, 24 screen pixels, pictures too. A component's corners grow with it as it's maximized, as
+    // they look on the workspace at that size, until they reach 24, and stay there; shrinking back, the same the other
+    // way. A picture's small corners ease over to 24 as it nears its full size, and back as it shrinks. So nothing
+    // jumps: each starts maximizing exactly as it looked on the workspace, and comes back that way.
+    readonly property bool isPicture: item === "ImageItem"
+    readonly property real workspaceRadius: isPicture ? 10 : 32
+    readonly property real maximizedRadius: 24
+    // While maximized (where it's sized in screen pixels): how many screen pixels each of its workspace pixels takes
+    // now, by its size here against its size on the workspace
+    readonly property real screenScale: Math.sqrt(width * height / Math.max(1, area.width * area.height))
+    // ... and once it's fully grown. MaximizedViewItem sets it each time it starts growing it.
+    property real grownScale: 1
+    radius: {
+        if (!maximized)
+            return workspaceRadius
+        const asOnWorkspace = workspaceRadius * screenScale
+        if (!isPicture)
+            return Math.min(asOnWorkspace, maximizedRadius)
+        // How near its full size it is, 0..1, raised to the 4th power so the change comes mostly at the end
+        const near = Math.pow(Math.min(1, screenScale / Math.max(0.01, grownScale)), 4)
+        return asOnWorkspace + (maximizedRadius - asOnWorkspace) * near
+    }
     // The prototype's card colour (style.css --card), and no border: a card is just its background
     color: "#f5f7f9"
     border.width: 0
