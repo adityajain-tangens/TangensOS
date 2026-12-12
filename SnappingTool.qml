@@ -38,11 +38,13 @@ ApplicationWindow {
     readonly property var rowDefs: [
         { key: "x", label: "Position X", unit: "px", combine: "add", identity: 0 },
         { key: "y", label: "Position Y", unit: "px", combine: "add", identity: 0 },
+        { key: "push", label: "Position", unit: "px toward the touched side (or the snapped side)", combine: "add", identity: 0 },
         { key: "scaleX", label: "Scale X", unit: "", combine: "mul", identity: 1 },
         { key: "scaleY", label: "Scale Y", unit: "", combine: "mul", identity: 1 },
-        { key: "rotX", label: "Rotation X", unit: "°", combine: "add", identity: 0 },
-        { key: "rotY", label: "Rotation Y", unit: "°", combine: "add", identity: 0 },
+        { key: "rotX", label: "Rotation X", unit: "° (around the line from the touched or snapped point to the middle)", combine: "add", identity: 0 },
+        { key: "rotY", label: "Rotation Y", unit: "° (around the line across that: tips that side down or up)", combine: "add", identity: 0 },
         { key: "rotZ", label: "Rotation Z", unit: "°", combine: "add", identity: 0 },
+        { key: "lift", label: "Lift", unit: "px up, on the side its line's anchor says", combine: "add", identity: 0 },
         { key: "alpha", label: "Alpha", unit: "", combine: "mul", identity: 1 },
         { key: "radius", label: "Corner radius", unit: "px", combine: "add", identity: 0 },
         { key: "shadowX", label: "Shadow offset X", unit: "px", combine: "add", identity: 0 },
@@ -61,9 +63,40 @@ ApplicationWindow {
     function rowDef(key) {
         return key === "glide" ? glideDef : rowDefs.find(d => d.key === key)
     }
+    // The rows each step shows. Press's Move has one Position (toward the touched side) instead of X and Y, and its lifts
+    // one Lift instead of the scale and rotation rows. The other timelines have all of them.
     function rowKeysOf(timelineName, sectionIndex) {
-        const keys = rowDefs.map(d => d.key)
+        const all = rowDefs.map(d => d.key)
+        if (timelineName === "press" && sectionIndex === 0)
+            return all.filter(key => key !== "x" && key !== "y" && key !== "lift")
+        if (timelineName === "press")
+            return all.filter(key => !["push", "scaleX", "scaleY", "rotX", "rotY", "rotZ"].includes(key))
+        const keys = all.filter(key => key !== "push")
         return timelineName === "snap" && sectionIndex === 0 ? ["glide"].concat(keys) : keys
+    }
+    // What a card's look has: every row's property, except Lift, which is how high each of two sides is: the touched
+    // (or snapped) side and the opposite one
+    readonly property var lookDefs: rowDefs.filter(d => d.key !== "lift").concat([
+        { key: "liftNear", combine: "add", identity: 0 },
+        { key: "liftFar", combine: "add", identity: 0 }
+    ])
+    function lookDef(key) {
+        return lookDefs.find(d => d.key === key)
+    }
+    // Which edge a Lift row's line at time t turns around: "far", the edge opposite the touched (or snapped) side, so
+    // that side lifts; or "near", that side's own edge, so the opposite side lifts
+    function anchorAt(keys, t) {
+        let i = 0
+        while (i < keys.length - 2 && t >= keys[i + 1].t)
+            i++
+        return keys[i].a ?? "far"
+    }
+    function anchorOptions(timelineName) {
+        const side = timelineName === "press" || timelineName === "letGo" ? "touched" : "snapped"
+        return [
+            { text: "Opposite edge: the " + side + " side lifts", value: "far" },
+            { text: "The " + side + " edge: the opposite side lifts", value: "near" }
+        ]
     }
 
     readonly property var timelineNames: ["press", "snap", "letGo", "letGoSnapped"]
@@ -71,21 +104,23 @@ ApplicationWindow {
 
     // ---- The keyframes -----------------------------------------------------------------------------------------
 
-    // A keyframe: when (ms), its value, and the curve to the next one ([x1, y1, x2, y2], as in CSS's cubic-bezier())
-    function k(t, v, c) {
-        return { t: t, v: v, c: c ?? [0.25, 0.1, 0.25, 1] }
+    // A keyframe: when (ms), its value, and the curve to the next one ([x1, y1, x2, y2], as in CSS's cubic-bezier()).
+    // On a Lift row, also the edge the line to the next one turns around (a, see anchorAt()).
+    function k(t, v, c, a) {
+        let kf = { t: t, v: v, c: c ?? [0.25, 0.1, 0.25, 1] }
+        if (a)
+            kf.a = a
+        return kf
     }
     // Every timeline: its steps, and each step's rows that have keyframes. Always replaced as a whole when changed
     // (editRow()), so everything showing it updates, and undo can keep the old one.
     property var anim: ({
         press: { sections: [
             { name: "Move", color: "#2f9e6e", rows: {
-                y: [k(0, 0, [0.3, 0, 0.2, 1]), k(90, -4)]
+                push: [k(0, 0, [0.3, 0, 0.2, 1]), k(90, 6)]
             } },
             { name: "First lift", color: "#2f6fde", rows: {
-                scaleX: [k(30, 1, [0.2, 0.8, 0.3, 1]), k(160, 1.02)],
-                scaleY: [k(30, 1, [0.2, 0.8, 0.3, 1]), k(160, 1.02)],
-                rotX: [k(30, 0, [0.2, 0.8, 0.3, 1]), k(160, -3)],
+                lift: [k(30, 0, [0.2, 0.8, 0.3, 1], "far"), k(160, 40)],
                 radius: [k(30, 0), k(160, 9)],
                 shadowY: [k(30, 0), k(160, 7)],
                 shadowBlur: [k(30, 0), k(160, 13)],
@@ -94,9 +129,7 @@ ApplicationWindow {
                 glowAlpha: [k(30, 0.9), k(160, 0.45)]
             } },
             { name: "Second lift", color: "#d9672b", rows: {
-                scaleX: [k(80, 1, [0.4, 0, 0.2, 1]), k(240, 1.02)],
-                scaleY: [k(80, 1, [0.4, 0, 0.2, 1]), k(240, 1.02)],
-                rotX: [k(80, 0, [0.4, 0, 0.2, 1]), k(240, 3)],
+                lift: [k(80, 0, [0.4, 0, 0.2, 1], "near"), k(240, 40)],
                 radius: [k(80, 0), k(240, 9)],
                 shadowY: [k(80, 0), k(240, 7)],
                 shadowBlur: [k(80, 0), k(240, 13)],
@@ -107,8 +140,7 @@ ApplicationWindow {
         snap: { sections: [
             { name: "Side down", color: "#8a4fd6", rows: {
                 glide: [k(0, 0, [0.2, 0.8, 0.3, 1]), k(150, 1)],
-                scaleX: [k(0, 1.0404, [0.2, 0.8, 0.3, 1]), k(150, 1)],
-                scaleY: [k(0, 1.0404, [0.2, 0.8, 0.3, 1]), k(150, 1)],
+                lift: [k(0, 0)],
                 rotY: [k(0, 0, [0.2, 0.8, 0.3, 1]), k(150, -6)],
                 radius: [k(0, 18), k(150, 9)],
                 glowX: [k(0, 0), k(150, 12)],
@@ -121,9 +153,7 @@ ApplicationWindow {
         ] },
         letGo: { sections: [
             { name: "First lift", color: "#2f6fde", rows: {
-                scaleX: [k(50, 1.02, [0.4, 0, 0.2, 1]), k(200, 1)],
-                scaleY: [k(50, 1.02, [0.4, 0, 0.2, 1]), k(200, 1)],
-                rotX: [k(0, 0)],
+                lift: [k(50, 40, [0.4, 0, 0.2, 1], "far"), k(200, 0)],
                 radius: [k(50, 9), k(200, 0)],
                 shadowY: [k(50, 7), k(200, 0)],
                 shadowBlur: [k(50, 13), k(200, 0)],
@@ -132,8 +162,7 @@ ApplicationWindow {
                 glowAlpha: [k(50, 0), k(200, 0.45)]
             } },
             { name: "Second lift", color: "#d9672b", rows: {
-                scaleX: [k(0, 1.02, [0.4, 0, 0.2, 1]), k(120, 1)],
-                scaleY: [k(0, 1.02, [0.4, 0, 0.2, 1]), k(120, 1)],
+                lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(120, 0)],
                 radius: [k(0, 9), k(120, 0)],
                 shadowY: [k(0, 7), k(120, 0)],
                 shadowBlur: [k(0, 13), k(120, 0)],
@@ -143,8 +172,7 @@ ApplicationWindow {
         ] },
         letGoSnapped: { sections: [
             { name: "Side down", color: "#8a4fd6", rows: {
-                scaleX: [k(0, 1)],
-                scaleY: [k(0, 1)],
+                lift: [k(0, 0)],
                 rotY: [k(0, -6, [0.4, 0, 0.2, 1]), k(180, 0)],
                 radius: [k(0, 9), k(180, 0)],
                 shadowAlpha: [k(0, 0)],
@@ -218,17 +246,27 @@ ApplicationWindow {
         // Press's Move goes back as the first lift happens, so the pressed point is back under the pointer
         const moveBack = timelineName === "press" && sections.length > 1 ? 1 - sectionProgress(sections[1], t) : 1
         const out = {}
+        const add = (key, v) => {
+            if (key in out)
+                out[key] = lookDef(key).combine === "mul" ? out[key] * v : out[key] + v
+            else
+                out[key] = v
+        }
         sections.forEach((section, i) => {
             for (const key in section.rows) {
                 if (key === "glide")
                     continue
-                let v = rowValue(section.rows[key], t)
-                if (timelineName === "press" && i === 0 && (key === "x" || key === "y"))
+                const keys = section.rows[key]
+                let v = rowValue(keys, t)
+                if (timelineName === "press" && i === 0 && (key === "x" || key === "y" || key === "push"))
                     v *= moveBack
-                if (key in out)
-                    out[key] = rowDef(key).combine === "mul" ? out[key] * v : out[key] + v
-                else
-                    out[key] = v
+                if (key === "lift") {
+                    const far = anchorAt(keys, t) === "far"
+                    add("liftNear", far ? v : 0)
+                    add("liftFar", far ? 0 : v)
+                } else {
+                    add(key, v)
+                }
             }
         })
         return out
@@ -248,7 +286,7 @@ ApplicationWindow {
         const p = evaluate(timelineName, t)
         const fade = Math.max(0, 1 - t / Math.max(1, duration))
         const out = {}
-        for (const def of rowDefs) {
+        for (const def of lookDefs) {
             if (def.key in p)
                 out[def.key] = p[def.key] + (diff[def.key] ?? 0) * fade
             else
@@ -365,7 +403,8 @@ ApplicationWindow {
         if (index < 0)
             index = keys.length
         editRow(timelineName, sectionIndex, key, keys => {
-            keys.splice(index, 0, k(Math.round(t), Math.round(v * 1000) / 1000))
+            const anchor = key === "lift" && keys.length > 0 ? keys[Math.max(0, index - 1)].a ?? "far" : undefined
+            keys.splice(index, 0, k(Math.round(t), Math.round(v * 1000) / 1000, null, anchor))
             return keys
         })
         select(timelineName, sectionIndex, key, index, "key")
@@ -402,6 +441,14 @@ ApplicationWindow {
         const s = selection
         editRow(s.timeline, s.section, s.key, keys => {
             keys[s.index].c = curve
+            return keys
+        })
+    }
+    function setSelectedAnchor(a) {
+        const s = selection
+        remember()
+        editRow(s.timeline, s.section, s.key, keys => {
+            keys[s.index].a = a
             return keys
         })
     }
@@ -524,7 +571,9 @@ ApplicationWindow {
         }
     }
 
-    // A curve's graph, with its two control points dragged to change it
+    // A curve's velocity graph: how fast the value changes over the line, where 1 is its average speed (what a straight
+    // linear change would have). Each handle sets how fast it leaves (left) or arrives (right), up and down, and how
+    // long that speed holds sway, left and right. Same curve underneath: [x1, y1, x2, y2], as in CSS's cubic-bezier().
     component CurveGraph: Rectangle {
         id: plot
         required property var curve
@@ -534,47 +583,83 @@ ApplicationWindow {
         color: "#f6f7f9"
         border.color: "#dde1e6"
 
-        // The curve's 0-to-1 square, with room above and below it for curves that go past the ends
+        // Speeds shown, bottom to top
+        readonly property real lowest: -1
+        readonly property real highest: 5
         readonly property real margin: 12
-        readonly property real roomY: height * 0.2
         function toX(value) { return margin + value * (width - 2 * margin) }
-        function toY(value) { return height - roomY - value * (height - 2 * roomY) }
+        function toY(speed) {
+            const s = Math.max(lowest, Math.min(highest, speed))
+            return height - margin - (s - lowest) / (highest - lowest) * (height - 2 * margin)
+        }
+        // How fast it leaves and arrives
+        readonly property real startSpeed: curve[0] > 0 ? curve[1] / curve[0] : (curve[1] > 0 ? highest : 0)
+        readonly property real endSpeed: curve[2] < 1 ? (1 - curve[3]) / (1 - curve[2]) : (curve[3] < 1 ? highest : 0)
+        // The speed along the line, as points on the graph
+        readonly property var points: {
+            const c = curve
+            const slope = (a, b, t) => 3 * (1 - t) * (1 - t) * a + 6 * (1 - t) * t * (b - a) + 3 * t * t * (1 - b)
+            const at = (a, b, t) => 3 * a * (1 - t) * (1 - t) * t + 3 * b * (1 - t) * t * t + t * t * t
+            let out = []
+            for (let i = 0; i <= 80; i++) {
+                const t = i / 80
+                const dx = slope(c[0], c[2], t)
+                const dy = slope(c[1], c[3], t)
+                const speed = dx > 0.0001 ? dy / dx : (dy > 0 ? highest : dy < 0 ? lowest : 0)
+                out.push(Qt.point(toX(at(c[0], c[2], t)), toY(speed)))
+            }
+            return out
+        }
 
-        Rectangle {
-            x: plot.toX(0)
-            y: plot.toY(1)
-            width: plot.toX(1) - x
-            height: plot.toY(0) - y
-            color: "transparent"
-            border.color: "#e3e6ea"
+        // 0 and 1× (the average speed)
+        Repeater {
+            model: [0, 1]
+            Item {
+                id: guide
+                required property real modelData
+                Rectangle {
+                    x: plot.toX(0)
+                    y: plot.toY(guide.modelData)
+                    width: plot.toX(1) - x
+                    height: 1
+                    color: guide.modelData === 0 ? "#c4cad1" : "#e3e6ea"
+                }
+                Label {
+                    x: plot.toX(0) + 4
+                    y: plot.toY(guide.modelData) - height
+                    text: guide.modelData === 0 ? "stopped" : "average speed"
+                    font.pixelSize: 10
+                    color: "#9aa1aa"
+                }
+            }
         }
         Shape {
             anchors.fill: parent
             preferredRendererType: Shape.CurveRenderer
+            // The area under the speed: how far it's gone
+            ShapePath {
+                strokeColor: "transparent"
+                fillColor: Qt.rgba(plot.lineColor.r, plot.lineColor.g, plot.lineColor.b, 0.12)
+                PathPolyline {
+                    path: plot.points.concat([Qt.point(plot.toX(1), plot.toY(0)), Qt.point(plot.toX(0), plot.toY(0))])
+                }
+            }
+            // The handles' arms
             ShapePath {
                 strokeColor: "#a0a7b0"
                 strokeWidth: 1
                 fillColor: "transparent"
                 startX: plot.toX(0)
-                startY: plot.toY(0)
-                PathLine { x: plot.toX(plot.curve[0]); y: plot.toY(plot.curve[1]) }
-                PathMove { x: plot.toX(1); y: plot.toY(1) }
-                PathLine { x: plot.toX(plot.curve[2]); y: plot.toY(plot.curve[3]) }
+                startY: plot.toY(plot.startSpeed)
+                PathLine { x: plot.toX(plot.curve[0]); y: plot.toY(plot.startSpeed) }
+                PathMove { x: plot.toX(1); y: plot.toY(plot.endSpeed) }
+                PathLine { x: plot.toX(plot.curve[2]); y: plot.toY(plot.endSpeed) }
             }
             ShapePath {
                 strokeColor: plot.lineColor
                 strokeWidth: 3
                 fillColor: "transparent"
-                startX: plot.toX(0)
-                startY: plot.toY(0)
-                PathCubic {
-                    x: plot.toX(1)
-                    y: plot.toY(1)
-                    control1X: plot.toX(plot.curve[0])
-                    control1Y: plot.toY(plot.curve[1])
-                    control2X: plot.toX(plot.curve[2])
-                    control2Y: plot.toY(plot.curve[3])
-                }
+                PathPolyline { path: plot.points }
             }
         }
         Repeater {
@@ -589,7 +674,7 @@ ApplicationWindow {
                 border.color: "white"
                 border.width: 2
                 x: plot.toX(plot.curve[index * 2]) - width / 2
-                y: plot.toY(plot.curve[index * 2 + 1]) - height / 2
+                y: plot.toY(index === 0 ? plot.startSpeed : plot.endSpeed) - height / 2
                 MouseArea {
                     anchors.fill: parent
                     anchors.margins: -6
@@ -599,11 +684,18 @@ ApplicationWindow {
                     onPositionChanged: mouse => {
                         const p = mapToItem(plot, mouse.x, mouse.y)
                         const x = (p.x - plot.margin) / (plot.width - 2 * plot.margin)
-                        const y = (plot.height - plot.roomY - p.y) / (plot.height - 2 * plot.roomY)
-                        const lowest = -plot.roomY / (plot.height - 2 * plot.roomY)
+                        const speed = plot.lowest + (plot.height - plot.margin - p.y) / (plot.height - 2 * plot.margin)
+                            * (plot.highest - plot.lowest)
+                        const s = Math.max(plot.lowest, Math.min(plot.highest, speed))
+                        const round = v => Math.round(v * 100) / 100
                         let curve = plot.curve.slice()
-                        curve[handle.index * 2] = Math.round(Math.max(0, Math.min(1, x)) * 100) / 100
-                        curve[handle.index * 2 + 1] = Math.round(Math.max(lowest, Math.min(1 - lowest, y)) * 100) / 100
+                        if (handle.index === 0) {
+                            curve[0] = round(Math.max(0.01, Math.min(1, x)))
+                            curve[1] = round(s * curve[0])
+                        } else {
+                            curve[2] = round(Math.max(0, Math.min(0.99, x)))
+                            curve[3] = round(1 - s * (1 - curve[2]))
+                        }
                         plot.edited(curve)
                     }
                 }
@@ -975,19 +1067,44 @@ ApplicationWindow {
             : timeline === "snap" ? Math.min(1, time / Math.max(1, duration)) : 0
         readonly property real pivotX: pressX + (edgePivotX - pressX) * toEdge
         readonly property real pivotY: pressY + (edgePivotY - pressY) * toEdge
+        // Which way Rotation X and Y turn: as written when the pivot is on the left, turned to where it is. From the
+        // pressed point to the middle; on Snap, turning to point from the snapped edge into the card; on Let go
+        // snapped, from the snapped edge.
+        readonly property real pressAngle: Math.hypot(width / 2 - pressX, height / 2 - pressY) < 1 ? 0
+            : Math.atan2(height / 2 - pressY, width / 2 - pressX)
+        readonly property real edgeAngle: Math.atan2(edgeY, edgeX)
+        readonly property real turn: {
+            let d = edgeAngle - pressAngle
+            d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI
+            return pressAngle + d * toEdge
+        }
+        readonly property real dirX: Math.cos(turn)
+        readonly property real dirY: Math.sin(turn)
+        // Lift: the touched (or snapped) side up liftNear px and the opposite side liftFar px. Both up as much, it's just
+        // bigger, as if nearer (the perspective of the tilts); one more than the other, it tips that way too.
+        readonly property real liftScale: 1024 / (1024 - Math.min(900, (look.liftNear + look.liftFar) / 2))
+        readonly property real liftSpan: 2 * Math.min(width / 2 / Math.max(0.0001, Math.abs(dirX)),
+                                                      height / 2 / Math.max(0.0001, Math.abs(dirY)))
+        readonly property real liftAngle: Math.atan2(look.liftNear - look.liftFar, liftSpan) * 180 / Math.PI
 
         opacity: Math.max(0, Math.min(1, look.alpha))
         transform: [
             Rotation {
+                origin.x: card.width / 2
+                origin.y: card.height / 2
+                axis { x: -card.dirY; y: card.dirX; z: 0 }
+                angle: card.liftAngle
+            },
+            Rotation {
                 origin.x: card.pivotX
                 origin.y: card.pivotY
-                axis { x: 1; y: 0; z: 0 }
+                axis { x: card.dirX; y: card.dirY; z: 0 }
                 angle: card.look.rotX
             },
             Rotation {
                 origin.x: card.pivotX
                 origin.y: card.pivotY
-                axis { x: 0; y: 1; z: 0 }
+                axis { x: -card.dirY; y: card.dirX; z: 0 }
                 angle: card.look.rotY
             },
             Rotation {
@@ -998,12 +1115,12 @@ ApplicationWindow {
             Scale {
                 origin.x: card.pivotX
                 origin.y: card.pivotY
-                xScale: card.look.scaleX
-                yScale: card.look.scaleY
+                xScale: card.look.scaleX * card.liftScale
+                yScale: card.look.scaleY * card.liftScale
             },
             Translate {
-                x: card.look.x
-                y: card.look.y
+                x: card.look.x - card.look.push * card.dirX
+                y: card.look.y - card.look.push * card.dirY
             }
         ]
 
@@ -1430,11 +1547,25 @@ ApplicationWindow {
                         CurveGraph {
                             visible: inspector.isSegment
                             Layout.fillWidth: true
-                            Layout.preferredHeight: width
+                            Layout.preferredHeight: width * 0.8
                             curve: tool.selectedKey ? tool.selectedKey.c : [0, 0, 1, 1]
                             lineColor: inspector.section ? inspector.section.color : "black"
                             onEditStarted: tool.remember()
                             onEdited: curve => tool.setSelectedCurve(curve)
+                        }
+                        // A Lift line: the edge it turns around
+                        Label {
+                            visible: inspector.isSegment && inspector.s.key === "lift"
+                            text: "Anchor"
+                        }
+                        ComboBox {
+                            visible: inspector.isSegment && inspector.s.key === "lift"
+                            Layout.fillWidth: true
+                            model: inspector.s ? tool.anchorOptions(inspector.s.timeline) : []
+                            textRole: "text"
+                            valueRole: "value"
+                            currentIndex: tool.selectedKey && tool.selectedKey.a === "near" ? 1 : 0
+                            onActivated: index => tool.setSelectedAnchor(index === 1 ? "near" : "far")
                         }
                     }
 
