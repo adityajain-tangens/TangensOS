@@ -3,8 +3,16 @@
 //
 // The large sphere looks through a camera: the spot on the workspace at the sphere's middle (center), and how many
 // window pixels one workspace pixel takes there (scale). The shader's viewCenter is that spot, and its viewRadius is the
-// sphere's radius divided by the scale. The sphere bends what's farther from its middle (shaders/lens.frag); the
-// functions here leave the bend out for now, which is close enough near the middle.
+// sphere's radius divided by the scale. The sphere bends what's farther from its middle like a globe (globe(), the same
+// as shaders/lens.frag's). Fitting what it opens on (fitCamera) leaves the bend out, as it's true to size in the middle;
+// finding what's under the pointer (toWorkspace) takes it in, so it's right out to the rim.
+
+// How many times as far as with no bending a point this share of the radius from the large sphere's middle reaches:
+// the workspace as if printed on a globe seen from the front. The same as shaders/lens.frag globe().
+function globe(r) {
+    r = Math.min(r, 0.9995)
+    return r < 1e-3 ? 1 : Math.asin(r) / r
+}
 
 // The smallest rectangle holding both, like Workspace.qml unite()
 function unite(a, b) {
@@ -47,10 +55,11 @@ function fitCamera(area, box, sphereCenter, maxScale) {
     }
 }
 
-// The spot on the workspace under a point in the window, through this camera
-function toWorkspace(windowPoint, sphereCenter, camera) {
-    return Qt.point(camera.center.x + (windowPoint.x - sphereCenter.x) / camera.scale,
-                    camera.center.y + (windowPoint.y - sphereCenter.y) / camera.scale)
+// The spot on the workspace under a point in the window, through this camera, as the large sphere bends it
+function toWorkspace(windowPoint, sphereCenter, sphereRadius, camera) {
+    const dx = windowPoint.x - sphereCenter.x, dy = windowPoint.y - sphereCenter.y
+    const reach = globe(Math.hypot(dx, dy) / sphereRadius) / camera.scale
+    return Qt.point(camera.center.x + dx * reach, camera.center.y + dy * reach)
 }
 
 // The ladder of zoom levels around the spot p on the workspace, farthest first, each a camera:

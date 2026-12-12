@@ -2,7 +2,8 @@
 
 // The lens's glass (LensItem.qml), drawn pixel by pixel. Like the prototype's (lens/glass.js), the small ball once it's
 // all glass: what's seen in it (map) as through a crystal ball. The middle enlarged, the rest gathered smaller and
-// smaller toward the rim, where it turns over; colours part a little there. Lit by one light at the top left, like
+// smaller toward the rim, where it turns over; colours part a little there. The large sphere bends it as a globe
+// instead: true to size in the middle, curving away only toward the rim (globe()). Lit by one light at the top left, like
 // every space and button in the prototype: a shadow cast away from it, a clear rim, a glint and the light it gathers.
 // The room around the ball in the item is for its shadow.
 
@@ -31,6 +32,9 @@ layout(std140, binding = 0) uniform buf {
     float hover;
     // How lit it is: its shadow, rim, glint and the light it gathers. 1: all of it. (Later it fades in as it arrives.)
     float lit;
+    // How much it bends like the large sphere: 0 the small ball (a crystal ball), 1 the large sphere (a globe).
+    // For now it's 0 or 1; later it slides between them as the ball grows.
+    float big;
 };
 
 // What's seen in the glass, as a picture (LensItem.qml map): the workspace
@@ -52,6 +56,15 @@ vec4 pictureAt(vec2 spot) {
 // A different tiny number for each screen pixel, 0..1: noise that hides steps in smooth shades
 float noise(vec2 at) {
     return fract(sin(dot(at, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+// The large sphere's bend, like the prototype's (lens/glass.js globe()): the workspace as if printed on a globe seen
+// from the front. A point this share of the radius from the middle (r) shows what lies asin(r) round the globe, so it
+// reaches this many times as far as it would with no bending: hardly more in the middle (true to size there), more
+// and more toward the rim, where the globe's horizon is. LensMath.js globe() is the same, for the pointer.
+float globe(float r) {
+    r = min(r, 0.9995);
+    return r < 1e-3 ? 1.0 : asin(r) / r;
 }
 
 // The spot in the picture (0..1 each way) for a point on the workspace this far from where the ball looks
@@ -85,14 +98,17 @@ void main() {
     // so the middle is enlarged; rising steeply toward the rim, so the rest is gathered there. The prototype's numbers.
     // On it, the middle is enlarged more and the rim gathers more; pressed, less of both.
     float ball = mix(0.8, 0.54, hover) + mix(0.62, 1.02, hover) * rr / (z + 0.13);
-    // At the very rim (its outer 5%) it turns over, like a real glass ball's edge
-    float turnOver = smoothstep(0.95, 1.0, r) * 0.75;
+    // At the very rim (its outer 5%) it turns over, like a real glass ball's edge. The large sphere doesn't.
+    float turnOver = smoothstep(0.95, 1.0, r) * 0.75 * (1.0 - big);
+    // How far each pixel reaches, as through the small crystal ball, and as on the large sphere's globe; mixed by `big`
+    float bend = mix(ball * (1.0 - 1.55 * turnOver), globe(r), big);
     // How far from where the ball looks, on the workspace, this pixel shows
-    vec2 reachOut = (p / radius) * viewRadius * ball * (1.0 - 1.55 * turnOver);
+    vec2 reachOut = (p / radius) * viewRadius * bend;
 
     // Colours part at the rim: red is read a little farther out, blue a little farther in, green where it is.
-    // Hardly at all in the middle, a few pixels at the rim.
-    float split = 0.004 + 0.022 * pow(r, 5.0);
+    // Hardly at all in the middle, a few pixels at the rim. On the large sphere only a twentieth as much, so it parts
+    // by about as few pixels as on the small ball.
+    float split = (0.004 + 0.022 * pow(r, 5.0)) * mix(1.0, 0.05, big);
     vec4 g = pictureAt(spotFor(reachOut));
     vec4 red = pictureAt(spotFor(reachOut * (1.0 + split)));
     vec4 blue = pictureAt(spotFor(reachOut * (1.0 - split)));

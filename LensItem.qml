@@ -95,7 +95,7 @@ Item {
     // One zoom level in or out (LensMath.ladder()), around the spot under this point in the window
     function step(inward, windowPoint) {
         const now = glide.running ? glideTo : { center: camCenter, scale: camScale }
-        const p = LensMath.toWorkspace(windowPoint, bigCenter, now)
+        const p = LensMath.toWorkspace(windowPoint, bigCenter, bigRadius, now)
         const cameras = LensMath.ladder(p, groups(), mapArea, seeBox, bigCenter, focusShare)
         const next = inward ? cameras.find(c => c.scale > now.scale * 1.1)
                             : cameras.slice().reverse().find(c => c.scale < now.scale / 1.1)
@@ -194,6 +194,9 @@ Item {
             property real hover: 0
             // How lit it is: its shadow, rim, glint and the light it gathers. All of it; later it fades in as it arrives.
             property real lit: 1
+            // How much it bends like the large sphere (a globe) rather than the small ball (a crystal ball): 1 while
+            // it's open, 0 when it's small. For now at once; later it slides between them as it grows.
+            property real big: lens.open ? 1 : 0
         }
 
         // The pointer on the glass: it's the large sphere while it is (open)
