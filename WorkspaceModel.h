@@ -74,6 +74,7 @@ private:
     // Reads and writes the lists below when saving and loading
     friend class SaveManager;
 
+    // Puts resized components at their new rectangles, pushing the others out of their way (WorkspaceModel.cpp)
     void place(const QHash<int, QRect> &moved);
     static bool tooClose(const QRect &a, const QRect &b);
     static QRect nearestFreeSpot(const QRect &component, const QList<QRect> &taken);
