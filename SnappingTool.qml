@@ -21,8 +21,7 @@ import QtQuick.Dialogs
 // the timeline, so nothing jumps.
 //
 // What stays automatic: rotation and scale turn around the point that was pressed (on Snap, moving over to the snapped
-// edge; on Let go snapped, the snapped edge). Lift tips on the edges where the card is, Position included; once the
-// press is over, where Position put it is where the card is. Snapping glides the card into place following Snap's Glide row; pulling it away
+// edge; on Let go snapped, the snapped edge). Lift tips the card on the edges its lines hinge on. Snapping glides the card into place following Snap's Glide row; pulling it away
 // plays Snap backwards.
 ApplicationWindow {
     id: tool
@@ -38,7 +37,6 @@ ApplicationWindow {
     readonly property var rowDefs: [
         { key: "x", label: "Position X", unit: "px", combine: "add", identity: 0 },
         { key: "y", label: "Position Y", unit: "px", combine: "add", identity: 0 },
-        { key: "push", label: "Position", unit: "px toward the touched side (or the snapped side)", combine: "add", identity: 0 },
         { key: "scaleX", label: "Scale X", unit: "", combine: "mul", identity: 1 },
         { key: "scaleY", label: "Scale Y", unit: "", combine: "mul", identity: 1 },
         { key: "rotX", label: "Rotation X", unit: "° (around the line from the touched or snapped point to the middle)", combine: "add", identity: 0 },
@@ -63,16 +61,13 @@ ApplicationWindow {
     function rowDef(key) {
         return key === "glide" ? glideDef : rowDefs.find(d => d.key === key)
     }
-    // The rows each step shows. Press's Lift has one Position (toward the touched side) instead of X and Y, and the Lift
-    // of Press and Let go one Lift row instead of the scale and rotation rows. The other timelines have all of them.
+    // The rows each step shows. The Lift of Press and Let go has one Lift row instead of the position, scale and
+    // rotation rows. The other timelines have all of them.
     function rowKeysOf(timelineName, sectionIndex) {
         const all = rowDefs.map(d => d.key)
-        if (timelineName === "press")
+        if (timelineName === "press" || timelineName === "letGo")
             return all.filter(key => !["x", "y", "scaleX", "scaleY", "rotX", "rotY", "rotZ"].includes(key))
-        if (timelineName === "letGo")
-            return all.filter(key => !["push", "scaleX", "scaleY", "rotX", "rotY", "rotZ"].includes(key))
-        const keys = all.filter(key => key !== "push")
-        return timelineName === "snap" && sectionIndex === 0 ? ["glide"].concat(keys) : keys
+        return timelineName === "snap" && sectionIndex === 0 ? ["glide"].concat(all) : all
     }
     // What a card's look has: every row's property, except Lift, which is how high each of two sides is: the touched
     // (or snapped) side and the opposite one
@@ -125,7 +120,6 @@ ApplicationWindow {
     property var anim: ({
         press: { sections: [
             { name: "Lift", color: "#2f6fde", rows: {
-                push: [k(0, 0, [0.3, 0, 0.2, 1]), k(90, 6)],
                 lift: [k(30, 0, [0.2, 0.8, 0.3, 1], "far"), k(160, 40, [0.4, 0, 0.2, 1], "near"), k(240, 80)],
                 radius: [k(30, 0), k(240, 18)],
                 shadowY: [k(30, 0), k(240, 14)],
@@ -1018,27 +1012,12 @@ ApplicationWindow {
             timeAnimation.duration = Math.abs(to - time) * tool.slow
             timeAnimation.start()
         }
-        // Plays a timeline from its start, carrying on from how it looks now
         // Where in the card the pointer grabbed it, in px
         property real grabX: 0
         property real grabY: 0
-        // Moves the card to where Press's Position has put it, and that to 0, so nothing jumps and nothing's left over
-        // for the timelines after the press (snapping lines up the card itself)
-        function keepPush() {
-            const dx = -look.push * dirX, dy = -look.push * dirY
-            freeX += dx
-            freeY += dy
-            startX += dx
-            startY += dy
-            grabX -= dx
-            grabY -= dy
-        }
+        // Plays a timeline from its start, carrying on from how it looks now
         function start(name) {
-            let now = Object.assign({}, look)
-            if (name !== "press" && now.push !== 0) {
-                keepPush()
-                now.push = 0
-            }
+            const now = look
             timeAnimation.stop()
             const begin = tool.evaluate(name, 0)
             const d = {}
@@ -1130,8 +1109,8 @@ ApplicationWindow {
                 yScale: card.look.scaleY
             },
             Translate {
-                x: card.look.x - card.look.push * card.dirX
-                y: card.look.y - card.look.push * card.dirY
+                x: card.look.x
+                y: card.look.y
             }
         ]
 
