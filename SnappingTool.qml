@@ -11,7 +11,7 @@ import QtQuick.Dialogs
 // Opens instead of Tangens when the app is started with --snapping-tool. The rectangles stand in for components.
 //
 // Four timelines, one tab each: Press, Snap (dragged up against another card), Let go, and Let go snapped. Each has
-// steps (like Move, First lift, Second lift), and each step has a row for every property: position, scale, rotation,
+// steps (like Lift, or Snap's Side down), and each step has a row for every property: position, scale, rotation,
 // alpha and corner radius of the card, and the offset, blur and alpha of its shadow and glow. A row's keyframes say what
 // its value is when; the line between two keyframes has a curve for how it gets from one to the other.
 //
@@ -21,8 +21,8 @@ import QtQuick.Dialogs
 // the timeline, so nothing jumps.
 //
 // What stays automatic: rotation and scale turn around the point that was pressed (on Snap, moving over to the snapped
-// edge; on Let go snapped, the snapped edge). Move's position goes back to 0 as the first lift happens, so the pressed
-// point is back under the pointer. Snapping glides the card into place following Snap's Glide row; pulling it away
+// edge; on Let go snapped, the snapped edge). Lift tips on the edges where the card is, Position included; once the
+// press is over, where Position put it is where the card is. Snapping glides the card into place following Snap's Glide row; pulling it away
 // plays Snap backwards.
 ApplicationWindow {
     id: tool
@@ -63,13 +63,13 @@ ApplicationWindow {
     function rowDef(key) {
         return key === "glide" ? glideDef : rowDefs.find(d => d.key === key)
     }
-    // The rows each step shows. Press's Move has one Position (toward the touched side) instead of X and Y, and the Lift
+    // The rows each step shows. Press's Lift has one Position (toward the touched side) instead of X and Y, and the Lift
     // of Press and Let go one Lift row instead of the scale and rotation rows. The other timelines have all of them.
     function rowKeysOf(timelineName, sectionIndex) {
         const all = rowDefs.map(d => d.key)
-        if (timelineName === "press" && sectionIndex === 0)
-            return all.filter(key => key !== "x" && key !== "y" && key !== "lift")
-        if (timelineName === "press" || timelineName === "letGo")
+        if (timelineName === "press")
+            return all.filter(key => !["x", "y", "scaleX", "scaleY", "rotX", "rotY", "rotZ"].includes(key))
+        if (timelineName === "letGo")
             return all.filter(key => !["push", "scaleX", "scaleY", "rotX", "rotY", "rotZ"].includes(key))
         const keys = all.filter(key => key !== "push")
         return timelineName === "snap" && sectionIndex === 0 ? ["glide"].concat(keys) : keys
@@ -124,10 +124,8 @@ ApplicationWindow {
     // (editRow()), so everything showing it updates, and undo can keep the old one.
     property var anim: ({
         press: { sections: [
-            { name: "Move", color: "#2f9e6e", rows: {
-                push: [k(0, 0, [0.3, 0, 0.2, 1]), k(90, 6)]
-            } },
             { name: "Lift", color: "#2f6fde", rows: {
+                push: [k(0, 0, [0.3, 0, 0.2, 1]), k(90, 6)],
                 lift: [k(30, 0, [0.2, 0.8, 0.3, 1], "far"), k(160, 40, [0.4, 0, 0.2, 1], "near"), k(240, 80)],
                 radius: [k(30, 0), k(240, 18)],
                 shadowY: [k(30, 0), k(240, 14)],
@@ -235,10 +233,6 @@ ApplicationWindow {
     // The values of the properties a timeline has keyframes for, at time t, its steps added up (or multiplied)
     function evaluate(timelineName, t) {
         const sections = anim[timelineName].sections
-        // Press's Move goes back over the Lift's first line, so the pressed point is back under the pointer
-        const firstLift = timelineName === "press" && sections.length > 1 ? sections[1].rows.lift : undefined
-        const moveBack = firstLift && firstLift.length > 1
-            ? 1 - Math.max(0, Math.min(1, (t - firstLift[0].t) / Math.max(1, firstLift[1].t - firstLift[0].t))) : 1
         const out = {}
         const add = (key, v) => {
             if (key in out)
@@ -251,9 +245,7 @@ ApplicationWindow {
                 if (key === "glide")
                     continue
                 const keys = section.rows[key]
-                let v = rowValue(keys, t)
-                if (timelineName === "press" && i === 0 && (key === "x" || key === "y" || key === "push"))
-                    v *= moveBack
+                const v = rowValue(keys, t)
                 if (key === "lift") {
                     const sides = liftSides(keys, t)
                     add("liftNear", sides.near)
@@ -1027,8 +1019,26 @@ ApplicationWindow {
             timeAnimation.start()
         }
         // Plays a timeline from its start, carrying on from how it looks now
+        // Where in the card the pointer grabbed it, in px
+        property real grabX: 0
+        property real grabY: 0
+        // Moves the card to where Press's Position has put it, and that to 0, so nothing jumps and nothing's left over
+        // for the timelines after the press (snapping lines up the card itself)
+        function keepPush() {
+            const dx = -look.push * dirX, dy = -look.push * dirY
+            freeX += dx
+            freeY += dy
+            startX += dx
+            startY += dy
+            grabX -= dx
+            grabY -= dy
+        }
         function start(name) {
-            const now = look
+            let now = Object.assign({}, look)
+            if (name !== "press" && now.push !== 0) {
+                keepPush()
+                now.push = 0
+            }
             timeAnimation.stop()
             const begin = tool.evaluate(name, 0)
             const d = {}
@@ -1187,17 +1197,14 @@ ApplicationWindow {
 
         MouseArea {
             anchors.fill: parent
-            // Where in the card the pointer grabbed it, in px
-            property real grabX: 0
-            property real grabY: 0
             onPressed: mouse => {
                 // On top of the others, and the one the timelines show
                 card.z = ++tool.topZ
                 tool.activeCard = card
                 card.settle()
                 const p = mapToItem(card.parent, mouse.x, mouse.y)
-                grabX = p.x - card.x
-                grabY = p.y - card.y
+                card.grabX = p.x - card.x
+                card.grabY = p.y - card.y
                 card.pressX = mouse.x
                 card.pressY = mouse.y
                 // Starts unsnapped; snaps again as soon as it's dragged if it's next to another card
@@ -1210,8 +1217,8 @@ ApplicationWindow {
                 if (!pressed)
                     return
                 const p = mapToItem(card.parent, mouse.x, mouse.y)
-                card.freeX = p.x - grabX
-                card.freeY = p.y - grabY
+                card.freeX = p.x - card.grabX
+                card.freeY = p.y - card.grabY
                 tool.findSnap(card)
             }
             onReleased: {
