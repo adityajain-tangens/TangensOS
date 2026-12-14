@@ -12,10 +12,10 @@ import QtQuick.Dialogs
 //
 // Four timelines, one tab each: Press, Snap (dragged up against another card), Let go, and Let go snapped. Each has
 // steps (like Lift, or Snap's Side down), and each step has a row for every property: position, scale, rotation,
-// alpha and corner radius of the card, and the offset, blur and alpha of its shadow and glow. A row's keyframes say what
+// alpha of the card, and the offset, blur and alpha of its shadow and glow. A row's keyframes say what
 // its value is when; the line between two keyframes has a curve for how it gets from one to the other.
 //
-// How the steps of a timeline add up: position, rotation, radius, shadow and glow values add, scale and alpha multiply.
+// How the steps of a timeline add up: position, rotation, shadow and glow values add, scale and alpha multiply.
 // A property no step of a timeline has keyframes for keeps the value it had when that timeline started. When a timeline
 // starts from somewhere other than its own start (let go part way through the press, say), the difference fades out over
 // the timeline, so nothing jumps.
@@ -44,7 +44,6 @@ ApplicationWindow {
         { key: "rotZ", label: "Rotation Z", unit: "°", combine: "add", identity: 0 },
         { key: "lift", label: "Lift", unit: "px high: the side the line arriving here moves (the first keyframe: the side the first line moves)", combine: "add", identity: 0 },
         { key: "alpha", label: "Alpha", unit: "", combine: "mul", identity: 1 },
-        { key: "radius", label: "Corner radius", unit: "px", combine: "add", identity: 0 },
         { key: "shadowX", label: "Shadow offset X", unit: "px", combine: "add", identity: 0 },
         { key: "shadowY", label: "Shadow offset Y", unit: "px", combine: "add", identity: 0 },
         { key: "shadowBlur", label: "Shadow blur", unit: "px", combine: "add", identity: 0 },
@@ -53,8 +52,7 @@ ApplicationWindow {
         { key: "glowY", label: "Glow offset Y", unit: "px (when snapped: along the snapped side)", combine: "add", identity: 0 },
         { key: "glowBlur", label: "Glow blur", unit: "px", combine: "add", identity: 0 },
         { key: "glowSpread", label: "Glow spread", unit: "px", combine: "add", identity: 0 },
-        { key: "glowAlpha", label: "Glow alpha", unit: "", combine: "add", identity: 0 },
-        { key: "glowMix", label: "Glow colour", unit: "(0 resting, 1 snapped)", combine: "add", identity: 0 }
+        { key: "glowAlpha", label: "Glow alpha", unit: "", combine: "add", identity: 0 }
     ]
     // Snap's Side down also has this one: how far the card has glided into its snapped place, 0 to 1
     readonly property var glideDef: ({ key: "glide", label: "Glide into place", unit: "(0 to 1)", combine: "add", identity: 0 })
@@ -126,7 +124,6 @@ ApplicationWindow {
         press: { sections: [
             { name: "Lift", color: "#2f6fde", rows: {
                 lift: [k(30, 0, [0.2, 0.8, 0.3, 1], "far"), k(160, 40, [0.4, 0, 0.2, 1], "near"), k(240, 40)],
-                radius: [k(30, 0), k(240, 18)],
                 shadowY: [k(30, 0), k(240, 14)],
                 shadowBlur: [k(30, 0), k(240, 26)],
                 shadowAlpha: [k(30, 0), k(240, 0.35)],
@@ -138,19 +135,16 @@ ApplicationWindow {
             { name: "Side down", color: "#8a4fd6", rows: {
                 glide: [k(0, 0, [0.2, 0.8, 0.3, 1]), k(150, 1)],
                 lift: [k(0, 40, [0.2, 0.8, 0.3, 1], "far"), k(150, 0)],
-                radius: [k(0, 18), k(150, 9)],
                 glowX: [k(0, 0), k(150, 12)],
                 glowBlur: [k(0, 26), k(150, 30)],
                 glowSpread: [k(0, 0), k(150, 6)],
                 glowAlpha: [k(0, 0), k(150, 0.9)],
-                glowMix: [k(0, 0), k(150, 1)],
                 shadowAlpha: [k(0, 0.35), k(150, 0)]
             } }
         ] },
         letGo: { sections: [
             { name: "Lift", color: "#2f6fde", rows: {
                 lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(120, 0, [0.4, 0, 0.2, 1], "far"), k(200, 0)],
-                radius: [k(0, 18), k(200, 0)],
                 shadowY: [k(0, 14), k(200, 0)],
                 shadowBlur: [k(0, 26), k(200, 0)],
                 shadowAlpha: [k(0, 0.35), k(200, 0)],
@@ -161,13 +155,11 @@ ApplicationWindow {
         letGoSnapped: { sections: [
             { name: "Side down", color: "#8a4fd6", rows: {
                 lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(180, 0)],
-                radius: [k(0, 9), k(180, 0)],
                 shadowAlpha: [k(0, 0)],
                 glowX: [k(150, 12, [0.4, 0, 0.2, 1]), k(450, 0)],
                 glowBlur: [k(150, 30), k(450, 26)],
                 glowSpread: [k(150, 6), k(450, 0)],
-                glowAlpha: [k(0, 0.9)],
-                glowMix: [k(150, 1), k(450, 0)]
+                glowAlpha: [k(0, 0.9)]
             } }
         ] }
     })
@@ -294,8 +286,7 @@ ApplicationWindow {
     property real snapDistance: 30      // px from the other card's edge (or corner) where it snaps
     property real snapRelease: 60       // px it has to be dragged away to let go again
     property real snapGap: 0            // px between the two cards when snapped
-    property string glowColor: "#ffffff"        // the glow at Glow colour 0
-    property string snapGlowColor: "#ffffff"    // and at 1
+    property string glowColor: "#ffffff"
     property bool slowMotion: false
     readonly property real slow: slowMotion ? 8 : 1
 
@@ -326,7 +317,7 @@ ApplicationWindow {
     // ---- Undo and redo -----------------------------------------------------------------------------------------
 
     readonly property var settingNames: ["anim", "timelineLength", "snapDistance", "snapRelease", "snapGap",
-        "glowColor", "snapGlowColor"]
+        "glowColor"]
     property var undoStack: []
     property var redoStack: []
     function snapshot() {
@@ -1149,14 +1140,10 @@ ApplicationWindow {
         // The glow, behind the card
         Rectangle {
             readonly property real spread: Math.max(0, card.look.glowSpread)
-            readonly property real mix: Math.max(0, Math.min(1, card.look.glowMix))
-            readonly property color resting: tool.glowColor
-            readonly property color snapped: tool.snapGlowColor
             anchors.fill: parent
             anchors.margins: -spread
             radius: face.radius + spread
-            color: Qt.rgba(resting.r + (snapped.r - resting.r) * mix, resting.g + (snapped.g - resting.g) * mix,
-                           resting.b + (snapped.b - resting.b) * mix, resting.a + (snapped.a - resting.a) * mix)
+            color: tool.glowColor
             opacity: Math.max(0, Math.min(1, card.look.glowAlpha))
             visible: opacity > 0
             transform: Translate {
@@ -1180,7 +1167,6 @@ ApplicationWindow {
         Rectangle {
             id: face
             anchors.fill: parent
-            radius: Math.max(0, card.look.radius)
             gradient: Gradient {
                 GradientStop { position: 0; color: "#ffffff" }
                 GradientStop { position: 1; color: "#dfe6ee" }
@@ -1596,9 +1582,8 @@ ApplicationWindow {
                     Option { label: "Let go of snap at (px)"; name: "snapRelease"; from: 0; to: 250; step: 1 }
                     Option { label: "Gap (px)"; name: "snapGap"; from: 0; to: 80; step: 1 }
 
-                    Label { text: "Glow colours"; font.weight: Font.DemiBold; Layout.topMargin: 8 }
-                    ColorOption { label: "Resting (Glow colour 0)"; name: "glowColor" }
-                    ColorOption { label: "Snapped (Glow colour 1)"; name: "snapGlowColor" }
+                    Label { text: "Glow"; font.weight: Font.DemiBold; Layout.topMargin: 8 }
+                    ColorOption { label: "Colour"; name: "glowColor" }
                 }
             }
         }
