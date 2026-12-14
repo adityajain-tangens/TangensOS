@@ -44,7 +44,7 @@ ApplicationWindow {
         { key: "rotX", label: "Rotation X", unit: "° (around the line from the touched or snapped point to the middle)", combine: "add", identity: 0 },
         { key: "rotY", label: "Rotation Y", unit: "° (around the line across that: tips that side down or up)", combine: "add", identity: 0 },
         { key: "rotZ", label: "Rotation Z", unit: "°", combine: "add", identity: 0 },
-        { key: "lift", label: "Lift", unit: "px up, on the side its line's anchor says", combine: "add", identity: 0 },
+        { key: "lift", label: "Lift", unit: "px: over each line, the side that isn't the anchor goes up (or down) this much more", combine: "add", identity: 0 },
         { key: "alpha", label: "Alpha", unit: "", combine: "mul", identity: 1 },
         { key: "radius", label: "Corner radius", unit: "px", combine: "add", identity: 0 },
         { key: "shadowX", label: "Shadow offset X", unit: "px", combine: "add", identity: 0 },
@@ -63,13 +63,13 @@ ApplicationWindow {
     function rowDef(key) {
         return key === "glide" ? glideDef : rowDefs.find(d => d.key === key)
     }
-    // The rows each step shows. Press's Move has one Position (toward the touched side) instead of X and Y, and its lifts
-    // one Lift instead of the scale and rotation rows. The other timelines have all of them.
+    // The rows each step shows. Press's Move has one Position (toward the touched side) instead of X and Y, and the Lift
+    // of Press and Let go one Lift row instead of the scale and rotation rows. The other timelines have all of them.
     function rowKeysOf(timelineName, sectionIndex) {
         const all = rowDefs.map(d => d.key)
         if (timelineName === "press" && sectionIndex === 0)
             return all.filter(key => key !== "x" && key !== "y" && key !== "lift")
-        if (timelineName === "press")
+        if (timelineName === "press" || timelineName === "letGo")
             return all.filter(key => !["push", "scaleX", "scaleY", "rotX", "rotY", "rotZ"].includes(key))
         const keys = all.filter(key => key !== "push")
         return timelineName === "snap" && sectionIndex === 0 ? ["glide"].concat(keys) : keys
@@ -83,19 +83,27 @@ ApplicationWindow {
     function lookDef(key) {
         return lookDefs.find(d => d.key === key)
     }
-    // Which edge a Lift row's line at time t turns around: "far", the edge opposite the touched (or snapped) side, so
-    // that side lifts; or "near", that side's own edge, so the opposite side lifts
-    function anchorAt(keys, t) {
-        let i = 0
-        while (i < keys.length - 2 && t >= keys[i + 1].t)
-            i++
-        return keys[i].a ?? "far"
+    // How high the two sides are at time t from a Lift row: the touched (or snapped) side, near, and the opposite one,
+    // far. They start both at half the first keyframe's value. Over each line the card tips on that line's anchor edge
+    // (a): "far", the opposite edge, so the touched side goes up by as much as the value does; or "near", the touched
+    // edge, so the opposite side does. So the value is how high both sides add up to.
+    function liftSides(keys, t) {
+        let near = keys[0].v / 2, far = keys[0].v / 2
+        for (let i = 0; i < keys.length - 1 && t > keys[i].t; i++) {
+            const a = keys[i], b = keys[i + 1]
+            const v = t >= b.t ? b.v : a.v + (b.v - a.v) * ease(a.c, (t - a.t) / Math.max(0.001, b.t - a.t))
+            if ((a.a ?? "far") === "far")
+                near += v - a.v
+            else
+                far += v - a.v
+        }
+        return { near: near, far: far }
     }
     function anchorOptions(timelineName) {
         const side = timelineName === "press" || timelineName === "letGo" ? "touched" : "snapped"
         return [
-            { text: "Opposite edge: the " + side + " side lifts", value: "far" },
-            { text: "The " + side + " edge: the opposite side lifts", value: "near" }
+            { text: "Hinge on the opposite edge: the " + side + " side moves", value: "far" },
+            { text: "Hinge on the " + side + " edge: the opposite side moves", value: "near" }
         ]
     }
 
@@ -105,7 +113,7 @@ ApplicationWindow {
     // ---- The keyframes -----------------------------------------------------------------------------------------
 
     // A keyframe: when (ms), its value, and the curve to the next one ([x1, y1, x2, y2], as in CSS's cubic-bezier()).
-    // On a Lift row, also the edge the line to the next one turns around (a, see anchorAt()).
+    // On a Lift row, also the edge the line to the next one turns around (a, see liftSides()).
     function k(t, v, c, a) {
         let kf = { t: t, v: v, c: c ?? [0.25, 0.1, 0.25, 1] }
         if (a)
@@ -119,22 +127,14 @@ ApplicationWindow {
             { name: "Move", color: "#2f9e6e", rows: {
                 push: [k(0, 0, [0.3, 0, 0.2, 1]), k(90, 6)]
             } },
-            { name: "First lift", color: "#2f6fde", rows: {
-                lift: [k(30, 0, [0.2, 0.8, 0.3, 1], "far"), k(160, 40)],
-                radius: [k(30, 0), k(160, 9)],
-                shadowY: [k(30, 0), k(160, 7)],
-                shadowBlur: [k(30, 0), k(160, 13)],
-                shadowAlpha: [k(30, 0), k(160, 0.175)],
+            { name: "Lift", color: "#2f6fde", rows: {
+                lift: [k(30, 0, [0.2, 0.8, 0.3, 1], "far"), k(160, 40, [0.4, 0, 0.2, 1], "near"), k(240, 80)],
+                radius: [k(30, 0), k(240, 18)],
+                shadowY: [k(30, 0), k(240, 14)],
+                shadowBlur: [k(30, 0), k(240, 26)],
+                shadowAlpha: [k(30, 0), k(240, 0.35)],
                 glowBlur: [k(0, 26)],
-                glowAlpha: [k(30, 0.9), k(160, 0.45)]
-            } },
-            { name: "Second lift", color: "#d9672b", rows: {
-                lift: [k(80, 0, [0.4, 0, 0.2, 1], "near"), k(240, 40)],
-                radius: [k(80, 0), k(240, 9)],
-                shadowY: [k(80, 0), k(240, 7)],
-                shadowBlur: [k(80, 0), k(240, 13)],
-                shadowAlpha: [k(80, 0), k(240, 0.175)],
-                glowAlpha: [k(80, 0), k(240, -0.45)]
+                glowAlpha: [k(30, 0.9), k(240, 0)]
             } }
         ] },
         snap: { sections: [
@@ -152,22 +152,14 @@ ApplicationWindow {
             } }
         ] },
         letGo: { sections: [
-            { name: "First lift", color: "#2f6fde", rows: {
-                lift: [k(50, 40, [0.4, 0, 0.2, 1], "far"), k(200, 0)],
-                radius: [k(50, 9), k(200, 0)],
-                shadowY: [k(50, 7), k(200, 0)],
-                shadowBlur: [k(50, 13), k(200, 0)],
-                shadowAlpha: [k(50, 0.175), k(200, 0)],
+            { name: "Lift", color: "#2f6fde", rows: {
+                lift: [k(0, 80, [0.4, 0, 0.2, 1], "near"), k(120, 40, [0.4, 0, 0.2, 1], "far"), k(200, 0)],
+                radius: [k(0, 18), k(200, 0)],
+                shadowY: [k(0, 14), k(200, 0)],
+                shadowBlur: [k(0, 26), k(200, 0)],
+                shadowAlpha: [k(0, 0.35), k(200, 0)],
                 glowBlur: [k(0, 26)],
-                glowAlpha: [k(50, 0), k(200, 0.45)]
-            } },
-            { name: "Second lift", color: "#d9672b", rows: {
-                lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(120, 0)],
-                radius: [k(0, 9), k(120, 0)],
-                shadowY: [k(0, 7), k(120, 0)],
-                shadowBlur: [k(0, 13), k(120, 0)],
-                shadowAlpha: [k(0, 0.175), k(120, 0)],
-                glowAlpha: [k(0, 0), k(120, 0.45)]
+                glowAlpha: [k(0, 0), k(200, 0.9)]
             } }
         ] },
         letGoSnapped: { sections: [
@@ -243,8 +235,10 @@ ApplicationWindow {
     // The values of the properties a timeline has keyframes for, at time t, its steps added up (or multiplied)
     function evaluate(timelineName, t) {
         const sections = anim[timelineName].sections
-        // Press's Move goes back as the first lift happens, so the pressed point is back under the pointer
-        const moveBack = timelineName === "press" && sections.length > 1 ? 1 - sectionProgress(sections[1], t) : 1
+        // Press's Move goes back over the Lift's first line, so the pressed point is back under the pointer
+        const firstLift = timelineName === "press" && sections.length > 1 ? sections[1].rows.lift : undefined
+        const moveBack = firstLift && firstLift.length > 1
+            ? 1 - Math.max(0, Math.min(1, (t - firstLift[0].t) / Math.max(1, firstLift[1].t - firstLift[0].t))) : 1
         const out = {}
         const add = (key, v) => {
             if (key in out)
@@ -261,9 +255,9 @@ ApplicationWindow {
                 if (timelineName === "press" && i === 0 && (key === "x" || key === "y" || key === "push"))
                     v *= moveBack
                 if (key === "lift") {
-                    const far = anchorAt(keys, t) === "far"
-                    add("liftNear", far ? v : 0)
-                    add("liftFar", far ? 0 : v)
+                    const sides = liftSides(keys, t)
+                    add("liftNear", sides.near)
+                    add("liftFar", sides.far)
                 } else {
                     add(key, v)
                 }
@@ -1080,12 +1074,13 @@ ApplicationWindow {
         }
         readonly property real dirX: Math.cos(turn)
         readonly property real dirY: Math.sin(turn)
-        // Lift: the touched (or snapped) side up liftNear px and the opposite side liftFar px. Both up as much, it's just
-        // bigger, as if nearer (the perspective of the tilts); one more than the other, it tips that way too.
-        readonly property real liftScale: 1024 / (1024 - Math.min(900, (look.liftNear + look.liftFar) / 2))
+        // Lift: the touched (or snapped) side up liftNear px and the opposite side liftFar px, seen from straight above
+        // the middle of the card: it tips by the difference and is raised (bigger) by the average. So a side that
+        // stays at the same height stays where it is, and the other comes up toward you.
         readonly property real liftSpan: 2 * Math.min(width / 2 / Math.max(0.0001, Math.abs(dirX)),
                                                       height / 2 / Math.max(0.0001, Math.abs(dirY)))
         readonly property real liftAngle: Math.atan2(look.liftNear - look.liftFar, liftSpan) * 180 / Math.PI
+        readonly property real liftScale: 1024 / (1024 - Math.max(-900, Math.min(900, (look.liftNear + look.liftFar) / 2)))
 
         opacity: Math.max(0, Math.min(1, look.alpha))
         transform: [
@@ -1094,6 +1089,12 @@ ApplicationWindow {
                 origin.y: card.height / 2
                 axis { x: -card.dirY; y: card.dirX; z: 0 }
                 angle: card.liftAngle
+            },
+            Scale {
+                origin.x: card.width / 2
+                origin.y: card.height / 2
+                xScale: card.liftScale
+                yScale: card.liftScale
             },
             Rotation {
                 origin.x: card.pivotX
@@ -1115,8 +1116,8 @@ ApplicationWindow {
             Scale {
                 origin.x: card.pivotX
                 origin.y: card.pivotY
-                xScale: card.look.scaleX * card.liftScale
-                yScale: card.look.scaleY * card.liftScale
+                xScale: card.look.scaleX
+                yScale: card.look.scaleY
             },
             Translate {
                 x: card.look.x - card.look.push * card.dirX
