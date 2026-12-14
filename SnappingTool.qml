@@ -42,7 +42,7 @@ ApplicationWindow {
         { key: "rotX", label: "Rotation X", unit: "° (around the line from the touched or snapped point to the middle)", combine: "add", identity: 0 },
         { key: "rotY", label: "Rotation Y", unit: "° (around the line across that: tips that side down or up)", combine: "add", identity: 0 },
         { key: "rotZ", label: "Rotation Z", unit: "°", combine: "add", identity: 0 },
-        { key: "lift", label: "Lift", unit: "px: over each line, the side that isn't the anchor goes up (or down) this much more", combine: "add", identity: 0 },
+        { key: "lift", label: "Lift", unit: "px high: the side the line arriving here moves (the first keyframe: the side the first line moves)", combine: "add", identity: 0 },
         { key: "alpha", label: "Alpha", unit: "", combine: "mul", identity: 1 },
         { key: "radius", label: "Corner radius", unit: "px", combine: "add", identity: 0 },
         { key: "shadowX", label: "Shadow offset X", unit: "px", combine: "add", identity: 0 },
@@ -80,21 +80,24 @@ ApplicationWindow {
     function lookDef(key) {
         return lookDefs.find(d => d.key === key)
     }
-    // How high the two sides are at time t from a Lift row: the touched (or snapped) side, near, and the opposite one,
-    // far. They start both at half the first keyframe's value. Over each line the card tips on that line's anchor edge
-    // (a): "far", the opposite edge, so the touched side goes up by as much as the value does; or "near", the touched
-    // edge, so the opposite side does. So the value is how high both sides add up to.
-    function liftSides(keys, t) {
-        let near = keys[0].v / 2, far = keys[0].v / 2
+    // Which side a Lift line moves: with its anchor (a) "far", it hinges on the opposite edge and the touched (or
+    // snapped) side, near, moves; with "near", it hinges on that side's edge and the opposite side, far, moves
+    function liftSideOf(kf) {
+        return (kf.a ?? "far") === "far" ? "near" : "far"
+    }
+    // How high the two sides are at time t from a Lift row, starting from how high they were (held). A keyframe's value
+    // is how high the line arriving at it takes the side it moves; each line starts from wherever its side is, so
+    // nothing jumps. The first keyframe's value is where the first line's side starts only when nothing held it.
+    function liftSides(keys, t, held) {
+        let sides = { near: held.liftNear ?? 0, far: held.liftFar ?? 0 }
+        const first = liftSideOf(keys[0])
+        if ((first === "near" ? held.liftNear : held.liftFar) === undefined)
+            sides[first] = keys[0].v
         for (let i = 0; i < keys.length - 1 && t > keys[i].t; i++) {
-            const a = keys[i], b = keys[i + 1]
-            const v = t >= b.t ? b.v : a.v + (b.v - a.v) * ease(a.c, (t - a.t) / Math.max(0.001, b.t - a.t))
-            if ((a.a ?? "far") === "far")
-                near += v - a.v
-            else
-                far += v - a.v
+            const a = keys[i], b = keys[i + 1], side = liftSideOf(a), from = sides[side]
+            sides[side] = t >= b.t ? b.v : from + (b.v - from) * ease(a.c, (t - a.t) / Math.max(0.001, b.t - a.t))
         }
-        return { near: near, far: far }
+        return sides
     }
     function anchorOptions(timelineName) {
         const side = timelineName === "press" || timelineName === "letGo" ? "touched" : "snapped"
@@ -122,7 +125,7 @@ ApplicationWindow {
     property var anim: ({
         press: { sections: [
             { name: "Lift", color: "#2f6fde", rows: {
-                lift: [k(30, 0, [0.2, 0.8, 0.3, 1], "far"), k(160, 40, [0.4, 0, 0.2, 1], "near"), k(240, 80)],
+                lift: [k(30, 0, [0.2, 0.8, 0.3, 1], "far"), k(160, 40, [0.4, 0, 0.2, 1], "near"), k(240, 40)],
                 radius: [k(30, 0), k(240, 18)],
                 shadowY: [k(30, 0), k(240, 14)],
                 shadowBlur: [k(30, 0), k(240, 26)],
@@ -134,7 +137,7 @@ ApplicationWindow {
         snap: { sections: [
             { name: "Side down", color: "#8a4fd6", rows: {
                 glide: [k(0, 0, [0.2, 0.8, 0.3, 1]), k(150, 1)],
-                lift: [k(0, 80, [0.2, 0.8, 0.3, 1], "far"), k(150, 40)],
+                lift: [k(0, 40, [0.2, 0.8, 0.3, 1], "far"), k(150, 0)],
                 radius: [k(0, 18), k(150, 9)],
                 glowX: [k(0, 0), k(150, 12)],
                 glowBlur: [k(0, 26), k(150, 30)],
@@ -146,7 +149,7 @@ ApplicationWindow {
         ] },
         letGo: { sections: [
             { name: "Lift", color: "#2f6fde", rows: {
-                lift: [k(0, 80, [0.4, 0, 0.2, 1], "near"), k(120, 40, [0.4, 0, 0.2, 1], "far"), k(200, 0)],
+                lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(120, 0, [0.4, 0, 0.2, 1], "far"), k(200, 0)],
                 radius: [k(0, 18), k(200, 0)],
                 shadowY: [k(0, 14), k(200, 0)],
                 shadowBlur: [k(0, 26), k(200, 0)],
@@ -225,7 +228,7 @@ ApplicationWindow {
         return Math.max(0, Math.min(1, (t - start) / Math.max(1, end - start)))
     }
     // The values of the properties a timeline has keyframes for, at time t, its steps added up (or multiplied)
-    function evaluate(timelineName, t) {
+    function evaluate(timelineName, t, held) {
         const sections = anim[timelineName].sections
         const out = {}
         const add = (key, v) => {
@@ -241,7 +244,7 @@ ApplicationWindow {
                 const keys = section.rows[key]
                 const v = rowValue(keys, t)
                 if (key === "lift") {
-                    const sides = liftSides(keys, t)
+                    const sides = liftSides(keys, t, held ?? {})
                     add("liftNear", sides.near)
                     add("liftFar", sides.far)
                 } else {
@@ -263,7 +266,7 @@ ApplicationWindow {
     // Every property of a card at time t of a timeline: from the timeline where it has keyframes, plus what's left of
     // the difference it started from (diff), fading out over the timeline; else what it had when it started (held)
     function lookOf(timelineName, t, held, diff, duration) {
-        const p = evaluate(timelineName, t)
+        const p = evaluate(timelineName, t, held)
         const fade = Math.max(0, 1 - t / Math.max(1, duration))
         const out = {}
         for (const def of lookDefs) {
@@ -378,7 +381,14 @@ ApplicationWindow {
     function addKey(timelineName, sectionIndex, key, t) {
         remember()
         const keys = keysOf(timelineName, sectionIndex, key)
-        const v = keys.length > 0 ? rowValue(keys, t) : rowDef(key).identity
+        let v = keys.length > 0 ? rowValue(keys, t) : rowDef(key).identity
+        // On a Lift row: how high the side of the line it splits is there
+        if (key === "lift" && keys.length > 0) {
+            let line = 0
+            while (line < keys.length - 2 && t >= keys[line + 1].t)
+                line++
+            v = liftSides(keys, t, {})[liftSideOf(keys[line])]
+        }
         let index = keys.findIndex(kf => kf.t > t)
         if (index < 0)
             index = keys.length
@@ -444,13 +454,16 @@ ApplicationWindow {
 
     // ---- Scrubbing and snapping --------------------------------------------------------------------------------
 
-    // Shows the last pressed card at time t of a timeline, starting from lying flat
+    // Shows the last pressed card at time t of a timeline, starting from how the timeline before it ends: lying flat
+    // for Press, Press's end for Snap and Let go, Snap's for Let go snapped
     function scrub(timelineName, t) {
         const card = activeCard
         if (!card)
             return
         card.stopTime()
-        card.held = restLook()
+        const pressed = lookOf("press", durationOf("press"), restLook(), {}, 1)
+        card.held = timelineName === "press" ? restLook()
+            : timelineName === "letGoSnapped" ? lookOf("snap", durationOf("snap"), pressed, {}, 1) : pressed
         card.diff = {}
         card.timeline = timelineName
         card.duration = durationOf(timelineName)
@@ -1033,7 +1046,7 @@ ApplicationWindow {
             now.liftNear = middle + tip * along
             now.liftFar = middle - tip * along
             timeAnimation.stop()
-            const begin = tool.evaluate(name, 0)
+            const begin = tool.evaluate(name, 0, now)
             const d = {}
             for (const key in begin)
                 d[key] = now[key] - begin[key]
