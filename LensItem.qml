@@ -6,7 +6,8 @@ import "LensMath.js" as LensMath
 // as soon as they start shrinking back. Clicking it goes back out to the workspace, like clicking outside them.
 // It's drawn by its own shader (shaders/lens.frag): the whole workspace (capture) seen as through a lit crystal ball.
 // While the pointer is on it, it's a large sphere (for now at once, without growing), opened on your group, where you
-// can look around: drag (or two fingers on the trackpad) to move, pinch (or the mouse wheel) to zoom in steps.
+// can look around: drag (or two fingers on the trackpad) to move, pinch (or the mouse wheel) to zoom in steps. What it's
+// looking at is seen there sharp and live (sharpCapture), the rest from the picture taken when it came.
 // Its geometry is in LensMath.js.
 // It fills the window, like TopMostViewItem. Where it has nothing, clicks go through to what's underneath.
 Item {
@@ -20,8 +21,50 @@ Item {
     // True while the pointer is on the glass, or it's being dragged or pinched: then it's the large sphere (for now at
     // once, without growing). A drag that slips past its edge doesn't close it.
     readonly property bool open: hover.hovered || panDrag.active || pinch.active
-    // Each time it opens, it looks at your group again
-    onOpenChanged: if (open) lookAt(LensMath.fitCamera(groupArea, seeBox, bigCenter, 1.2))
+    // Each time it opens, it looks at your group again. Closed, nothing in it is hovered.
+    onOpenChanged: {
+        if (open)
+            lookAt(LensMath.fitCamera(groupArea, seeBox, bigCenter, 1.2))
+        else
+            hoverFrame(null)
+    }
+
+    // The component under the pointer in the large sphere, or null. The sphere draws a strong glow round it
+    // (shaders/lens.frag), like the prototype's. The maximized ones count, in their places. Nothing is, while what's
+    // seen is being dragged or pinched.
+    property ComponentFrame hoveredFrame: null
+    // Where the pointer was last in the window, while it's on the sphere, to look again when what's seen moves under it
+    property point pointerAt
+    function hoverFrame(frame) {
+        if (frame === hoveredFrame)
+            return
+        hoveredFrame = frame
+        // Its glow goes over to it at once; when there's none, the last one's fades out where it was
+        if (frame !== null)
+            glowedFrame = frame
+    }
+    // The one whose glow is drawn: the hovered one, or while its glow fades out, the last one
+    property ComponentFrame glowedFrame: null
+    // How much of that glow is seen, 0..1: it comes and goes in about a third of a second, like the prototype's (a
+    // spring that doesn't overshoot, lens.js hl)
+    property real hoveredGlow: hoveredFrame !== null ? 1 : 0
+    Behavior on hoveredGlow { NumberAnimation { duration: 350; easing.type: Easing.OutQuad } }
+    // Looks at what's under the pointer (pointerAt), through the sphere's bend (LensMath.toWorkspace())
+    function lookUnderPointer() {
+        if (!hover.hovered || !open || panDrag.active || pinch.active
+                || Math.hypot(pointerAt.x - bigCenter.x, pointerAt.y - bigCenter.y) >= bigRadius) {
+            hoverFrame(null)
+            return
+        }
+        const p = LensMath.toWorkspace(pointerAt, bigCenter, bigRadius, { center: camCenter, scale: camScale })
+        const all = workspace.frames().concat(Array.from(maximizedView.frames))
+        const under = all.find(f => p.x >= f.area.x && p.x < f.area.x + f.area.width
+                                    && p.y >= f.area.y && p.y < f.area.y + f.area.height)
+        hoverFrame(under ?? null)
+    }
+    // What's seen moved under the pointer (a glide, two fingers on the trackpad): what's under it may be another one
+    onCamCenterChanged: lookUnderPointer()
+    onCamScaleChanged: lookUnderPointer()
 
     // The small glass ball's size and place, like the prototype's (config.js GLASS): 82 pixels across,
     // 24 pixels in from the left, its middle 48 pixels above the bottom
@@ -95,7 +138,7 @@ Item {
     // One zoom level in or out (LensMath.ladder()), around the spot under this point in the window
     function step(inward, windowPoint) {
         const now = glide.running ? glideTo : { center: camCenter, scale: camScale }
-        const p = LensMath.toWorkspace(windowPoint, bigCenter, now)
+        const p = LensMath.toWorkspace(windowPoint, bigCenter, bigRadius, now)
         const cameras = LensMath.ladder(p, groups(), mapArea, seeBox, bigCenter, focusShare)
         const next = inward ? cameras.find(c => c.scale > now.scale * 1.1)
                             : cameras.slice().reverse().find(c => c.scale < now.scale / 1.1)
@@ -144,6 +187,27 @@ Item {
         easing.type: Easing.OutCubic
     }
 
+    // The part of the workspace the sharp pictures show (sharpCapture, sharpStandInCapture), at full size, while it's
+    // open: what the large sphere is looking at through the part of it in the window, out to 85% of its radius. Past
+    // that it's squeezed so small that the coarse pictures are enough. It follows the camera as it moves.
+    readonly property rect sharpArea: open
+        ? LensMath.sharpArea(bigCenter, bigRadius, { center: camCenter, scale: camScale }, width, height, mapArea, 0.85)
+        : Qt.rect(0, 0, 0, 0)
+    // True while there are sharp pictures to use: it's open, and some of what it's looking at is on the workspace
+    readonly property bool sharpOn: sharpArea.width > 0 && sharpArea.height > 0
+    // Their size, in pixels: as many as the screen shows of that part in the sphere's middle (its size at the camera's
+    // scale, times the screen's pixels per point), so it's as sharp there as the screen. At most 4096 across or down,
+    // keeping its shape. Rounded up to steps of 64 pixels: the size hardly changes as the camera moves (zooming in, the
+    // part gets smaller as each of its pixels gets bigger), and this way the pictures aren't made anew for every
+    // pixel it does change.
+    readonly property size sharpTextureSize: {
+        const w = sharpArea.width * camScale * Screen.devicePixelRatio
+        const h = sharpArea.height * camScale * Screen.devicePixelRatio
+        const k = Math.min(1, 4096 / Math.max(1, w, h))
+        const step = (v) => Math.max(64, Math.ceil(v * k / 64) * 64)
+        return Qt.size(step(w), step(h))
+    }
+
     // The size of the pictures of it: at most 1536 pixels across or down, keeping its shape
     readonly property size mapTextureSize: {
         const k = 1536 / Math.max(1, mapArea.width, mapArea.height)
@@ -183,6 +247,19 @@ Item {
             // ... and the maximized components in their places, laid over it
             property var standIns: standInCapture
             property rect mapRect: lens.mapArea
+            // ... and the same two again, sharp and live, of just the part the large sphere is looking at, used over
+            // those where they reach (sharpCapture, sharpStandInCapture)
+            property var sharpMap: sharpCapture
+            property var sharpStandIns: sharpStandInCapture
+            property rect sharpRect: lens.sharpArea
+            property real sharpOn: lens.sharpOn ? 1 : 0
+            // The component under the pointer (glowedFrame), for its glow: where it is on the workspace, its corners
+            // there (a maximized one's as on the workspace), its group's glow colour, and how much of it is seen
+            property rect hoveredRect: lens.glowedFrame !== null ? lens.glowedFrame.area : Qt.rect(0, 0, 0, 0)
+            property real hoveredCorner: lens.glowedFrame === null ? 0
+                : lens.glowedFrame.maximized ? lens.glowedFrame.workspaceRadius : lens.glowedFrame.radius
+            property color hoveredColor: lens.glowedFrame !== null ? lens.glowedFrame.glowColor : "white"
+            property real hoveredGlow: lens.glowedFrame !== null ? lens.hoveredGlow : 0
             // Where the glass looks, on the workspace at full size: the spot at its middle, and how far from it its rim
             // would reach with no bending. The bend enlarges the middle of that and gathers what's farther out toward the
             // rim. Small: all the components; large: through its camera.
@@ -194,12 +271,20 @@ Item {
             property real hover: 0
             // How lit it is: its shadow, rim, glint and the light it gathers. All of it; later it fades in as it arrives.
             property real lit: 1
+            // How much it bends like the large sphere (a globe) rather than the small ball (a crystal ball): 1 while
+            // it's open, 0 when it's small. For now at once; later it slides between them as it grows.
+            property real big: lens.open ? 1 : 0
         }
 
-        // The pointer on the glass: it's the large sphere while it is (open)
+        // The pointer on the glass: it's the large sphere while it is (open). Each time it moves, what's under it.
         HoverHandler {
             id: hover
             cursorShape: Qt.PointingHandCursor
+            onPointChanged: {
+                lens.pointerAt = orb.mapToItem(lens, point.position.x, point.position.y)
+                lens.lookUnderPointer()
+            }
+            onHoveredChanged: lens.lookUnderPointer()
         }
 
         // Takes the press, so the click doesn't also land behind it on the maximized view's outside area.
@@ -215,7 +300,11 @@ Item {
             target: null
             enabled: lens.open
             property point last
-            onActiveChanged: last = Qt.point(0, 0)
+            // Dragging: nothing hovered; let go: what's under the pointer again
+            onActiveChanged: {
+                last = Qt.point(0, 0)
+                lens.lookUnderPointer()
+            }
             onActiveTranslationChanged: {
                 if (!active)
                     return
@@ -230,7 +319,11 @@ Item {
             target: null
             enabled: lens.open
             property real stepScale: 1
-            onActiveChanged: stepScale = 1
+            // Pinching: nothing hovered; done: what's under the pointer again
+            onActiveChanged: {
+                stepScale = 1
+                lens.lookUnderPointer()
+            }
             onActiveScaleChanged: {
                 const moved = Math.log(activeScale / stepScale)
                 if (Math.abs(moved) < 0.15)
@@ -305,6 +398,33 @@ Item {
         hideSource: true
         live: true
         mipmap: true
+        visible: false
+    }
+
+    // Sharp pictures, while the large sphere is open: the workspace (sharpCapture) and the maximized components in their
+    // places (sharpStandInCapture), like the two above, but only of the part it's looking at (sharpArea), as sharp as the
+    // screen (sharpTextureSize). The glass uses them over the coarse ones where they reach. Live: they're drawn again
+    // whenever something in that part changes (a video playing, a page changing, typing in a maximized one) or the camera
+    // moves, so what's in the middle of the sphere is always sharp and as it is now. Drawn at the size they're used at, so
+    // with no smaller copies (mipmap), which would only be made anew each time for nothing.
+    // Closed, they show nothing (no sourceItem), so they cost nothing and keep no memory.
+    // The stand-ins are hidden from the window by standInCapture above; this second picture of them still sees them.
+    ShaderEffectSource {
+        id: sharpCapture
+        sourceItem: lens.sharpOn ? lens.workspace.contentLayer : null
+        sourceRect: lens.sharpArea
+        textureSize: lens.sharpTextureSize
+        hideSource: false
+        live: true
+        visible: false
+    }
+    ShaderEffectSource {
+        id: sharpStandInCapture
+        sourceItem: lens.sharpOn ? lens.workspace.standInLayer : null
+        sourceRect: lens.sharpArea
+        textureSize: lens.sharpTextureSize
+        hideSource: false
+        live: true
         visible: false
     }
 

@@ -142,6 +142,11 @@ Item {
         glide.stop()
         glideStarts = frames.map(f => Qt.rect(f.x, f.y, f.width, f.height))
         glideEnds = rects
+        // Growing (not shrinking back): how many screen pixels each workspace pixel of each one will take once it's
+        // there, for a picture's corners to ease over to the maximized ones as it nears that size (ComponentFrame radius)
+        if (!shrinking)
+            frames.forEach((frame, i) => frame.grownScale = Math.sqrt(rects[i].width * rects[i].height
+                / Math.max(1, frame.area.width * frame.area.height)))
         glide.start()
     }
     onGlidedChanged: {

@@ -2,7 +2,10 @@
 
 // The lens's glass (LensItem.qml), drawn pixel by pixel. Like the prototype's (lens/glass.js), the small ball once it's
 // all glass: what's seen in it (map) as through a crystal ball. The middle enlarged, the rest gathered smaller and
-// smaller toward the rim, where it turns over; colours part a little there. Lit by one light at the top left, like
+// smaller toward the rim, where it turns over; colours part a little there. The large sphere bends it as a globe
+// instead: true to size in the middle, curving away only toward the rim (globe()); there what it looks at is also seen
+// sharp and live, from a second pair of pictures of just that part (seenAt()). The component under the pointer there
+// has a strong glow round it, drawn here. Lit by one light at the top left, like
 // every space and button in the prototype: a shadow cast away from it, a clear rim, a glint and the light it gathers.
 // The room around the ball in the item is for its shadow.
 
@@ -31,12 +34,31 @@ layout(std140, binding = 0) uniform buf {
     float hover;
     // How lit it is: its shadow, rim, glint and the light it gathers. 1: all of it. (Later it fades in as it arrives.)
     float lit;
+    // How much it bends like the large sphere: 0 the small ball (a crystal ball), 1 the large sphere (a globe).
+    // For now it's 0 or 1; later it slides between them as the ball grows.
+    float big;
+    // Where on the workspace the sharp pictures are, at full size: x, y, width, height. Only the part the large sphere
+    // is looking at (LensItem.qml sharpArea).
+    vec4 sharpRect;
+    // 1 while the sharp pictures are there to use (the large sphere is open), 0 when they aren't
+    float sharpOn;
+    // The component under the pointer in the large sphere (LensItem.qml hoveredFrame), for its glow: where it is on the
+    // workspace (x, y, width, height), its corners' radius, and its glow's colour (its group's), in workspace pixels
+    vec4 hoveredRect;
+    float hoveredCorner;
+    vec4 hoveredColor;
+    // How much its glow is seen: 0 none (nothing under the pointer), 1 all of it. Eased by LensItem.qml.
+    float hoveredGlow;
 };
 
 // What's seen in the glass, as a picture (LensItem.qml map): the workspace
 layout(binding = 1) uniform sampler2D map;
 // The maximized components in their places on it, the same part of the workspace (LensItem.qml standIns): laid over it
 layout(binding = 2) uniform sampler2D standIns;
+// The same two again, live and as sharp as the screen, but only of the part the large sphere is looking at (sharpRect).
+// Used over the coarse ones wherever they reach (seenAt()).
+layout(binding = 3) uniform sampler2D sharpMap;
+layout(binding = 4) uniform sampler2D sharpStandIns;
 
 // The picture at this spot (0..1 each way), or nothing past its edges.
 // It's always read, then dropped when outside, rather than read only inside: the graphics card picks how smooth to
@@ -49,14 +71,46 @@ vec4 pictureAt(vec2 spot) {
     return c * within.x * within.y;
 }
 
+// How far a point is from the edge of a rounded rectangle this size (half its width and height) round (0, 0), with
+// corners this round: below 0 inside it, 0 on its edge, above 0 outside it
+float roundedBoxDistance(vec2 p, vec2 halfSize, float r) {
+    vec2 q = abs(p) - halfSize + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
 // A different tiny number for each screen pixel, 0..1: noise that hides steps in smooth shades
 float noise(vec2 at) {
     return fract(sin(dot(at, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
-// The spot in the picture (0..1 each way) for a point on the workspace this far from where the ball looks
-vec2 spotFor(vec2 offset) {
-    return (viewCenter + offset - mapRect.xy) / mapRect.zw;
+// The large sphere's bend, like the prototype's (lens/glass.js globe()): the workspace as if printed on a globe seen
+// from the front. A point this share of the radius from the middle (r) shows what lies asin(r) round the globe, so it
+// reaches this many times as far as it would with no bending: hardly more in the middle (true to size there), more
+// and more toward the rim, where the globe's horizon is. LensMath.js globe() is the same, for the pointer.
+float globe(float r) {
+    r = min(r, 0.9995);
+    return r < 1e-3 ? 1.0 : asin(r) / r;
+}
+
+// The maximized components over the workspace, from the sharp pictures, at this spot in them (0..1 each way)
+vec4 sharpAt(vec2 spot) {
+    vec4 over = texture(sharpStandIns, spot);
+    return over + texture(sharpMap, spot) * (1.0 - over.a);
+}
+
+// What's seen at a point on the workspace this far from where the ball looks: from the sharp pictures where they
+// reach, fading over to the coarse ones across a thin band just inside their edge (3% of their width or height), and
+// from the coarse ones past them, or while there are no sharp ones (sharpOn 0).
+// Both are always read, then weighed, rather than one or the other, for the same reason as in pictureAt().
+vec4 seenAt(vec2 offset) {
+    vec2 onWorkspace = viewCenter + offset;
+    vec4 coarse = pictureAt((onWorkspace - mapRect.xy) / mapRect.zw);
+    vec2 sharpSpot = (onWorkspace - sharpRect.xy) / max(sharpRect.zw, vec2(1e-3));
+    vec4 sharp = sharpAt(sharpSpot);
+    // How far inside the sharp pictures' edge this is, as a share of them: below 0 outside them
+    vec2 fromEdge = min(sharpSpot, 1.0 - sharpSpot);
+    float sharpShare = smoothstep(0.0, 0.03, min(fromEdge.x, fromEdge.y)) * sharpOn;
+    return mix(coarse, sharp, sharpShare);
 }
 
 void main() {
@@ -85,21 +139,48 @@ void main() {
     // so the middle is enlarged; rising steeply toward the rim, so the rest is gathered there. The prototype's numbers.
     // On it, the middle is enlarged more and the rim gathers more; pressed, less of both.
     float ball = mix(0.8, 0.54, hover) + mix(0.62, 1.02, hover) * rr / (z + 0.13);
-    // At the very rim (its outer 5%) it turns over, like a real glass ball's edge
-    float turnOver = smoothstep(0.95, 1.0, r) * 0.75;
+    // At the very rim (its outer 5%) it turns over, like a real glass ball's edge. The large sphere doesn't.
+    float turnOver = smoothstep(0.95, 1.0, r) * 0.75 * (1.0 - big);
+    // How far each pixel reaches, as through the small crystal ball, and as on the large sphere's globe; mixed by `big`
+    float bend = mix(ball * (1.0 - 1.55 * turnOver), globe(r), big);
     // How far from where the ball looks, on the workspace, this pixel shows
-    vec2 reachOut = (p / radius) * viewRadius * ball * (1.0 - 1.55 * turnOver);
+    vec2 reachOut = (p / radius) * viewRadius * bend;
 
     // Colours part at the rim: red is read a little farther out, blue a little farther in, green where it is.
-    // Hardly at all in the middle, a few pixels at the rim.
-    float split = 0.004 + 0.022 * pow(r, 5.0);
-    vec4 g = pictureAt(spotFor(reachOut));
-    vec4 red = pictureAt(spotFor(reachOut * (1.0 + split)));
-    vec4 blue = pictureAt(spotFor(reachOut * (1.0 - split)));
+    // Hardly at all in the middle, a few pixels at the rim. On the large sphere only a twentieth as much, so it parts
+    // by about as few pixels as on the small ball.
+    float split = (0.004 + 0.022 * pow(r, 5.0)) * mix(1.0, 0.05, big);
+    vec4 g = seenAt(reachOut);
+    vec4 red = seenAt(reachOut * (1.0 + split));
+    vec4 blue = seenAt(reachOut * (1.0 - split));
     // Each colour over the background, as the picture is premultiplied (its colour already scaled by how opaque it is)
     vec3 col = vec3(ground.r * (1.0 - red.a) + red.r,
                     ground.g * (1.0 - g.a) + g.g,
                     ground.b * (1.0 - blue.a) + blue.b);
+
+    // The component under the pointer, on the large sphere: its glow in its group's colour, like the prototype's
+    // (lens/glass.js, round 56). A halo round it: almost solid colour at its edge, mostly gone 10 screen pixels out,
+    // all of it within about 20, however far in or out the sphere is zoomed; and the component itself a touch
+    // brighter. Worked out at the spot on the workspace this pixel shows, so it bends with everything, to the rim.
+    // A glow with hardly any colour (white) is stronger and nearly white, as on the workspace (glow.frag).
+    float hoverShown = hoveredGlow * big;
+    if (hoverShown > 0.0) {
+        vec2 onWorkspace = viewCenter + reachOut;
+        // How many workspace pixels one screen pixel shows here, to measure the glow in screen pixels
+        float perPixel = max(1e-5, 0.5 * (length(dFdx(onWorkspace)) + length(dFdy(onWorkspace))));
+        vec2 halfSize = hoveredRect.zw * 0.5;
+        float fromEdge = roundedBoxDistance(onWorkspace - hoveredRect.xy - halfSize, halfSize,
+                                            min(hoveredCorner, min(halfSize.x, halfSize.y))) / perPixel;
+        float out0 = max(fromEdge, 0.0);
+        // Only outside its edge: a bright part right at it, and a tail
+        float halo = (exp(-out0 * out0 / 40.0) * 0.5 + exp(-out0 / 9.0) * 0.42) * step(0.0, fromEdge) * hoverShown;
+        float pale = 1.0 - smoothstep(0.05, 0.22, max(hoveredColor.r, max(hoveredColor.g, hoveredColor.b))
+                                                  - min(hoveredColor.r, min(hoveredColor.g, hoveredColor.b)));
+        vec3 glowColor = mix(hoveredColor.rgb, vec3(1.0), pale * 0.9);
+        col = mix(col, glowColor, clamp(halo * (1.0 + 1.8 * pale), 0.0, 0.95));
+        // ... and the component itself a touch brighter (4%)
+        col = mix(col, vec3(1.0), 0.04 * smoothstep(0.5, -0.5, fromEdge) * hoverShown);
+    }
 
     // The light, from the top left. N: which way the ball's surface faces here (out from its middle); facing: how much
     // that is toward the light (1), or away from it (-1). Then the prototype's light, in its order.

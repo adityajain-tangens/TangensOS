@@ -109,7 +109,30 @@ Rectangle {
     // context has the selected text, the text around it and an image, each only if there is one.
     signal askAbout(var context, point scenePosition)
 
-    radius: 12 * shrink
+    // Its corners, like the prototype's (config.js CANVAS RADIUS and RADIUS_PIC, FOCUS R; renderer.js radiusOf()).
+    // On the workspace, in workspace pixels, so they zoom with everything: 32, or 10 for a picture, so little of it is
+    // cut away. Maximized, 24 screen pixels, pictures too. A component's corners grow with it as it's maximized, as
+    // they look on the workspace at that size, until they reach 24, and stay there; shrinking back, the same the other
+    // way. A picture's small corners ease over to 24 as it nears its full size, and back as it shrinks. So nothing
+    // jumps: each starts maximizing exactly as it looked on the workspace, and comes back that way.
+    readonly property bool isPicture: item === "ImageItem"
+    readonly property real workspaceRadius: isPicture ? 10 : 32
+    readonly property real maximizedRadius: 24
+    // While maximized (where it's sized in screen pixels): how many screen pixels each of its workspace pixels takes
+    // now, by its size here against its size on the workspace
+    readonly property real screenScale: Math.sqrt(width * height / Math.max(1, area.width * area.height))
+    // ... and once it's fully grown. MaximizedViewItem sets it each time it starts growing it.
+    property real grownScale: 1
+    radius: {
+        if (!maximized)
+            return workspaceRadius
+        const asOnWorkspace = workspaceRadius * screenScale
+        if (!isPicture)
+            return Math.min(asOnWorkspace, maximizedRadius)
+        // How near its full size it is, 0..1, raised to the 4th power so the change comes mostly at the end
+        const near = Math.pow(Math.min(1, screenScale / Math.max(0.01, grownScale)), 4)
+        return asOnWorkspace + (maximizedRadius - asOnWorkspace) * near
+    }
     // The prototype's card colour (style.css --card), and no border: a card is just its background
     color: "#f5f7f9"
     border.width: 0
@@ -124,7 +147,108 @@ Rectangle {
     Behavior on width { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     Behavior on height { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
-    onDraggingChanged: if (dragging) forceActiveFocus()
+    // Where its glow is drawn: the workspace's glow layer, under every component (Workspace.qml fills it in), so no
+    // glow covers a neighbour. Null: no glow.
+    property Item glowLayer: null
+    // How big the workspace is drawn now (Workspace.qml zoom), for the glow never to reach too far on screen
+    property real workspaceZoom: 1
+    // Its glow's colour: its group's (Workspace.qml gives it). White, the glow of a group with no colour, until then.
+    property color glowColor: ComponentColors.whiteGlow
+
+    // Hovering it wakes its glow, like the prototype's (renderer.js hoverTile()): stronger and reaching farther. Not
+    // while it's maximized, nor while hovering is off (Workspace.qml: something is dragged, or the workspace is zooming).
+    // Just dragged, it isn't, until the pointer has left it, like the prototype's.
+    // (Hovered in the lens's large sphere, the lens draws its glow itself: LensItem.qml hoveredFrame.)
+    property bool hoverAllowed: true
+    property bool hoverBlocked: false
+    readonly property bool hovered: hoverDetector.hovered && hoverAllowed && !hoverBlocked && !maximized
+    // How hovered its glow is: 0 not at all, 1 fully. Eased like the prototype's (config.js LIGHT): waking over
+    // 0.4 seconds, a soft start then a long gentle settle; settling back over 0.47 seconds, easing in, landing softly.
+    property real hoverAmount: 0
+    onHoveredChanged: {
+        hoverEase.stop()
+        hoverEase.to = hovered ? 1 : 0
+        hoverEase.duration = hovered ? 400 : 470
+        hoverEase.easing.bezierCurve = hovered ? [0.3, 0.2, 0.1, 1, 1, 1] : [0.6, 0.2, 0.8, 1, 1, 1]
+        hoverEase.start()
+    }
+    NumberAnimation {
+        id: hoverEase
+        target: frame
+        property: "hoverAmount"
+        easing.type: Easing.BezierSpline
+    }
+    // Held, picked up and carried by a drag (it, or its whole group with it), its glow is at its strongest and widest,
+    // like the prototype's. How much: 0 not at all, 1 fully. It rises in 0.3 seconds as it's picked up, and settles
+    // back as a hover does when it's let go.
+    property real heldAmount: 0
+    onHeldChanged: {
+        heldEase.stop()
+        heldEase.to = held ? 1 : 0
+        heldEase.duration = held ? 300 : 470
+        heldEase.easing.bezierCurve = held ? [0.33, 1, 0.68, 1, 1, 1] : [0.6, 0.2, 0.8, 1, 1, 1]
+        heldEase.start()
+    }
+    NumberAnimation {
+        id: heldEase
+        target: frame
+        property: "heldAmount"
+        easing.type: Easing.BezierSpline
+    }
+
+    // Only notices the pointer: clicks, drags and hovering still reach everything in it
+    HoverHandler {
+        id: hoverDetector
+        onHoveredChanged: if (!hovered) frame.hoverBlocked = false
+    }
+
+    // Its glow: soft light on the surface round it, following its rounded corners, like the prototype's (surface/glow.js,
+    // config.js SURFACE GLOW_RING), drawn by shaders/glow.frag. Written here, so it's its own and goes with it, but drawn
+    // in the glow layer, where it follows it: moved, glided, resized or dragged. Faint while it rests.
+    // Gone at once when it's maximized, and fading in again when it's back on the workspace, or when it's new.
+    ShaderEffect {
+        id: glow
+        parent: frame.glowLayer
+        // How far it reaches out from its edge, in workspace pixels: 30, less for a small component and more for a big
+        // one (by its shorter side against 420, from 0.35 to 1.5 times), and never more than 18 pixels on screen
+        readonly property real glowReach: Math.min(18 / Math.max(0.01, frame.workspaceZoom),
+                                                   30 * Math.min(1.5, Math.max(0.35, Math.min(frame.width, frame.height) / 420)))
+        // Room round the component for all of it: it's gone 8 reaches out
+        readonly property real room: glowReach * 8
+        x: frame.x - room
+        y: frame.y - room
+        width: frame.width + room * 2
+        height: frame.height + room * 2
+        visible: frame.glowLayer !== null && !frame.maximized
+        onVisibleChanged: if (visible) glowFadeIn.restart()
+        Component.onCompleted: glowFadeIn.restart()
+        NumberAnimation { id: glowFadeIn; target: glow; property: "opacity"; from: 0; to: 1; duration: 400; easing.type: Easing.OutCubic }
+
+        fragmentShader: "qrc:/shaders/glow.frag.qsb"
+        // Each property here reaches the shader as the value with the same name
+        property size itemSize: Qt.size(width, height)
+        property size boxSize: Qt.size(frame.width, frame.height)
+        property real corner: frame.radius
+        property real reach: glowReach
+        // How strong: the prototype's at rest
+        property real strength: 0.15
+        // Its colour: its group's. When that changes (it joins another group, or what's shown in it changes), it eases
+        // over to the new one, like the prototype's (surface/glow.js, about a quarter of a second)
+        property color color: frame.glowColor
+        Behavior on color { ColorAnimation { duration: 400; easing.type: Easing.OutCubic } }
+        // How hovered it is (hoverAmount): stronger, and reaching farther
+        property real hover: frame.hoverAmount
+        // How held it is (heldAmount): at its strongest and widest
+        property real held: frame.heldAmount
+    }
+
+    // Picked up: it takes the focus. Let go: its glow stays resting until the pointer has left it (hoverBlocked).
+    onDraggingChanged: {
+        if (dragging)
+            forceActiveFocus()
+        else
+            hoverBlocked = true
+    }
 
     // Hold anywhere on the frame to drag it. Behind what's inside, so in a GridItem a press on a file drags the file.
     Item {

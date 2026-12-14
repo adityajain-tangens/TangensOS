@@ -194,9 +194,8 @@ Flickable {
     }
 
     // A group is a component and everything joined to it (touching()), and everything joined to those, and so on.
-    // This component and every component in its group
-    function groupOf(frame) {
-        const all = frames()
+    // This component and every component in its group: among those on the workspace, or those given (`all`)
+    function groupOf(frame, all = frames()) {
         const group = [frame]
         // The list grows while it's walked, so the ones joined to newly added ones are found too
         for (let i = 0; i < group.length; ++i)
@@ -207,13 +206,14 @@ Flickable {
     }
 
     // Every group on the workspace, each a list of its components. A component on its own is a group of one.
-    function allGroups() {
+    // Among those on the workspace, or those given (`all`).
+    function allGroups(all = frames()) {
         const groups = []
         const done = []
-        for (const frame of frames()) {
+        for (const frame of all) {
             if (done.includes(frame))
                 continue
-            const group = groupOf(frame)
+            const group = groupOf(frame, all)
             groups.push(group)
             done.push(...group)
         }
@@ -223,6 +223,13 @@ Flickable {
     // Every group, a component on its own included. Updates by itself whenever a component is added, removed,
     // moved or resized, as it reads them all.
     readonly property var groups: allGroups()
+    // True while hovering a component doesn't wake its glow: while something is dragged, or the workspace is zooming
+    // (ComponentFrame.qml hoverAllowed), like the prototype's
+    readonly property bool hoverQuiet: movingFrame !== null || fitGlide.running
+
+    // The same, the maximized ones counted in their places, for the groups' glow colours: a group keeps its colour
+    // while one of it is maximized
+    readonly property var glowGroups: allGroups(frames().concat(Array.from(maximizedFrames)))
 
     // What a component is called: the name typed for it, else what its item calls itself (a web page's title, an AI chat's first question, an
     // app's name), else its file's name (the first, for a grid), else a web page's site until its title has loaded,
@@ -658,6 +665,46 @@ Flickable {
             color: "#ebeef0"
         }
 
+        // The glows under the components (ComponentFrame.qml): on the surface, under all of them, so no component's glow
+        // covers a neighbour. Each component puts its own here.
+        Item {
+            id: glows
+
+            // Each group's glow colour, given to each of its components: like the prototype's (renderer.js toneOf()),
+            // the colour the group shows the most of, as a glow (ComponentColors glowOf()). Here, the tab colour
+            // (ComponentFrame tabColor) its components have the most of, by area: white only when none has a colour.
+            // Worked out again whenever the groups change, or a component's colour does.
+            Repeater {
+                model: workspace.glowGroups
+                Item {
+                    id: glowGroup
+                    required property var modelData
+                    readonly property color glowColor: {
+                        let best = ComponentColors.white
+                        let bestArea = 0
+                        const areas = {}
+                        for (const frame of modelData) {
+                            if (Qt.colorEqual(frame.tabColor, ComponentColors.white))
+                                continue
+                            const key = frame.tabColor.toString()
+                            areas[key] = (areas[key] ?? 0) + frame.area.width * frame.area.height
+                            if (areas[key] > bestArea) {
+                                bestArea = areas[key]
+                                best = frame.tabColor
+                            }
+                        }
+                        return ComponentColors.glowOf(best)
+                    }
+                    function giveColor() {
+                        for (const frame of modelData)
+                            frame.glowColor = glowColor
+                    }
+                    onGlowColorChanged: giveColor()
+                    Component.onCompleted: giveColor()
+                }
+            }
+        }
+
         // Dropping an image, video or PDF file on an empty spot adds a component that shows it
         DropArea {
             id: dropArea
@@ -758,26 +805,17 @@ Flickable {
             }
         }
 
-        // Each group's title above it, and a faint box around the ones of two or more, behind the components.
-        // The box takes no clicks. Clicking a title edits it (in front of clickArea, so it doesn't add a prompt).
+        // Each group's title above it. No box around a group: like the prototype, its members' glows will show they
+        // belong together. Clicking a title edits it (in front of clickArea, so it doesn't add a prompt).
         Repeater {
             model: workspace.groups
             Item {
                 id: groupView
                 required property var modelData
-                // What it covers, and how far the box reaches past that
+                // What it covers, and how far past that its title reaches on the left and right, and sits above it: for
+                // a group of two or more, where its box used to reach, so the titles stay where they were
                 readonly property rect box: modelData.map(f => f.area).reduce(workspace.unite)
                 readonly property real pad: modelData.length > 1 ? 16 : 0
-
-                Rectangle {
-                    visible: groupView.modelData.length > 1
-                    x: groupView.box.x - groupView.pad
-                    y: groupView.box.y - groupView.pad
-                    width: groupView.box.width + groupView.pad * 2
-                    height: groupView.box.height + groupView.pad * 2
-                    radius: 16
-                    color: "#14000000"
-                }
 
                 // Its size follows how wide the group is, at full size, so it zooms with everything:
                 // 6% of the width, from 22 to 120 pixels. A little space under it.
@@ -854,6 +892,11 @@ Flickable {
                     y: area.y
                     width: area.width
                     height: area.height
+
+                    // Its glow goes in the glow layer, under all the components, and knows the zoom
+                    glowLayer: glows
+                    workspaceZoom: workspace.zoom
+                    hoverAllowed: !workspace.hoverQuiet
 
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
