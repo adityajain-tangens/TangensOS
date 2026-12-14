@@ -21,8 +21,50 @@ Item {
     // True while the pointer is on the glass, or it's being dragged or pinched: then it's the large sphere (for now at
     // once, without growing). A drag that slips past its edge doesn't close it.
     readonly property bool open: hover.hovered || panDrag.active || pinch.active
-    // Each time it opens, it looks at your group again
-    onOpenChanged: if (open) lookAt(LensMath.fitCamera(groupArea, seeBox, bigCenter, 1.2))
+    // Each time it opens, it looks at your group again. Closed, nothing in it is hovered.
+    onOpenChanged: {
+        if (open)
+            lookAt(LensMath.fitCamera(groupArea, seeBox, bigCenter, 1.2))
+        else
+            hoverFrame(null)
+    }
+
+    // The component under the pointer in the large sphere, or null. The sphere draws a strong glow round it
+    // (shaders/lens.frag), like the prototype's. The maximized ones count, in their places. Nothing is, while what's
+    // seen is being dragged or pinched.
+    property ComponentFrame hoveredFrame: null
+    // Where the pointer was last in the window, while it's on the sphere, to look again when what's seen moves under it
+    property point pointerAt
+    function hoverFrame(frame) {
+        if (frame === hoveredFrame)
+            return
+        hoveredFrame = frame
+        // Its glow goes over to it at once; when there's none, the last one's fades out where it was
+        if (frame !== null)
+            glowedFrame = frame
+    }
+    // The one whose glow is drawn: the hovered one, or while its glow fades out, the last one
+    property ComponentFrame glowedFrame: null
+    // How much of that glow is seen, 0..1: it comes and goes in about a third of a second, like the prototype's (a
+    // spring that doesn't overshoot, lens.js hl)
+    property real hoveredGlow: hoveredFrame !== null ? 1 : 0
+    Behavior on hoveredGlow { NumberAnimation { duration: 350; easing.type: Easing.OutQuad } }
+    // Looks at what's under the pointer (pointerAt), through the sphere's bend (LensMath.toWorkspace())
+    function lookUnderPointer() {
+        if (!hover.hovered || !open || panDrag.active || pinch.active
+                || Math.hypot(pointerAt.x - bigCenter.x, pointerAt.y - bigCenter.y) >= bigRadius) {
+            hoverFrame(null)
+            return
+        }
+        const p = LensMath.toWorkspace(pointerAt, bigCenter, bigRadius, { center: camCenter, scale: camScale })
+        const all = workspace.frames().concat(Array.from(maximizedView.frames))
+        const under = all.find(f => p.x >= f.area.x && p.x < f.area.x + f.area.width
+                                    && p.y >= f.area.y && p.y < f.area.y + f.area.height)
+        hoverFrame(under ?? null)
+    }
+    // What's seen moved under the pointer (a glide, two fingers on the trackpad): what's under it may be another one
+    onCamCenterChanged: lookUnderPointer()
+    onCamScaleChanged: lookUnderPointer()
 
     // The small glass ball's size and place, like the prototype's (config.js GLASS): 82 pixels across,
     // 24 pixels in from the left, its middle 48 pixels above the bottom
@@ -211,6 +253,13 @@ Item {
             property var sharpStandIns: sharpStandInCapture
             property rect sharpRect: lens.sharpArea
             property real sharpOn: lens.sharpOn ? 1 : 0
+            // The component under the pointer (glowedFrame), for its glow: where it is on the workspace, its corners
+            // there (a maximized one's as on the workspace), its group's glow colour, and how much of it is seen
+            property rect hoveredRect: lens.glowedFrame !== null ? lens.glowedFrame.area : Qt.rect(0, 0, 0, 0)
+            property real hoveredCorner: lens.glowedFrame === null ? 0
+                : lens.glowedFrame.maximized ? lens.glowedFrame.workspaceRadius : lens.glowedFrame.radius
+            property color hoveredColor: lens.glowedFrame !== null ? lens.glowedFrame.glowColor : "white"
+            property real hoveredGlow: lens.glowedFrame !== null ? lens.hoveredGlow : 0
             // Where the glass looks, on the workspace at full size: the spot at its middle, and how far from it its rim
             // would reach with no bending. The bend enlarges the middle of that and gathers what's farther out toward the
             // rim. Small: all the components; large: through its camera.
@@ -227,10 +276,15 @@ Item {
             property real big: lens.open ? 1 : 0
         }
 
-        // The pointer on the glass: it's the large sphere while it is (open)
+        // The pointer on the glass: it's the large sphere while it is (open). Each time it moves, what's under it.
         HoverHandler {
             id: hover
             cursorShape: Qt.PointingHandCursor
+            onPointChanged: {
+                lens.pointerAt = orb.mapToItem(lens, point.position.x, point.position.y)
+                lens.lookUnderPointer()
+            }
+            onHoveredChanged: lens.lookUnderPointer()
         }
 
         // Takes the press, so the click doesn't also land behind it on the maximized view's outside area.
@@ -246,7 +300,11 @@ Item {
             target: null
             enabled: lens.open
             property point last
-            onActiveChanged: last = Qt.point(0, 0)
+            // Dragging: nothing hovered; let go: what's under the pointer again
+            onActiveChanged: {
+                last = Qt.point(0, 0)
+                lens.lookUnderPointer()
+            }
             onActiveTranslationChanged: {
                 if (!active)
                     return
@@ -261,7 +319,11 @@ Item {
             target: null
             enabled: lens.open
             property real stepScale: 1
-            onActiveChanged: stepScale = 1
+            // Pinching: nothing hovered; done: what's under the pointer again
+            onActiveChanged: {
+                stepScale = 1
+                lens.lookUnderPointer()
+            }
             onActiveScaleChanged: {
                 const moved = Math.log(activeScale / stepScale)
                 if (Math.abs(moved) < 0.15)

@@ -4,7 +4,8 @@
 // all glass: what's seen in it (map) as through a crystal ball. The middle enlarged, the rest gathered smaller and
 // smaller toward the rim, where it turns over; colours part a little there. The large sphere bends it as a globe
 // instead: true to size in the middle, curving away only toward the rim (globe()); there what it looks at is also seen
-// sharp and live, from a second pair of pictures of just that part (seenAt()). Lit by one light at the top left, like
+// sharp and live, from a second pair of pictures of just that part (seenAt()). The component under the pointer there
+// has a strong glow round it, drawn here. Lit by one light at the top left, like
 // every space and button in the prototype: a shadow cast away from it, a clear rim, a glint and the light it gathers.
 // The room around the ball in the item is for its shadow.
 
@@ -41,6 +42,13 @@ layout(std140, binding = 0) uniform buf {
     vec4 sharpRect;
     // 1 while the sharp pictures are there to use (the large sphere is open), 0 when they aren't
     float sharpOn;
+    // The component under the pointer in the large sphere (LensItem.qml hoveredFrame), for its glow: where it is on the
+    // workspace (x, y, width, height), its corners' radius, and its glow's colour (its group's), in workspace pixels
+    vec4 hoveredRect;
+    float hoveredCorner;
+    vec4 hoveredColor;
+    // How much its glow is seen: 0 none (nothing under the pointer), 1 all of it. Eased by LensItem.qml.
+    float hoveredGlow;
 };
 
 // What's seen in the glass, as a picture (LensItem.qml map): the workspace
@@ -61,6 +69,13 @@ vec4 pictureAt(vec2 spot) {
     vec4 c = over + texture(map, spot) * (1.0 - over.a);
     vec2 within = step(vec2(0.0), spot) * step(spot, vec2(1.0));
     return c * within.x * within.y;
+}
+
+// How far a point is from the edge of a rounded rectangle this size (half its width and height) round (0, 0), with
+// corners this round: below 0 inside it, 0 on its edge, above 0 outside it
+float roundedBoxDistance(vec2 p, vec2 halfSize, float r) {
+    vec2 q = abs(p) - halfSize + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
 // A different tiny number for each screen pixel, 0..1: noise that hides steps in smooth shades
@@ -142,6 +157,30 @@ void main() {
     vec3 col = vec3(ground.r * (1.0 - red.a) + red.r,
                     ground.g * (1.0 - g.a) + g.g,
                     ground.b * (1.0 - blue.a) + blue.b);
+
+    // The component under the pointer, on the large sphere: its glow in its group's colour, like the prototype's
+    // (lens/glass.js, round 56). A halo round it: almost solid colour at its edge, mostly gone 10 screen pixels out,
+    // all of it within about 20, however far in or out the sphere is zoomed; and the component itself a touch
+    // brighter. Worked out at the spot on the workspace this pixel shows, so it bends with everything, to the rim.
+    // A glow with hardly any colour (white) is stronger and nearly white, as on the workspace (glow.frag).
+    float hoverShown = hoveredGlow * big;
+    if (hoverShown > 0.0) {
+        vec2 onWorkspace = viewCenter + reachOut;
+        // How many workspace pixels one screen pixel shows here, to measure the glow in screen pixels
+        float perPixel = max(1e-5, 0.5 * (length(dFdx(onWorkspace)) + length(dFdy(onWorkspace))));
+        vec2 halfSize = hoveredRect.zw * 0.5;
+        float fromEdge = roundedBoxDistance(onWorkspace - hoveredRect.xy - halfSize, halfSize,
+                                            min(hoveredCorner, min(halfSize.x, halfSize.y))) / perPixel;
+        float out0 = max(fromEdge, 0.0);
+        // Only outside its edge: a bright part right at it, and a tail
+        float halo = (exp(-out0 * out0 / 40.0) * 0.5 + exp(-out0 / 9.0) * 0.42) * step(0.0, fromEdge) * hoverShown;
+        float pale = 1.0 - smoothstep(0.05, 0.22, max(hoveredColor.r, max(hoveredColor.g, hoveredColor.b))
+                                                  - min(hoveredColor.r, min(hoveredColor.g, hoveredColor.b)));
+        vec3 glowColor = mix(hoveredColor.rgb, vec3(1.0), pale * 0.9);
+        col = mix(col, glowColor, clamp(halo * (1.0 + 1.8 * pale), 0.0, 0.95));
+        // ... and the component itself a touch brighter (4%)
+        col = mix(col, vec3(1.0), 0.04 * smoothstep(0.5, -0.5, fromEdge) * hoverShown);
+    }
 
     // The light, from the top left. N: which way the ball's surface faces here (out from its middle); facing: how much
     // that is toward the light (1), or away from it (-1). Then the prototype's light, in its order.

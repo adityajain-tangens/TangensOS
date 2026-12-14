@@ -158,6 +158,7 @@ Rectangle {
     // Hovering it wakes its glow, like the prototype's (renderer.js hoverTile()): stronger and reaching farther. Not
     // while it's maximized, nor while hovering is off (Workspace.qml: something is dragged, or the workspace is zooming).
     // Just dragged, it isn't, until the pointer has left it, like the prototype's.
+    // (Hovered in the lens's large sphere, the lens draws its glow itself: LensItem.qml hoveredFrame.)
     property bool hoverAllowed: true
     property bool hoverBlocked: false
     readonly property bool hovered: hoverDetector.hovered && hoverAllowed && !hoverBlocked && !maximized
