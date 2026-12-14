@@ -22,14 +22,17 @@ Flickable {
     signal componentClicked(ComponentFrame frame)
     // Sent when a component is right-clicked on something to ask the AI about. Main.qml opens AskPopupItem.
     signal askAbout(var context, point scenePosition)
+    // Moves the components as they're dragged, snaps them together, and lifts them as they're pressed
+    SnapManager {
+        id: snapper
+        workspace: workspace
+    }
     // The component being dragged, or null when nothing is
-    property ComponentFrame movingFrame: null
+    readonly property ComponentFrame movingFrame: snapper.movingFrame
     // The components moving with it: its whole group (groupOf()), or just it when it was held still first (solo)
-    property var dragGroup: []
+    readonly property var dragGroup: snapper.dragGroup
     // The component the dragged one will join in a grid if let go now, or null
-    property ComponentFrame mergeTarget: null
-    // Where the dragged component started from
-    property point dragStart
+    readonly property ComponentFrame mergeTarget: snapper.mergeTarget
 
     // The items that can go in a grid, and so can be merged by dragging one onto another
     readonly property var mergeable: ["ImageItem", "VideoItem", "PDFItem", "GridItem"]
@@ -106,17 +109,6 @@ Flickable {
         components.removeComponent(frame.index)
     }
 
-    // While a component is dragged: ask the model to move it and the rest of dragGroup as far as it's been
-    // dragged, which pushes the components in their way aside.
-    // Over a component it can merge with, everything goes back to where it started
-    // instead, so that component stays put under the pointer.
-    function followDrag(frame) {
-        mergeTarget = mergeTargetFor(frame)
-        const to = mergeTarget !== null ? dragStart : Qt.point(Math.round(frame.x), Math.round(frame.y))
-        if (to.x !== frame.area.x || to.y !== frame.area.y)
-            components.moveComponents(dragGroup.map(f => f.index), to.x - dragStart.x, to.y - dragStart.y)
-    }
-
     // While a corner is dragged: move that corner as far as the pointer has moved, at full size.
     // The opposite corner stays where it is.
     function followResize(frame, atLeft, atTop, moved) {
@@ -142,49 +134,6 @@ Flickable {
     function touching(a, b) {
         const x = gapX(a, b), y = gapY(a, b)
         return Math.max(x, y) <= components.componentGap + 1 && Math.min(x, y) < -8
-    }
-
-    // Where to slide the rectangles being let go, so they snap against what's near, like the prototype's snap():
-    // edge to edge, one gap apart, lining up edges that are nearly level, into a corner where there is one.
-    // Returns how far, { dx, dy }, or null to stay where they were let go: nothing within 40 pixels on screen
-    // (34 to 170 at full size), or nowhere near that fits.
-    function snapOffset(moving, others) {
-        const g = components.componentGap
-        const reach = Math.min(170, Math.max(34, 40 / zoom))
-        const near = others.filter(o => moving.some(m => gap(m, o) <= reach))
-        if (near.length === 0)
-            return null
-
-        // The slides across, and up and down, that put an edge one gap from another's (kind 1)
-        // or level with it (kind 2). And not sliding (kind 0).
-        const xs = [{ d: 0, kind: 0 }], ys = [{ d: 0, kind: 0 }]
-        const add = (list, d, kind) => { if (Math.abs(d) <= reach * 2) list.push({ d: d, kind: kind }) }
-        for (const m of moving)
-            for (const o of near) {
-                add(xs, o.x - g - m.width - m.x, 1)
-                add(xs, o.x + o.width + g - m.x, 1)
-                add(xs, o.x - m.x, 2)
-                add(xs, o.x + o.width - m.width - m.x, 2)
-                add(ys, o.y - g - m.height - m.y, 1)
-                add(ys, o.y + o.height + g - m.y, 1)
-                add(ys, o.y - m.y, 2)
-                add(ys, o.y + o.height - m.height - m.y, 2)
-            }
-
-        // The shortest slide that fits and touches something. Each way that meets or lines up with an edge counts
-        // as 22 pixels shorter, so lining up and corners win over a slightly shorter slide.
-        let best = null
-        for (const sx of xs)
-            for (const sy of ys) {
-                const cost = Math.hypot(sx.d, sy.d) - (sx.kind ? 22 : 0) - (sy.kind ? 22 : 0)
-                if (best !== null && cost >= best.cost)
-                    continue
-                const moved = moving.map(m => Qt.rect(m.x + sx.d, m.y + sy.d, m.width, m.height))
-                const fits = !moved.some(m => others.some(o => gapX(m, o) < g && gapY(m, o) < g))
-                if (fits && moved.some(m => near.some(o => touching(m, o))))
-                    best = { dx: sx.d, dy: sy.d, cost: cost }
-            }
-        return best
     }
 
     // The smallest rectangle holding both
@@ -618,8 +567,8 @@ Flickable {
 
     // Makes a component follow its place in the model again, after it was dragged or shown maximized
     function followArea(frame) {
-        frame.x = Qt.binding(() => frame.area.x)
-        frame.y = Qt.binding(() => frame.area.y)
+        frame.x = Qt.binding(() => frame.area.x + frame.glideX)
+        frame.y = Qt.binding(() => frame.area.y + frame.glideY)
         frame.width = Qt.binding(() => frame.area.width)
         frame.height = Qt.binding(() => frame.area.height)
     }
@@ -703,6 +652,12 @@ Flickable {
                     Component.onCompleted: giveColor()
                 }
             }
+        }
+
+        // The black shadows under the components as they lift (ComponentFrame.qml): above the glows, under all the
+        // components, so no component's shadow covers a neighbour. Each component puts its own here.
+        Item {
+            id: shadows
         }
 
         // Dropping an image, video or PDF file on an empty spot adds a component that shows it
@@ -888,13 +843,15 @@ Flickable {
                 model: workspace.components
                 ComponentFrame {
                     id: frame
-                    x: area.x
-                    y: area.y
+                    // Where the model puts it, and as far from there as it's still gliding into place (SnapManager)
+                    x: area.x + glideX
+                    y: area.y + glideY
                     width: area.width
                     height: area.height
 
-                    // Its glow goes in the glow layer, under all the components, and knows the zoom
+                    // Its glow and shadow go in their layers, under all the components; its glow knows the zoom
                     glowLayer: glows
+                    shadowLayer: shadows
                     workspaceZoom: workspace.zoom
                     hoverAllowed: !workspace.hoverQuiet
 
@@ -905,42 +862,19 @@ Flickable {
                     border.color: "#5b5bd6"
                     border.width: workspace.mergeTarget === frame || solo ? 3 : 0
 
+                    // Pressed, dragged and let go: SnapManager lifts it, moves it and snaps it
+                    onPointerPressed: (position) => snapper.pressed(frame, position)
+                    onPointerReleased: snapper.released()
+                    onSoloChanged: if (solo) snapper.soloed(frame)
                     onDraggingChanged: {
                         if (dragging) {
-                            workspace.components.startChange()
-                            workspace.boundsAtDragStart = workspace.components.bounds
-                            workspace.movingFrame = frame
-                            workspace.dragStart = Qt.point(area.x, area.y)
-                            // Its whole group moves with it, unless it was held still first
-                            workspace.dragGroup = solo ? [frame] : workspace.groupOf(frame)
-                            return
-                        }
-                        const group = workspace.dragGroup
-                        workspace.dragGroup = []
-                        solo = false
-                        if (workspace.mergeTarget !== null) {
-                            // Dropped on a component it can merge with: they become one grid
-                            const target = workspace.mergeTarget
-                            workspace.mergeTarget = null
-                            workspace.movingFrame = null
-                            workspace.merge(frame, target)
-                            Qt.callLater(workspace.syncGroupNames)
+                            snapper.dragStarted(frame)
                         } else {
-                            // Dropped near another component: it and what moved with it snap against it, one more move
-                            // from where they were when the drag started (snapOffset())
-                            const others = workspace.frames().filter(f => !group.includes(f)).map(f => f.area)
-                            const snap = workspace.snapOffset(group.map(f => f.area), others)
-                            if (snap !== null)
-                                workspace.components.moveComponents(group.map(f => f.index),
-                                                                    area.x - workspace.dragStart.x + snap.dx,
-                                                                    area.y - workspace.dragStart.y + snap.dy)
-                            // Dropped: follow its place in the model again
-                            workspace.followArea(frame)
-                            workspace.movingFrame = null
-                            // The groups may have changed: their names follow them
-                            Qt.callLater(workspace.syncGroupNames)
+                            solo = false
+                            snapper.dropped(frame)
                         }
                     }
+                    onDragPointChanged: if (dragging) snapper.dragMoved(frame)
                     onCloseClicked: {
                         Qt.callLater(workspace.syncGroupNames)
                         workspace.components.removeComponent(index)
@@ -955,10 +889,6 @@ Flickable {
                     // Resized while maximized, MaximizedViewItem resizes it instead
                     onResizeStarted: if (!maximized) workspace.components.startChange()
                     onResizeMoved: (atLeft, atTop, moved) => { if (!maximized) workspace.followResize(frame, atLeft, atTop, moved) }
-                    onXChanged: if (dragging) workspace.followDrag(frame)
-                    onYChanged: if (dragging) workspace.followDrag(frame)
-                    // The frame glides behind the pointer, so also check each time the pointer moves
-                    onDragPointChanged: if (dragging) workspace.followDrag(frame)
                 }
             }
         }

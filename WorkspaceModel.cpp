@@ -134,10 +134,13 @@ void WorkspaceModel::startChange()
 // and where they are from each other
 void WorkspaceModel::moveComponents(const QList<int> &components, int dx, int dy)
 {
-    QHash<int, QRect> moved;
+    // Nothing is pushed out of their way: they snap to the others instead (SnapManager.qml), and go back if let go
+    // over them
     for (int component : components)
-        moved[component] = m_atStart.at(component).translated(dx, dy);
-    place(moved);
+        m_components[component] = m_atStart.at(component).translated(dx, dy);
+    if (!components.isEmpty())
+        emit dataChanged(index(0), index(m_components.size() - 1), { AreaRole });
+    emit boundsChanged();
 }
 
 // Moves one corner of a component by (dx, dy) from where it was when the resize started.

@@ -7,7 +7,7 @@
 
 // The components on the workspace and where each one sits on it.
 // Positions and sizes are in pixels, at full size. The workspace has no end in any direction, so a
-// position can be negative. Components never overlap, and always keep a small gap between them.
+// position can be negative. Components keep a small gap between them, except for a moment while being dragged.
 // SaveManager saves it whenever it changes, and loads it when the app starts.
 class WorkspaceModel : public QAbstractListModel
 {
@@ -34,7 +34,8 @@ public:
     // Called from QML: when a move or resize starts, and each time it changes.
     // A resize moves the corner given by atLeft and atTop by (dx, dy) from where it started.
     Q_INVOKABLE void startChange();
-    // Moves these components together by (dx, dy) from where they were when the move started, like a group
+    // Moves these components together by (dx, dy) from where they were when the move started, like a group. Others in
+    // the way aren't pushed aside, so for a moment they can overlap.
     Q_INVOKABLE void moveComponents(const QList<int> &components, int dx, int dy);
     Q_INVOKABLE void resizeComponent(int component, bool atLeft, bool atTop, int dx, int dy);
 
