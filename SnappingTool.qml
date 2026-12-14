@@ -61,12 +61,14 @@ ApplicationWindow {
     function rowDef(key) {
         return key === "glide" ? glideDef : rowDefs.find(d => d.key === key)
     }
-    // The rows each step shows. The Lift of Press and Let go has one Lift row instead of the position, scale and
-    // rotation rows. The other timelines have all of them.
+    // The rows each step shows. Press, Snap and Let go have one Lift row instead of the position, scale and rotation
+    // rows. Let go snapped has all of them.
     function rowKeysOf(timelineName, sectionIndex) {
         const all = rowDefs.map(d => d.key)
-        if (timelineName === "press" || timelineName === "letGo")
-            return all.filter(key => !["x", "y", "scaleX", "scaleY", "rotX", "rotY", "rotZ"].includes(key))
+        if (timelineName === "press" || timelineName === "letGo" || timelineName === "snap") {
+            const keys = all.filter(key => !["x", "y", "scaleX", "scaleY", "rotX", "rotY", "rotZ"].includes(key))
+            return timelineName === "snap" && sectionIndex === 0 ? ["glide"].concat(keys) : keys
+        }
         return timelineName === "snap" && sectionIndex === 0 ? ["glide"].concat(all) : all
     }
     // What a card's look has: every row's property, except Lift, which is how high each of two sides is: the touched
@@ -132,8 +134,7 @@ ApplicationWindow {
         snap: { sections: [
             { name: "Side down", color: "#8a4fd6", rows: {
                 glide: [k(0, 0, [0.2, 0.8, 0.3, 1]), k(150, 1)],
-                lift: [k(0, 0)],
-                rotY: [k(0, 0, [0.2, 0.8, 0.3, 1]), k(150, -6)],
+                lift: [k(0, 80, [0.2, 0.8, 0.3, 1], "far"), k(150, 40)],
                 radius: [k(0, 18), k(150, 9)],
                 glowX: [k(0, 0), k(150, 12)],
                 glowBlur: [k(0, 26), k(150, 30)],
@@ -156,8 +157,7 @@ ApplicationWindow {
         ] },
         letGoSnapped: { sections: [
             { name: "Side down", color: "#8a4fd6", rows: {
-                lift: [k(0, 0)],
-                rotY: [k(0, -6, [0.4, 0, 0.2, 1]), k(180, 0)],
+                lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(180, 0)],
                 radius: [k(0, 9), k(180, 0)],
                 shadowAlpha: [k(0, 0)],
                 glowX: [k(150, 12, [0.4, 0, 0.2, 1]), k(450, 0)],
@@ -961,11 +961,16 @@ ApplicationWindow {
         property string snapEdge: ""
         property Item snapTarget: null
         property bool cornerSnapped: false
-        // The way from the snapped edge into the card, animated so the pivot moves smoothly between edges
-        property real edgeX: 1
-        property real edgeY: 0
-        Behavior on edgeX { NumberAnimation { duration: tool.glideDuration * tool.slow } }
-        Behavior on edgeY { NumberAnimation { duration: tool.glideDuration * tool.slow } }
+        // The way from the snapped edge into the card, as an angle: turned smoothly from one snapped edge to another,
+        // and set straight away when it snaps from not being snapped
+        property real snapAngle: 0
+        property bool snapTurns: false
+        Behavior on snapAngle {
+            enabled: card.snapTurns
+            NumberAnimation { duration: tool.glideDuration * tool.slow }
+        }
+        readonly property real edgeX: Math.cos(snapAngle)
+        readonly property real edgeY: Math.sin(snapAngle)
         // Snaps to this edge of target (or lets go, with ""), at x sx and y sy; null for an axis that's free.
         // Snapping plays Snap; letting go of it plays Snap backwards.
         function setSnap(edge, target, sx, sy, corner) {
@@ -976,8 +981,12 @@ ApplicationWindow {
             const was = snapEdge
             snapEdge = edge
             if (edge !== "") {
-                edgeX = edge === "left" ? 1 : edge === "right" ? -1 : 0
-                edgeY = edge === "top" ? 1 : edge === "bottom" ? -1 : 0
+                let angle = Math.atan2(edge === "top" ? 1 : edge === "bottom" ? -1 : 0,
+                                       edge === "left" ? 1 : edge === "right" ? -1 : 0)
+                // The short way round from where it was
+                angle += Math.round((snapAngle - angle) / (2 * Math.PI)) * 2 * Math.PI
+                snapTurns = was !== ""
+                snapAngle = angle
             }
             if (was === "" && edge !== "") {
                 if (timeline === "snap")
@@ -1017,7 +1026,12 @@ ApplicationWindow {
         property real grabY: 0
         // Plays a timeline from its start, carrying on from how it looks now
         function start(name) {
-            const now = look
+            let now = Object.assign({}, look)
+            // When which side is "near" changes (the touched one, or the snapped one), the same tilt, seen from there
+            const along = Math.cos(liftTurnOf(name) - liftTurnOf(timeline))
+            const middle = (now.liftNear + now.liftFar) / 2, tip = (now.liftNear - now.liftFar) / 2
+            now.liftNear = middle + tip * along
+            now.liftFar = middle - tip * along
             timeAnimation.stop()
             const begin = tool.evaluate(name, 0)
             const d = {}
@@ -1055,9 +1069,8 @@ ApplicationWindow {
         // snapped, from the snapped edge.
         readonly property real pressAngle: Math.hypot(width / 2 - pressX, height / 2 - pressY) < 1 ? 0
             : Math.atan2(height / 2 - pressY, width / 2 - pressX)
-        readonly property real edgeAngle: Math.atan2(edgeY, edgeX)
         readonly property real turn: {
-            let d = edgeAngle - pressAngle
+            let d = snapAngle - pressAngle
             d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI
             return pressAngle + d * toEdge
         }
@@ -1065,9 +1078,15 @@ ApplicationWindow {
         readonly property real dirY: Math.sin(turn)
         // Lift: the touched (or snapped) side up liftNear px and the opposite side liftFar px, seen from straight above
         // the middle of the card: it tips by the difference and is raised (bigger) by the average. So a side that
-        // stays at the same height stays where it is, and the other comes up toward you.
-        readonly property real liftSpan: 2 * Math.min(width / 2 / Math.max(0.0001, Math.abs(dirX)),
-                                                      height / 2 / Math.max(0.0001, Math.abs(dirY)))
+        // stays at the same height stays where it is, and the other comes up toward you. Which side is "near": the
+        // touched one on Press and Let go, the snapped one on Snap and Let go snapped, straight away.
+        function liftTurnOf(name) {
+            return name === "snap" || name === "letGoSnapped" ? snapAngle : pressAngle
+        }
+        readonly property real liftDirX: Math.cos(liftTurnOf(timeline))
+        readonly property real liftDirY: Math.sin(liftTurnOf(timeline))
+        readonly property real liftSpan: 2 * Math.min(width / 2 / Math.max(0.0001, Math.abs(liftDirX)),
+                                                      height / 2 / Math.max(0.0001, Math.abs(liftDirY)))
         readonly property real liftAngle: Math.atan2(look.liftNear - look.liftFar, liftSpan) * 180 / Math.PI
         readonly property real liftScale: 1024 / (1024 - Math.max(-900, Math.min(900, (look.liftNear + look.liftFar) / 2)))
 
@@ -1076,7 +1095,7 @@ ApplicationWindow {
             Rotation {
                 origin.x: card.width / 2
                 origin.y: card.height / 2
-                axis { x: -card.dirY; y: card.dirX; z: 0 }
+                axis { x: -card.liftDirY; y: card.liftDirX; z: 0 }
                 angle: card.liftAngle
             },
             Scale {
