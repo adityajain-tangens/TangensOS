@@ -788,6 +788,13 @@ Flickable {
                     color: "#5b5bd6"
                     clip: true
                     selectByMouse: true
+                    // On its own, it swings with its component, round the same point (ComponentFrame.qml swing)
+                    readonly property ComponentFrame alone: groupView.modelData.length === 1 ? groupView.modelData[0] : null
+                    transform: Rotation {
+                        origin.x: title.alone ? title.alone.x + title.alone.swingPivot.x - title.x : 0
+                        origin.y: title.alone ? title.alone.y + title.alone.swingPivot.y - title.y : 0
+                        angle: title.alone ? title.alone.swing : 0
+                    }
 
                     // Typing breaks its link to the title: this puts it back
                     function showTitle() {

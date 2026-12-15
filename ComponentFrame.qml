@@ -340,7 +340,50 @@ Rectangle {
         duration: LiftKeyframes.glideDuration
     }
 
+    // ---- Swing: dragged, it turns round the point it's held by, trailing behind like a card pulled by a pin --------
+    // The faster it moves the more it turns, up to swingMax degrees, and springs back straight when it slows or is let
+    // go. Turned by how its middle trails the held point: held near its top and moved sideways, its bottom swings back.
+    readonly property real swingMax: 16
+    // Degrees per (screen px per second) when held at an edge
+    readonly property real swingPerSpeed: 0.018
+    property real swing: 0
+    property real swingSpeed: 0
+    property point swingPivot
+    property real swingVx: 0
+    property real swingVy: 0
+    property point swingLast
+    FrameAnimation {
+        running: frame.dragging || Math.abs(frame.swing) > 0.01 || Math.abs(frame.swingSpeed) > 0.01
+        onTriggered: {
+            const dt = Math.min(frameTime, 0.05)
+            if (dt <= 0)
+                return
+            let target = 0
+            if (frame.dragging) {
+                // Its own speed on screen (not the pointer's: snapped, it stays put), smoothed over a few frames
+                const k = 1 - Math.exp(-dt / 0.06)
+                frame.swingVx += ((frame.x - frame.swingLast.x) * frame.workspaceZoom / dt - frame.swingVx) * k
+                frame.swingVy += ((frame.y - frame.swingLast.y) * frame.workspaceZoom / dt - frame.swingVy) * k
+                frame.swingLast = Qt.point(frame.x, frame.y)
+                // From the held point to its middle, as a share of half its size
+                const lx = (frame.width / 2 - frame.swingPivot.x) / Math.max(1, frame.width / 2)
+                // Held near the middle it still turns, as if held a little below it: moved right, it tips left
+                const ly = (frame.height / 2 - frame.swingPivot.y) / Math.max(1, frame.height / 2) - 0.5
+                target = (frame.swingVx * ly - frame.swingVy * lx) * frame.swingPerSpeed
+                target = Math.max(-frame.swingMax, Math.min(frame.swingMax, target))
+            }
+            // A soft spring toward it
+            frame.swingSpeed += (300 * (target - frame.swing) - 18 * frame.swingSpeed) * dt
+            frame.swing += frame.swingSpeed * dt
+        }
+    }
+
     transform: [
+        Rotation {
+            origin.x: frame.swingPivot.x
+            origin.y: frame.swingPivot.y
+            angle: frame.swing
+        },
         Rotation {
             origin.x: frame.width / 2
             origin.y: frame.height / 2
@@ -380,6 +423,7 @@ Rectangle {
         opacity: Math.max(0, Math.min(1, frame.look.shadowAlpha))
         visible: frame.shadowLayer !== null && !frame.maximized && opacity > 0
         transform: [
+            Rotation { origin.x: frame.swingPivot.x; origin.y: frame.swingPivot.y; angle: frame.swing },
             Translate { x: frame.look.shadowX; y: frame.look.shadowY },
             Rotation {
                 origin.x: shadow.width / 2
@@ -501,6 +545,7 @@ Rectangle {
         property real tilt: snapped ? 0 : 1
         Behavior on tilt { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         transform: [
+            Rotation { origin.x: glow.room + frame.swingPivot.x; origin.y: glow.room + frame.swingPivot.y; angle: frame.swing },
             Translate {
                 x: (frame.look.glowX * glow.offsetX - frame.look.glowY * glow.offsetY) * glow.offsetScale
                 y: (frame.look.glowX * glow.offsetY + frame.look.glowY * glow.offsetX) * glow.offsetScale
@@ -534,11 +579,17 @@ Rectangle {
     }
 
     // Picked up: it takes the focus. Let go: its glow stays resting until the pointer has left it (hoverBlocked).
+    // Picked up, it also starts swinging round where it's held (swing)
     onDraggingChanged: {
-        if (dragging)
+        if (dragging) {
             forceActiveFocus()
-        else
+            swingPivot = grab.centroid.pressPosition
+            swingLast = Qt.point(x, y)
+            swingVx = 0
+            swingVy = 0
+        } else {
             hoverBlocked = true
+        }
     }
 
     // Hold anywhere on the frame to drag it. Behind what's inside, so in a GridItem a press on a file drags the file.
