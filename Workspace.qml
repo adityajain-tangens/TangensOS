@@ -790,11 +790,38 @@ Flickable {
                     selectByMouse: true
                     // It swings with its components, round the same point (ComponentFrame.qml swing)
                     readonly property ComponentFrame swingBy: groupView.modelData[0].swingBy
-                    transform: Rotation {
-                        origin.x: title.swingBy.x + title.swingBy.swingPivot.x - title.x
-                        origin.y: title.swingBy.y + title.swingBy.swingPivot.y - title.y
-                        angle: title.swingBy.swing
+                    // Pressed, it lifts with them, from its bottom once the top side of the one under it lifts
+                    // (SnapManager.qml titleLift), keeping its gap from it as that one's edge grows out
+                    property LiftTimeline lift: LiftTimeline {}
+                    readonly property bool lifted: snapper.titleLift !== null && groupView.modelData.includes(snapper.titleLift.base)
+                    // The one it's lifted from, kept while it lies down again
+                    property ComponentFrame base: null
+                    onLiftedChanged: {
+                        if (lifted) {
+                            base = snapper.titleLift.base
+                            lift.press(snapper.titleLift.delay)
+                        } else {
+                            lift.letGo()
+                        }
                     }
+                    transform: [
+                        Rotation {
+                            origin.x: title.swingBy.x + title.swingBy.swingPivot.x - title.x
+                            origin.y: title.swingBy.y + title.swingBy.swingPivot.y - title.y
+                            angle: title.swingBy.swing
+                        },
+                        Scale {
+                            origin.x: title.width / 2
+                            origin.y: title.height / 2
+                            xScale: title.lift.scale
+                            yScale: title.lift.scale
+                        },
+                        Translate {
+                            x: title.base ? title.base.liftShift.x : 0
+                            y: (title.base ? title.base.liftShift.y - title.base.edgeOut(0, -1) : 0)
+                               - title.height / 2 * (title.lift.scale - 1)
+                        }
+                    ]
 
                     // Typing breaks its link to the title: this puts it back
                     function showTitle() {

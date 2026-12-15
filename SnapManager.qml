@@ -42,6 +42,9 @@ QtObject {
     property int round: 0
     // The ones the last press lifted
     property var lifted: []
+    // Their group's title lifts too, like one more component joined above the topmost of them, once that one's top
+    // side lifts: { base: that topmost one, delay: when (ms) }, or null (Workspace.qml)
+    property var titleLift: null
 
     // The way from one component to the other it's joined to: across or up and down, whichever they're apart
     function axisBetween(a, b) {
@@ -87,6 +90,12 @@ QtObject {
             b.press(Math.atan2(next.axis.y, next.axis.x), next.t)
         }
         lifted = Array.from(starts.keys())
+
+        // The title: joined to the top side of the topmost one, so it starts when that side does
+        const base = group.reduce((a, b) => b.area.y < a.area.y || b.area.y === a.area.y && b.area.x < a.area.x ? b : a)
+        const from = starts.get(base)
+        const side = -Math.sin(from.angle) >= 0 ? "far" : "near"
+        titleLift = { base: base, delay: from.t + LiftKeyframes.pressSideStart(side) }
     }
 
     // Let go: everything the press lifted lies down again; the snapped one, from its snapped edge
@@ -94,6 +103,7 @@ QtObject {
         for (const f of lifted)
             f.letGo(snap !== null && snap.member === f)
         lifted = []
+        titleLift = null
     }
 
     // Held still, so the drag moves just it: the rest of its group is quickly back flat in its own place (settle()),
@@ -107,6 +117,9 @@ QtObject {
         for (const f of others)
             f.liftRound = -1
         lifted = lifted.filter(f => f === frame)
+        // Its group's title lies down with the rest of the group; one on its own keeps its title lifted with it
+        if (others.length > 0)
+            titleLift = null
         frame.liftParent = null
         frame.glideBy(was.x, was.y)
     }
