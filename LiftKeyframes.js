@@ -123,17 +123,17 @@ function liftSides(keys, t, held) {
     return sides
 }
 
-// When on press each side has finished lifting (ms): the end of the last line that moves it. A group's neighbour
-// starts lifting once the side facing it has (SnapManager.qml).
-function pressSideDone(side) {
-    let end = 0
+// When on press each side starts lifting (ms): the start of the first line that moves it. A group's neighbour
+// starts lifting as the side facing it does, so they lift together (SnapManager.qml).
+function pressSideStart(side) {
+    let start = Infinity
     for (const section of anim.press.sections) {
         const keys = section.rows.lift ?? []
         for (let i = 0; i < keys.length - 1; i++)
             if (liftSideOf(keys[i]) === side)
-                end = Math.max(end, keys[i + 1].t)
+                start = Math.min(start, keys[i].t)
     }
-    return end
+    return start === Infinity ? 0 : start
 }
 
 // The values of the properties a timeline has keyframes for, at time t, its steps added up

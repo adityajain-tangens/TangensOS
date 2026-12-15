@@ -6,7 +6,7 @@ import "LiftKeyframes.js" as LiftKeyframes
 // components send it: pressed, dragged, let go.
 //
 // Pressed, a component lifts, and so does the rest of its group (the components joined to it), one after another:
-// each starts once the side of the one before it that faces it has finished lifting, lifting from that side. As their
+// each starts as the side of the one before it that faces it starts lifting, lifting from that side. As their
 // edges grow out, they move apart to keep the same gap between them (ComponentFrame liftShift).
 // Dragged, it moves with the pointer, its group with it (just it once held still, solo). Nothing is pushed out of its
 // way. When an edge of what's dragged comes within snapDistance of another component, side by side with it, it snaps
@@ -73,7 +73,7 @@ QtObject {
                     const n = axisBetween(a, b)
                     // The side of a that faces b: the far one if that's the way a lifts, else the touched one
                     const side = n.x * Math.cos(from.angle) + n.y * Math.sin(from.angle) >= 0 ? "far" : "near"
-                    const t = from.t + LiftKeyframes.pressSideDone(side)
+                    const t = from.t + LiftKeyframes.pressSideStart(side)
                     if (next === null || t < next.t)
                         next = { frame: b, parent: a, axis: n, t: t }
                 }
