@@ -99,9 +99,52 @@ function rowValue(keys, t) {
     for (let i = 0; i < keys.length - 1; i++) {
         const a = keys[i], b = keys[i + 1]
         if (t < b.t)
-            return a.v + (b.v - a.v) * ease(a.c, (t - a.t) / Math.max(0.001, b.t - a.t))
+            return a.v + (b.v - a.v) * lineAt(a, b, t)
     }
     return keys[keys.length - 1].v
+}
+
+// How far along the line from keyframe a to keyframe b it is at time t: 0 at a, 1 at b. By a's curve, or, when a has
+// a spring (s), by that: it can go past 1 and come back, and it's 1 at b whether or not it has settled by then.
+function lineAt(a, b, t) {
+    if (t >= b.t)
+        return 1
+    if (a.s)
+        return springAt(a.s, t - a.t)
+    return ease(a.c, (t - a.t) / Math.max(0.001, b.t - a.t))
+}
+
+// A spring line's default: it goes about a tenth past and settles in about 0.7 s
+const defaultSpring = { "stiffness": 300, "damping": 20, "mass": 1, "velocity": 0 }
+
+// How far a spring has got, ms into its line: from 0 toward 1, as a weight (mass) on a spring this stiff, slowed by
+// this much damping, starting at this velocity (the whole way per second; more than 0 is toward 1)
+function springAt(s, ms) {
+    const k = Math.max(0.01, s.stiffness), c = Math.max(0, s.damping), m = Math.max(0.01, s.mass)
+    const v = s.velocity ?? 0, t = Math.max(0, ms) / 1000
+    const w = Math.sqrt(k / m), z = c / (2 * Math.sqrt(k * m))
+    // How far it still is from 1: -1 at the start
+    let y
+    if (z < 1) {
+        const wd = w * Math.sqrt(1 - z * z)
+        y = Math.exp(-z * w * t) * (-Math.cos(wd * t) + (v - z * w) / wd * Math.sin(wd * t))
+    } else if (z === 1) {
+        y = Math.exp(-w * t) * (-1 + (v - w) * t)
+    } else {
+        const r1 = -w * (z - Math.sqrt(z * z - 1)), r2 = -w * (z + Math.sqrt(z * z - 1))
+        const c2 = (v + r1) / (r2 - r1)
+        y = (-1 - c2) * Math.exp(r1 * t) + c2 * Math.exp(r2 * t)
+    }
+    return 1 + y
+}
+
+// When a spring has settled (ms): from then on it stays within a thousandth of 1
+function springSettles(s) {
+    let last = 0
+    for (let ms = 0; ms <= 10000; ms += 2)
+        if (Math.abs(springAt(s, ms) - 1) >= 0.001)
+            last = ms
+    return last + 2
 }
 
 // Which side a Lift line moves: "near" (the touched or snapped one) when it hinges on the far edge, else "far"
@@ -118,7 +161,7 @@ function liftSides(keys, t, held) {
         sides[first] = keys[0].v
     for (let i = 0; i < keys.length - 1 && t > keys[i].t; i++) {
         const a = keys[i], b = keys[i + 1], side = liftSideOf(a), from = sides[side]
-        sides[side] = t >= b.t ? b.v : from + (b.v - from) * ease(a.c, (t - a.t) / Math.max(0.001, b.t - a.t))
+        sides[side] = t >= b.t ? b.v : from + (b.v - from) * lineAt(a, b, t)
     }
     return sides
 }

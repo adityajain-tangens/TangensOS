@@ -94,7 +94,7 @@ ApplicationWindow {
             sides[first] = keys[0].v
         for (let i = 0; i < keys.length - 1 && t > keys[i].t; i++) {
             const a = keys[i], b = keys[i + 1], side = liftSideOf(a), from = sides[side]
-            sides[side] = t >= b.t ? b.v : from + (b.v - from) * ease(a.c, (t - a.t) / Math.max(0.001, b.t - a.t))
+            sides[side] = t >= b.t ? b.v : from + (b.v - from) * LiftKeyframes.lineAt(a, b, t)
         }
         return sides
     }
@@ -111,7 +111,8 @@ ApplicationWindow {
 
     // ---- The keyframes -----------------------------------------------------------------------------------------
 
-    // A keyframe: when (ms), its value, and the curve to the next one ([x1, y1, x2, y2], as in CSS's cubic-bezier()).
+    // A keyframe: when (ms), its value, and the curve to the next one ([x1, y1, x2, y2], as in CSS's cubic-bezier()),
+    // or a spring instead (s: stiffness, damping, mass and velocity, LiftKeyframes.springAt()).
     // On a Lift row, also the edge the line to the next one turns around (a, see liftSides()).
     function k(t, v, c, a) {
         let kf = { t: t, v: v, c: c ?? [0.25, 0.1, 0.25, 1] }
@@ -163,7 +164,7 @@ ApplicationWindow {
         for (let i = 0; i < keys.length - 1; i++) {
             const a = keys[i], b = keys[i + 1]
             if (t < b.t)
-                return a.v + (b.v - a.v) * ease(a.c, (t - a.t) / Math.max(0.001, b.t - a.t))
+                return a.v + (b.v - a.v) * LiftKeyframes.lineAt(a, b, t)
         }
         return keys[keys.length - 1].v
     }
@@ -384,6 +385,23 @@ ApplicationWindow {
             keys[s.index].c = curve
             return keys
         })
+    }
+    // The selected line: a spring (these values), or its curve again (null)
+    function setSelectedSpring(spring) {
+        const s = selection
+        remember()
+        editRow(s.timeline, s.section, s.key, keys => {
+            if (spring)
+                keys[s.index].s = spring
+            else
+                delete keys[s.index].s
+            return keys
+        })
+    }
+    function setSelectedSpringValue(name, v) {
+        const spring = Object.assign({}, selectedKey.s)
+        spring[name] = v
+        setSelectedSpring(spring)
     }
     function setSelectedAnchor(a) {
         const s = selection
@@ -1560,16 +1578,67 @@ ApplicationWindow {
                             text: "Delete keyframe"
                             onClicked: tool.deleteSelectedKey()
                         }
-                        // The line after a keyframe: its curve
+                        // The line after a keyframe: its curve, or a spring
                         Label {
                             visible: inspector.isSegment
                             text: inspector.isSegment
                                 ? Math.round(tool.selectedKey.t) + " → " + Math.round(tool.selectedKeys[inspector.s.index + 1].t) + " ms   "
-                                  + tool.selectedKey.c.map(value => value.toFixed(2)).join(", ")
+                                  + (inspector.spring ? "spring" : tool.selectedKey.c.map(value => value.toFixed(2)).join(", "))
                                 : ""
                         }
-                        CurveGraph {
+                        readonly property var spring: isSegment && tool.selectedKey.s ? tool.selectedKey.s : null
+                        RowLayout {
                             visible: inspector.isSegment
+                            Label { text: "Type" }
+                            ComboBox {
+                                Layout.fillWidth: true
+                                model: ["Curve", "Spring"]
+                                currentIndex: inspector.spring ? 1 : 0
+                                onActivated: index => {
+                                    if ((index === 1) !== (inspector.spring !== null))
+                                        tool.setSelectedSpring(index === 1 ? Object.assign({}, LiftKeyframes.defaultSpring) : null)
+                                }
+                            }
+                        }
+                        // A spring: how it moves. It runs in real time from the keyframe, and is at the next keyframe's
+                        // value from that keyframe on, settled or not.
+                        Repeater {
+                            model: inspector.spring ? [
+                                { name: "stiffness", label: "Stiffness", hint: "pull toward the end" },
+                                { name: "damping", label: "Damping", hint: "less: more bounce" },
+                                { name: "mass", label: "Mass", hint: "more: slower, more bounce" },
+                                { name: "velocity", label: "Initial velocity", hint: "the whole way per second" }
+                            ] : []
+                            delegate: RowLayout {
+                                required property var modelData
+                                Label { text: modelData.label; Layout.preferredWidth: 100 }
+                                TextField {
+                                    Layout.preferredWidth: 70
+                                    text: inspector.spring ? String(+(inspector.spring[modelData.name] ?? 0).toFixed(3)) : ""
+                                    validator: DoubleValidator {}
+                                    onEditingFinished: {
+                                        const v = parseFloat(text)
+                                        if (!isNaN(v) && inspector.spring && v !== inspector.spring[modelData.name])
+                                            tool.setSelectedSpringValue(modelData.name, v)
+                                    }
+                                }
+                                Label { text: modelData.hint; color: "#8a929c" }
+                            }
+                        }
+                        Label {
+                            visible: inspector.spring !== null
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            readonly property int settles: inspector.spring ? LiftKeyframes.springSettles(inspector.spring) : 0
+                            readonly property int lineLength: inspector.isSegment
+                                ? Math.round(tool.selectedKeys[inspector.s.index + 1].t - tool.selectedKey.t) : 0
+                            color: settles > lineLength ? "#c0392b" : "#8a929c"
+                            text: "Settles in " + settles + " ms" + (settles > lineLength
+                                ? ": the line is " + lineLength + " ms, so it jumps to the end there. Move the next keyframe later."
+                                : ".")
+                        }
+                        CurveGraph {
+                            visible: inspector.isSegment && inspector.spring === null
                             Layout.fillWidth: true
                             Layout.preferredHeight: width * 0.8
                             curve: tool.selectedKey ? tool.selectedKey.c : [0, 0, 1, 1]
