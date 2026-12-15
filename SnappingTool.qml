@@ -1075,13 +1075,8 @@ ApplicationWindow {
         readonly property real liftScale: 1024 / (1024 - Math.max(-900, Math.min(900, (look.liftNear + look.liftFar) / 2)))
 
         opacity: Math.max(0, Math.min(1, look.alpha))
+        // The lift's tip is on the face (and the glow tips on its own), so the glow can stay flat while snapped
         transform: [
-            Rotation {
-                origin.x: card.width / 2
-                origin.y: card.height / 2
-                axis { x: -card.liftDirY; y: card.liftDirX; z: 0 }
-                angle: card.liftAngle
-            },
             Scale {
                 origin.x: card.width / 2
                 origin.y: card.height / 2
@@ -1119,6 +1114,7 @@ ApplicationWindow {
 
         // The glow, behind the card
         Rectangle {
+            id: cardGlow
             readonly property real spread: Math.max(0, card.look.glowSpread)
             anchors.fill: parent
             anchors.margins: -spread
@@ -1126,14 +1122,32 @@ ApplicationWindow {
             color: tool.glowColor
             opacity: Math.max(0, Math.min(1, card.look.glowAlpha))
             visible: opacity > 0
-            transform: Translate {
-                // On Snap and Let go snapped, X is away from the snapped side and Y along it, whichever side that is
-                readonly property bool snapped: card.timeline === "snap" || card.timeline === "letGoSnapped"
-                readonly property real dx: snapped ? card.edgeX : 1
-                readonly property real dy: snapped ? card.edgeY : 0
-                x: card.look.glowX * dx - card.look.glowY * dy
-                y: card.look.glowX * dy + card.look.glowY * dx
-            }
+            // On Snap and Let go snapped, X is away from the snapped side and Y along it, whichever side that is
+            readonly property bool snapped: card.timeline === "snap" || card.timeline === "letGoSnapped"
+            readonly property real dx: snapped ? card.edgeX : 1
+            readonly property real dy: snapped ? card.edgeY : 0
+            // How much it tips with the card: not while snapped (it stays a flat rectangle), easing between the two
+            property real tilt: snapped ? 0 : 1
+            Behavior on tilt { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+            transform: [
+                Translate {
+                    x: card.look.glowX * cardGlow.dx - card.look.glowY * cardGlow.dy
+                    y: card.look.glowX * cardGlow.dy + card.look.glowY * cardGlow.dx
+                },
+                Rotation {
+                    origin.x: cardGlow.width / 2
+                    origin.y: cardGlow.height / 2
+                    axis { x: -card.liftDirY; y: card.liftDirX; z: 0 }
+                    angle: card.liftAngle * cardGlow.tilt
+                },
+                // Not grown with the lift (the card's Scale undoes this): it stays the card's own size
+                Scale {
+                    origin.x: cardGlow.width / 2
+                    origin.y: cardGlow.height / 2
+                    xScale: 1 / card.liftScale
+                    yScale: 1 / card.liftScale
+                }
+            ]
             layer.enabled: true
             layer.effect: MultiEffect {
                 autoPaddingEnabled: true
@@ -1144,31 +1158,40 @@ ApplicationWindow {
             }
         }
 
-        Rectangle {
-            id: face
+        Item {
             anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0; color: "#ffffff" }
-                GradientStop { position: 1; color: "#dfe6ee" }
+            transform: Rotation {
+                origin.x: card.width / 2
+                origin.y: card.height / 2
+                axis { x: -card.liftDirY; y: card.liftDirX; z: 0 }
+                angle: card.liftAngle
             }
-            Text {
-                anchors.centerIn: parent
-                text: "Component"
-                font.pixelSize: 28
-                font.weight: Font.DemiBold
-                color: "#5a6470"
-            }
+            Rectangle {
+                id: face
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "#ffffff" }
+                    GradientStop { position: 1; color: "#dfe6ee" }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    text: "Component"
+                    font.pixelSize: 28
+                    font.weight: Font.DemiBold
+                    color: "#5a6470"
+                }
 
-            layer.enabled: true
-            layer.effect: MultiEffect {
-                shadowEnabled: true
-                autoPaddingEnabled: true
-                shadowColor: "black"
-                shadowOpacity: Math.max(0, Math.min(1, card.look.shadowAlpha))
-                blurMax: 128
-                shadowBlur: Math.max(0, Math.min(1, card.look.shadowBlur / 128))
-                shadowHorizontalOffset: card.look.shadowX
-                shadowVerticalOffset: card.look.shadowY
+                layer.enabled: true
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    autoPaddingEnabled: true
+                    shadowColor: "black"
+                    shadowOpacity: Math.max(0, Math.min(1, card.look.shadowAlpha))
+                    blurMax: 128
+                    shadowBlur: Math.max(0, Math.min(1, card.look.shadowBlur / 128))
+                    shadowHorizontalOffset: card.look.shadowX
+                    shadowVerticalOffset: card.look.shadowY
+                }
             }
         }
 

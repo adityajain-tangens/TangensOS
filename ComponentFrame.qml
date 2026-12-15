@@ -457,10 +457,13 @@ Rectangle {
         opacity: fadeIn * Math.max(0, Math.min(1, frame.look.glowAlpha))
 
         // Moved as the timelines say (glowX, glowY): on Snap and Let go snapped, X is away from the snapped side and Y
-        // along it, whichever side that is. Then lifted and tipped with the component.
+        // along it, whichever side that is. Then tipped with the component (not while snapped), but not grown.
         readonly property bool snapped: frame.timeline === "snap" || frame.timeline === "letGoSnapped"
         readonly property real offsetX: snapped ? frame.edgeX : 1
         readonly property real offsetY: snapped ? frame.edgeY : 0
+        // How much it tips with the component: not while snapped (it stays a flat rectangle), easing between the two
+        property real tilt: snapped ? 0 : 1
+        Behavior on tilt { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         transform: [
             Translate {
                 x: frame.look.glowX * glow.offsetX - frame.look.glowY * glow.offsetY
@@ -470,14 +473,9 @@ Rectangle {
                 origin.x: glow.width / 2
                 origin.y: glow.height / 2
                 axis { x: -frame.liftDirY; y: frame.liftDirX; z: 0 }
-                angle: frame.liftAngle
+                angle: frame.liftAngle * glow.tilt
             },
-            Scale {
-                origin.x: glow.width / 2
-                origin.y: glow.height / 2
-                xScale: frame.liftScale
-                yScale: frame.liftScale
-            },
+            // Not grown with the lift: it stays the component's own size
             Translate { x: frame.liftShift.x; y: frame.liftShift.y }
         ]
 
