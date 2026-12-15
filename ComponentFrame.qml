@@ -437,9 +437,9 @@ Rectangle {
         // How far it reaches out from its edge, in workspace pixels: 30, less for a small component and more for a big
         // one (by its shorter side against 420, from 0.35 to 1.5 times), and never more than 18 pixels on screen
         // The timelines make it reach farther or less far (LiftKeyframes.js glowBlur: 26 is as it is)
-        readonly property real glowReach: Math.min(18 / Math.max(0.01, frame.workspaceZoom),
+        readonly property real sizeReach: Math.min(18 / Math.max(0.01, frame.workspaceZoom),
                                                    30 * Math.min(1.5, Math.max(0.35, Math.min(frame.width, frame.height) / 420)))
-                                          * Math.max(0, frame.look.glowBlur) / 26
+        readonly property real glowReach: sizeReach * Math.max(0, frame.look.glowBlur) / 26
         // How far the timelines grow the box it glows round, on every side (LiftKeyframes.js glowSpread)
         readonly property real spread: Math.max(0, frame.look.glowSpread)
         // Room round the component for all of it: it's gone 8 reaches out
@@ -461,13 +461,16 @@ Rectangle {
         readonly property bool snapped: frame.timeline === "snap" || frame.timeline === "letGoSnapped"
         readonly property real offsetX: snapped ? frame.edgeX : 1
         readonly property real offsetY: snapped ? frame.edgeY : 0
+        // Glow X and Y are as far as they move a small component's glow (whose reach, for its size, is 30 * 0.35); a
+        // bigger one's reaches farther, so it moves as much farther, the same share of its glow at every size
+        readonly property real offsetScale: sizeReach / (30 * 0.35)
         // How much it tips with the component: not while snapped (it stays a flat rectangle), easing between the two
         property real tilt: snapped ? 0 : 1
         Behavior on tilt { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         transform: [
             Translate {
-                x: frame.look.glowX * glow.offsetX - frame.look.glowY * glow.offsetY
-                y: frame.look.glowX * glow.offsetY + frame.look.glowY * glow.offsetX
+                x: (frame.look.glowX * glow.offsetX - frame.look.glowY * glow.offsetY) * glow.offsetScale
+                y: (frame.look.glowX * glow.offsetY + frame.look.glowY * glow.offsetX) * glow.offsetScale
             },
             Rotation {
                 origin.x: glow.width / 2
