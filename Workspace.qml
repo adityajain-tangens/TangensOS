@@ -471,8 +471,19 @@ Flickable {
 
     // Glides to this zoom level with this rectangle's (at full size) middle at `inWindow`: in the middle of the window
     // when not given. The rectangle's middle starts where it's drawn now and slides there while the zoom changes.
-    function fitRect(r, level, inWindow) {
+    // In 0.3 seconds, slowing down to the end; or as long as `duration` (milliseconds) along `curve`, a Bézier curve
+    // like [0.55, 0, 0.3, 1], when given (MaximizedViewItem switchTo(), the prototype's camera flight).
+    function fitRect(r, level, inWindow, duration, curve) {
         fitGlide.stop()
+        for (const glide of [zoomGlide, spotGlide]) {
+            glide.duration = duration ?? 300
+            if (curve === undefined) {
+                glide.easing.type = Easing.OutCubic
+            } else {
+                glide.easing.type = Easing.BezierSpline
+                glide.easing.bezierCurve = curve.concat([1, 1])
+            }
+        }
         zoomSpot = Qt.point(r.x + r.width / 2, r.y + r.height / 2)
         zoomSpotInWindow = Qt.point(zoomSpot.x * zoom - contentX, zoomSpot.y * zoom - contentY)
         zoomGlide.to = level

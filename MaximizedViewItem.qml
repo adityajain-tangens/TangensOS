@@ -50,7 +50,9 @@ Item {
     // the window's width and height set in MaximizedSize.qml, with 20 pixels between them, counting the space for the
     // X button above each one (closeSpace). Each keeps its shape: everything in a component is shrunk as one
     // (ComponentFrame), so it only grows, nothing in it is laid out again.
-    readonly property list<rect> layout: {
+    readonly property list<rect> layout: layoutOf(aspects)
+    // The same, for components of these shapes
+    function layoutOf(aspects) {
         const gap = 20
         const rows = []
         for (let i = 0; i < aspects.length; i += 2)
@@ -77,7 +79,7 @@ Item {
     // Shows this component here too, growing from `from` in this item's coordinates:
     // its thumbnail, or where it's drawn on the workspace when not given
     function show(component, from) {
-        if (shrinking)
+        if (shrinking || switching)
             return
         from = from ?? workspace.areaIn(component, view)
         component.maximized = true
@@ -119,7 +121,7 @@ Item {
     }
 
     function hide() {
-        if (frames.length === 0 || shrinking)
+        if (frames.length === 0 || shrinking || switching)
             return
         shrinking = true
         arrived = false
@@ -131,6 +133,109 @@ Item {
         const first = drawn(frames[0].area)
         workspace.fitRect(frames[0].area, zoom, Qt.point(first.x + first.width / 2, first.y + first.height / 2))
         glideTo(frames.map(f => drawn(f.area)))
+    }
+
+    // Goes over to this component (from the lens, LensItem.qml), instead of the ones shown, like the prototype's
+    // (renderer.js switchTo(), goTile()): as if the camera flew across the workspace to it. The workspace flies so its
+    // place there ends up where it's shown maximized (on its own), and every shown component, it included, stays on
+    // its place on the workspace all the way (switchPlace()): everything moves as one picture. The one you were on
+    // slides away with its place; this one, lifted onto this view where it's drawn now (at the zoom the one you were
+    // on is shown at), slides in with its place and grows or shrinks with the zoom to its maximized size. The
+    // prototype's flight: 1.05 seconds, starting slowly, speeding up, settling (config.js CAMERA).
+    // At the end, the ones you were on are back on the workspace, and it's the one shown. Going back out (hide())
+    // still goes back to where the workspace was before the first one was shown.
+    signal switched()
+    property bool switching: false
+    // The ones going back to the workspace at the end of it
+    property list<ComponentFrame> leaving
+    // How far each shown one is from its place on the workspace at the start (x, y, width, height), in the same order
+    // as frames. None for this one, nor for one shown on its own that wasn't resized; for the others (resized, or
+    // side by side), it's taken up gradually as it flies, so nothing jumps.
+    property var switchOffsets: []
+    property real switchProgress: 0
+    readonly property list<real> flightCurve: [0.55, 0, 0.3, 1]
+    readonly property int flightDuration: 1050
+    function switchTo(component) {
+        if (shrinking || switching || frames.length === 0 || frames.includes(component))
+            return
+        glide.stop()
+        switching = true
+        // Resized ones take their new shape on the workspace first, as when going back out
+        for (const frame of resizedFrames)
+            workspace.reshape(frame, frame.aspect)
+        resizedFrames = []
+        leaving = Array.from(frames)
+        // Where it'll be shown, on its own, and how big each of its workspace pixels will be there (its corners)
+        const to = layoutOf([component.aspect])[0]
+        component.grownScale = Math.sqrt(to.width * to.height / Math.max(1, component.area.width * component.area.height))
+        // Lifted onto this view, where it's drawn now
+        const from = workspace.areaIn(component, view)
+        component.maximized = true
+        component.parent = view
+        component.x = from.x
+        component.y = from.y
+        component.width = from.width
+        component.height = from.height
+        frames = leaving.concat([component])
+        switchOffsets = frames.map(frame => {
+            const place = workspace.areaIn(frame, view)
+            return [frame.x - place.x, frame.y - place.y, frame.width - place.width, frame.height - place.height]
+        })
+        switchProgress = 0
+        workspace.fitRect(component.area, to.width / component.area.width, Qt.point(to.x + to.width / 2, to.y + to.height / 2),
+                          flightDuration, flightCurve)
+        flight.restart()
+    }
+    // Puts each shown one on its place on the workspace as it's drawn now, less what's left of how far it was from it
+    function switchPlace() {
+        if (!switching)
+            return
+        const left = 1 - switchProgress
+        frames.forEach((frame, i) => {
+            const place = workspace.areaIn(frame, view), off = switchOffsets[i]
+            frame.x = place.x + off[0] * left
+            frame.y = place.y + off[1] * left
+            frame.width = place.width + off[2] * left
+            frame.height = place.height + off[3] * left
+        })
+    }
+    onSwitchProgressChanged: switchPlace()
+    // Each time the workspace moves under them in the flight
+    Connections {
+        target: view.workspace
+        enabled: view.switching
+        function onContentXChanged() { view.switchPlace() }
+        function onContentYChanged() { view.switchPlace() }
+        function onZoomChanged() { view.switchPlace() }
+    }
+    NumberAnimation {
+        id: flight
+        target: view
+        property: "switchProgress"
+        from: 0
+        to: 1
+        duration: view.flightDuration
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: view.flightCurve.concat([1, 1])
+        onFinished: {
+            view.switchPlace()
+            // The ones you were on: back on the workspace
+            for (const frame of view.leaving)
+                view.workspace.takeBack(frame)
+            const shown = view.frames.filter(f => !view.leaving.includes(f))
+            view.leaving = []
+            view.frames = shown
+            view.aspects = shown.map(f => f.aspect)
+            view.switching = false
+            // Follow the window's size from now on, as when grown
+            view.frames.forEach((frame, i) => {
+                frame.x = Qt.binding(() => view.layout[i].x)
+                frame.y = Qt.binding(() => view.layout[i].y)
+                frame.width = Qt.binding(() => view.layout[i].width)
+                frame.height = Qt.binding(() => view.layout[i].height)
+            })
+            view.switched()
+        }
     }
 
     // Moves and sizes each shown component to the rectangle at the same place in `rects`,

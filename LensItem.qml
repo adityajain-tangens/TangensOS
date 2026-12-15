@@ -20,7 +20,10 @@ Item {
 
     // True while the pointer is on the glass, or it's being dragged or pinched: then it's the large sphere (for now at
     // once, without growing). A drag that slips past its edge doesn't close it.
-    readonly property bool open: hover.hovered || panDrag.active || pinch.active
+    readonly property bool open: hover.hovered && !hushed || panDrag.active || pinch.active
+    // True after a click on a component in it: it closes, and stays closed until the pointer has left it, so it doesn't
+    // open again right there, like the prototype's (lens.js hush)
+    property bool hushed: false
     // Each time it opens, it looks at your group again. Closed, nothing in it is hovered.
     onOpenChanged: {
         if (open)
@@ -49,10 +52,13 @@ Item {
     // spring that doesn't overshoot, lens.js hl)
     property real hoveredGlow: hoveredFrame !== null ? 1 : 0
     Behavior on hoveredGlow { NumberAnimation { duration: 350; easing.type: Easing.OutQuad } }
-    // Looks at what's under the pointer (pointerAt), through the sphere's bend (LensMath.toWorkspace())
+    // Looks at what's under the pointer (pointerAt), through the sphere's bend (LensMath.toWorkspace()).
+    // Where the small ball is, nothing: that spot is always the button back out to the workspace, like the prototype's
+    // (its button), open or not, so a click there never goes to a component.
     function lookUnderPointer() {
         if (!hover.hovered || !open || panDrag.active || pinch.active
-                || Math.hypot(pointerAt.x - bigCenter.x, pointerAt.y - bigCenter.y) >= bigRadius) {
+                || Math.hypot(pointerAt.x - bigCenter.x, pointerAt.y - bigCenter.y) >= bigRadius
+                || Math.hypot(pointerAt.x - smallCenter.x, pointerAt.y - smallCenter.y) < smallRadius) {
             hoverFrame(null)
             return
         }
@@ -87,8 +93,13 @@ Item {
     // True while it's shown: once the first one has grown, and while there's still one maximized (deleting the last
     // one with its X button leaves none)
     readonly property bool shown: maximizedView.arrived && maximizedView.frames.length > 0
-    // Each time it comes, a new picture of the workspace
+    // Each time it comes, a new picture of the workspace; and after going over to another component, as the one you
+    // were on is back on the workspace and the new one has left it
     onShownChanged: if (shown) capture.scheduleUpdate()
+    Connections {
+        target: lens.maximizedView
+        function onSwitched() { capture.scheduleUpdate() }
+    }
 
     // The part of the workspace it takes a picture of, at full size: the area around all its components, with some
     // background past them on every side
@@ -284,14 +295,30 @@ Item {
                 lens.pointerAt = orb.mapToItem(lens, point.position.x, point.position.y)
                 lens.lookUnderPointer()
             }
-            onHoveredChanged: lens.lookUnderPointer()
+            onHoveredChanged: {
+                // Left it: it may open again
+                if (!hovered)
+                    lens.hushed = false
+                lens.lookUnderPointer()
+            }
         }
 
         // Takes the press, so the click doesn't also land behind it on the maximized view's outside area.
         // A drag takes over from it (panDrag), so a drag isn't a click.
+        // Open, a click on a component goes over to it (MaximizedViewItem switchTo()); on one already shown, it only
+        // closes. A click on the glass itself, or on the small ball, goes back out to the workspace, to where it was.
         TapHandler {
             gesturePolicy: TapHandler.ReleaseWithinBounds
-            onTapped: lens.maximizedView.hide()
+            onTapped: {
+                const clicked = lens.open ? lens.hoveredFrame : null
+                if (clicked === null) {
+                    lens.maximizedView.hide()
+                    return
+                }
+                lens.hushed = true
+                if (!lens.maximizedView.frames.includes(clicked))
+                    lens.maximizedView.switchTo(clicked)
+            }
         }
 
         // Open, dragging moves what's seen with the pointer
