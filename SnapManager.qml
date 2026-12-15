@@ -18,8 +18,9 @@ QtObject {
     // The workspace it moves the components on (Workspace.qml)
     required property Item workspace
     // On screen, in px: how near an edge has to come to snap, and how far it's dragged away to let go of it again
-    property real snapDistance: 30
-    property real snapRelease: 60
+    // (LiftKeyframes.js, from the snapping tool)
+    property real snapDistance: LiftKeyframes.snapDistance
+    property real snapRelease: LiftKeyframes.snapRelease
 
     // The component being dragged, or null when nothing is
     property ComponentFrame movingFrame: null

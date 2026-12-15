@@ -104,6 +104,14 @@ void WorkspaceModel::setName(int component, const QString &name)
     emit dataChanged(index(component), index(component), { NameRole });
 }
 
+void WorkspaceModel::setComponentGap(int componentGap)
+{
+    if (gap == componentGap)
+        return;
+    gap = componentGap;
+    emit componentGapChanged();
+}
+
 void WorkspaceModel::setGroupNames(const QVariantList &names)
 {
     if (m_groupNames == names)
@@ -217,7 +225,7 @@ QRect WorkspaceModel::bounds() const
 }
 
 // True when two components overlap, or are less than the gap apart
-bool WorkspaceModel::tooClose(const QRect &a, const QRect &b)
+bool WorkspaceModel::tooClose(const QRect &a, const QRect &b) const
 {
     return a.adjusted(-gap, -gap, gap, gap).intersects(b);
 }
@@ -225,7 +233,7 @@ bool WorkspaceModel::tooClose(const QRect &a, const QRect &b)
 // The free spot of the same size that's closest to where the component is now.
 // The closest spot either is where it is, or touches the gap around other components on one or two sides.
 // So only these are tried: its own x and y, and the x and y that put it just left, right, above or below each other one.
-QRect WorkspaceModel::nearestFreeSpot(const QRect &component, const QList<QRect> &taken)
+QRect WorkspaceModel::nearestFreeSpot(const QRect &component, const QList<QRect> &taken) const
 {
     QList<int> xs { component.x() };
     QList<int> ys { component.y() };

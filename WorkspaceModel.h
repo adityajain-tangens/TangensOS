@@ -15,8 +15,9 @@ class WorkspaceModel : public QAbstractListModel
     QML_ELEMENT
     // The smallest rectangle holding every component
     Q_PROPERTY(QRect bounds READ bounds NOTIFY boundsChanged)
-    // The space kept between components, for QML to snap them together with (Workspace.qml)
-    Q_PROPERTY(int componentGap READ componentGap CONSTANT)
+    // The space kept between components, for QML to snap them together with (Workspace.qml). Set from the snapping
+    // tool's gap (Main.qml, LiftKeyframes.js).
+    Q_PROPERTY(int componentGap READ componentGap WRITE setComponentGap NOTIFY componentGapChanged)
     // The names typed for groups, each with the ids of the components it was given to, like
     // [{ "name": "Video chat", "ids": ["1b4e…", "9c2f…"] }]. Groups aren't kept here (they're worked out from where
     // components are), so Workspace.qml decides which group each name belongs to, and keeps this up to date.
@@ -65,10 +66,12 @@ public:
 
     QRect bounds() const;
     int componentGap() const { return gap; }
+    void setComponentGap(int componentGap);
 
 signals:
     void boundsChanged();
     void groupNamesChanged();
+    void componentGapChanged();
 
 private:
     // Reads and writes the lists below when saving and loading
@@ -76,11 +79,11 @@ private:
 
     // Puts resized components at their new rectangles, pushing the others out of their way (WorkspaceModel.cpp)
     void place(const QHash<int, QRect> &moved);
-    static bool tooClose(const QRect &a, const QRect &b);
-    static QRect nearestFreeSpot(const QRect &component, const QList<QRect> &taken);
+    bool tooClose(const QRect &a, const QRect &b) const;
+    QRect nearestFreeSpot(const QRect &component, const QList<QRect> &taken) const;
 
     // The space kept between components
-    static constexpr int gap = 12;
+    int gap = 12;
     // The smallest a component can be
     static constexpr int minWidth = 114;
     static constexpr int minHeight = 72;

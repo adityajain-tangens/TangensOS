@@ -1,11 +1,13 @@
 .pragma library
 
-// How a component moves as it's pressed, snapped to another one and let go (ComponentFrame.qml plays it), as designed
-// in the snapping tool (SnappingTool.qml, started with --snapping-tool). Copied from it by hand: change both together.
+// How a component moves as it's pressed, snapped to another one and let go (ComponentFrame.qml plays it), and how it
+// snaps (SnapManager.qml), as designed in the snapping tool (SnappingTool.qml, started with --snapping-tool). The tool
+// starts from what's here, and its "Save to app" button writes it back between the snapping-tool lines below.
+// Rebuild for the app to use it.
 //
-// Four timelines: press, snap (dragged up against another component), letGo, and letGoSnapped. Each has rows of
-// keyframes, one row per property. A keyframe: when (ms), its value, and the curve to the next one ([x1, y1, x2, y2],
-// as in CSS's cubic-bezier()).
+// Four timelines: press, snap (dragged up against another component), letGo, and letGoSnapped. Each has steps, and
+// each step rows of keyframes, one row per property; the steps' values add up. A keyframe: when (ms), its value, and
+// the curve to the next one ([x1, y1, x2, y2], as in CSS's cubic-bezier()).
 // A property a timeline has no keyframes for keeps the value it had when that timeline started. When a timeline starts
 // from somewhere other than its own start (let go part way through the press, say), the difference fades out over it.
 //
@@ -16,50 +18,57 @@
 // The glow (Aditya's, shaders/glow.frag) is driven by the glow rows: its offset (on snap and letGoSnapped, X is away
 // from the snapped side and Y along it), how far it reaches (blur: its reach times blur / 26), how far its box grows
 // (spread) and how much of it shows (alpha). The shadow is black, under the component.
+// The app only plays Lift, shadow and glow rows: the tool's position, scale, rotation and alpha rows are left out.
+// snapDistance and snapRelease are on screen, in px: how near an edge has to come to snap, and how far it's dragged
+// away to let go of it again. snapGap is the space kept between components (WorkspaceModel), at full size, in px.
 
-function k(t, v, c, a) {
-    let kf = { t: t, v: v, c: c ?? [0.25, 0.1, 0.25, 1] }
-    if (a)
-        kf.a = a
-    return kf
-}
-
+// snapping-tool: begin
+const snapDistance = 30
+const snapRelease = 60
+const snapGap = 12
 const anim = {
-    press: {
-        lift: [k(30, 0, [0.2, 0.8, 0.3, 1], "far"), k(160, 40, [0.4, 0, 0.2, 1], "near"), k(240, 40)],
-        shadowY: [k(30, 0), k(240, 14)],
-        shadowBlur: [k(30, 0), k(240, 26)],
-        shadowAlpha: [k(30, 0), k(240, 0.35)],
-        glowBlur: [k(0, 26)],
-        glowAlpha: [k(30, 1), k(240, 0)]
-    },
-    snap: {
-        // How far the component has glided into its snapped place, 0 to 1 (SnapManager.qml)
-        glide: [k(0, 0, [0.2, 0.8, 0.3, 1]), k(150, 1)],
-        lift: [k(0, 40, [0.2, 0.8, 0.3, 1], "far"), k(150, 0)],
-        glowX: [k(0, 0), k(150, 12)],
-        glowBlur: [k(0, 26), k(150, 30)],
-        glowSpread: [k(0, 0), k(150, 6)],
-        glowAlpha: [k(0, 0), k(150, 1)],
-        shadowAlpha: [k(0, 0.35), k(150, 0)]
-    },
-    letGo: {
-        lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(120, 0, [0.4, 0, 0.2, 1], "far"), k(200, 0)],
-        shadowY: [k(0, 14), k(200, 0)],
-        shadowBlur: [k(0, 26), k(200, 0)],
-        shadowAlpha: [k(0, 0.35), k(200, 0)],
-        glowBlur: [k(0, 26)],
-        glowAlpha: [k(0, 0), k(200, 1)]
-    },
-    letGoSnapped: {
-        lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(180, 0)],
-        shadowAlpha: [k(0, 0)],
-        glowX: [k(150, 12, [0.4, 0, 0.2, 1]), k(450, 0)],
-        glowBlur: [k(150, 30), k(450, 26)],
-        glowSpread: [k(150, 6), k(450, 0)],
-        glowAlpha: [k(0, 1)]
-    }
+    "press": { "sections": [
+        { "name": "Lift", "color": "#2f6fde", "rows": {
+            "lift": [{"t":30,"v":0,"c":[0.2,0.8,0.3,1],"a":"far"},{"t":160,"v":80,"c":[0.4,0,0.2,1],"a":"near"},{"t":240,"v":80,"c":[0.25,0.1,0.25,1]}],
+            "shadowBlur": [{"t":30,"v":0,"c":[0.25,0.1,0.25,1]},{"t":240,"v":100,"c":[0.25,0.1,0.25,1]}],
+            "shadowAlpha": [{"t":30,"v":0,"c":[0.25,0.1,0.25,1]},{"t":240,"v":0.25,"c":[0.25,0.1,0.25,1]}],
+            "glowBlur": [{"t":0,"v":26,"c":[0.25,0.1,0.25,1]}],
+            "glowAlpha": [{"t":30,"v":1,"c":[0.25,0.1,0.25,1]},{"t":240,"v":0,"c":[0.25,0.1,0.25,1]}]
+        } }
+    ] },
+    "snap": { "sections": [
+        { "name": "Side down", "color": "#8a4fd6", "rows": {
+            "glide": [{"t":0,"v":0,"c":[0.2,0.8,0.3,1]},{"t":150,"v":1,"c":[0.25,0.1,0.25,1]}],
+            "lift": [{"t":0,"v":80,"c":[0.2,0.8,0.3,1],"a":"far"},{"t":150,"v":0,"c":[0.25,0.1,0.25,1]}],
+            "glowX": [{"t":0,"v":0,"c":[0.25,0.1,0.25,1]},{"t":150,"v":12,"c":[0.25,0.1,0.25,1]}],
+            "glowBlur": [{"t":0,"v":26,"c":[0.25,0.1,0.25,1]},{"t":150,"v":30,"c":[0.25,0.1,0.25,1]}],
+            "glowSpread": [{"t":0,"v":0,"c":[0.25,0.1,0.25,1]},{"t":150,"v":6,"c":[0.25,0.1,0.25,1]}],
+            "glowAlpha": [{"t":0,"v":0,"c":[0.25,0.1,0.25,1]},{"t":150,"v":1,"c":[0.25,0.1,0.25,1]}],
+            "shadowAlpha": [{"t":0,"v":0.25,"c":[0.25,0.1,0.25,1]},{"t":150,"v":0,"c":[0.25,0.1,0.25,1]}]
+        } }
+    ] },
+    "letGo": { "sections": [
+        { "name": "Lift", "color": "#2f6fde", "rows": {
+            "lift": [{"t":0,"v":80,"c":[0.4,0,0.2,1],"a":"near"},{"t":120,"v":0,"c":[0.4,0,0.2,1],"a":"far"},{"t":200,"v":0,"c":[0.25,0.1,0.25,1]}],
+            "shadowY": [{"t":0,"v":14,"c":[0.25,0.1,0.25,1]},{"t":200,"v":0,"c":[0.25,0.1,0.25,1]}],
+            "shadowBlur": [{"t":0,"v":26,"c":[0.25,0.1,0.25,1]},{"t":200,"v":0,"c":[0.25,0.1,0.25,1]}],
+            "shadowAlpha": [{"t":0,"v":0.35,"c":[0.25,0.1,0.25,1]},{"t":200,"v":0,"c":[0.25,0.1,0.25,1]}],
+            "glowBlur": [{"t":0,"v":26,"c":[0.25,0.1,0.25,1]}],
+            "glowAlpha": [{"t":0,"v":0,"c":[0.25,0.1,0.25,1]},{"t":200,"v":1,"c":[0.25,0.1,0.25,1]}]
+        } }
+    ] },
+    "letGoSnapped": { "sections": [
+        { "name": "Side down", "color": "#8a4fd6", "rows": {
+            "lift": [{"t":0,"v":80,"c":[0.4,0,0.2,1],"a":"near"},{"t":180,"v":0,"c":[0.25,0.1,0.25,1]}],
+            "shadowAlpha": [{"t":0,"v":0,"c":[0.25,0.1,0.25,1]}],
+            "glowX": [{"t":150,"v":12,"c":[0.4,0,0.2,1]},{"t":450,"v":0,"c":[0.25,0.1,0.25,1]}],
+            "glowBlur": [{"t":150,"v":30,"c":[0.25,0.1,0.25,1]},{"t":450,"v":26,"c":[0.25,0.1,0.25,1]}],
+            "glowSpread": [{"t":150,"v":6,"c":[0.25,0.1,0.25,1]},{"t":450,"v":0,"c":[0.25,0.1,0.25,1]}],
+            "glowAlpha": [{"t":0,"v":1,"c":[0.25,0.1,0.25,1]}]
+        } }
+    ] }
 }
+// snapping-tool: end
 
 // Every property a component's look has, and what it is when nothing has set it
 const identity = { liftNear: 0, liftFar: 0, shadowX: 0, shadowY: 0, shadowBlur: 0, shadowAlpha: 0,
@@ -117,38 +126,42 @@ function liftSides(keys, t, held) {
 // When on press each side has finished lifting (ms): the end of the last line that moves it. A group's neighbour
 // starts lifting once the side facing it has (SnapManager.qml).
 function pressSideDone(side) {
-    const keys = anim.press.lift
     let end = 0
-    for (let i = 0; i < keys.length - 1; i++)
-        if (liftSideOf(keys[i]) === side)
-            end = keys[i + 1].t
+    for (const section of anim.press.sections) {
+        const keys = section.rows.lift ?? []
+        for (let i = 0; i < keys.length - 1; i++)
+            if (liftSideOf(keys[i]) === side)
+                end = Math.max(end, keys[i + 1].t)
+    }
     return end
 }
 
-// The values of the properties a timeline has keyframes for, at time t
+// The values of the properties a timeline has keyframes for, at time t, its steps added up
 function evaluate(name, t, held) {
-    const rows = anim[name]
     const out = {}
-    for (const key in rows) {
-        if (key === "glide")
-            continue
-        if (key === "lift") {
-            const sides = liftSides(rows.lift, t, held ?? {})
-            out.liftNear = sides.near
-            out.liftFar = sides.far
-        } else {
-            out[key] = rowValue(rows[key], t)
+    const add = (key, v) => out[key] = (out[key] ?? 0) + v
+    for (const section of anim[name].sections)
+        for (const key in section.rows) {
+            if (!(key in identity) && key !== "lift")
+                continue
+            const keys = section.rows[key]
+            if (key === "lift") {
+                const sides = liftSides(keys, t, held ?? {})
+                add("liftNear", sides.near)
+                add("liftFar", sides.far)
+            } else {
+                add(key, rowValue(keys, t))
+            }
         }
-    }
     return out
 }
 
-// When a timeline's last keyframe is (the glide not counted)
+// When a timeline's last keyframe is
 function durationOf(name) {
     let end = 1
-    for (const key in anim[name])
-        if (key !== "glide")
-            for (const kf of anim[name][key])
+    for (const section of anim[name].sections)
+        for (const key in section.rows)
+            for (const kf of section.rows[key])
                 end = Math.max(end, kf.t)
     return end
 }
@@ -173,8 +186,10 @@ function restLook() {
     return lookOf("letGo", durationOf("letGo"), {}, {}, 1)
 }
 
-// How far into its snapped place a component is, p of the way through the glide, and how long the glide takes (ms)
-const glideDuration = Math.max(1, anim.snap.glide[anim.snap.glide.length - 1].t)
+// How far into its snapped place a component is, p of the way through the glide (Snap's Glide row), and how long
+// the glide takes (ms)
+const glideKeys = anim.snap.sections[0].rows.glide ?? []
+const glideDuration = glideKeys.length > 1 ? Math.max(1, glideKeys[glideKeys.length - 1].t) : 150
 function glideAt(p) {
-    return rowValue(anim.snap.glide, p * glideDuration)
+    return glideKeys.length > 0 ? rowValue(glideKeys, p * glideDuration) : p
 }

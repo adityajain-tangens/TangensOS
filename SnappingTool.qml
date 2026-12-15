@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import QtQuick.Effects
 import QtQuick.Shapes
 import QtQuick.Dialogs
+import "LiftKeyframes.js" as LiftKeyframes
 
 // A tool for designing how a component moves when it's pressed, dragged, snapped to another one and let go.
 // Opens instead of Tangens when the app is started with --snapping-tool. The rectangles stand in for components.
@@ -120,49 +121,8 @@ ApplicationWindow {
     }
     // Every timeline: its steps, and each step's rows that have keyframes. Always replaced as a whole when changed
     // (editRow()), so everything showing it updates, and undo can keep the old one.
-    property var anim: ({
-        press: { sections: [
-            { name: "Lift", color: "#2f6fde", rows: {
-                lift: [k(30, 0, [0.2, 0.8, 0.3, 1], "far"), k(160, 40, [0.4, 0, 0.2, 1], "near"), k(240, 40)],
-                shadowY: [k(30, 0), k(240, 14)],
-                shadowBlur: [k(30, 0), k(240, 26)],
-                shadowAlpha: [k(30, 0), k(240, 0.35)],
-                glowBlur: [k(0, 26)],
-                glowAlpha: [k(30, 0.9), k(240, 0)]
-            } }
-        ] },
-        snap: { sections: [
-            { name: "Side down", color: "#8a4fd6", rows: {
-                glide: [k(0, 0, [0.2, 0.8, 0.3, 1]), k(150, 1)],
-                lift: [k(0, 40, [0.2, 0.8, 0.3, 1], "far"), k(150, 0)],
-                glowX: [k(0, 0), k(150, 12)],
-                glowBlur: [k(0, 26), k(150, 30)],
-                glowSpread: [k(0, 0), k(150, 6)],
-                glowAlpha: [k(0, 0), k(150, 0.9)],
-                shadowAlpha: [k(0, 0.35), k(150, 0)]
-            } }
-        ] },
-        letGo: { sections: [
-            { name: "Lift", color: "#2f6fde", rows: {
-                lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(120, 0, [0.4, 0, 0.2, 1], "far"), k(200, 0)],
-                shadowY: [k(0, 14), k(200, 0)],
-                shadowBlur: [k(0, 26), k(200, 0)],
-                shadowAlpha: [k(0, 0.35), k(200, 0)],
-                glowBlur: [k(0, 26)],
-                glowAlpha: [k(0, 0), k(200, 0.9)]
-            } }
-        ] },
-        letGoSnapped: { sections: [
-            { name: "Side down", color: "#8a4fd6", rows: {
-                lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(180, 0)],
-                shadowAlpha: [k(0, 0)],
-                glowX: [k(150, 12, [0.4, 0, 0.2, 1]), k(450, 0)],
-                glowBlur: [k(150, 30), k(450, 26)],
-                glowSpread: [k(150, 6), k(450, 0)],
-                glowAlpha: [k(0, 0.9)]
-            } }
-        ] }
-    })
+    // Starts as the app has it (LiftKeyframes.js); "Save to app" writes it back there (saveToApp()).
+    property var anim: JSON.parse(JSON.stringify(LiftKeyframes.anim))
 
     // Changes the keyframes of one row through fn, which gets a copy of them and gives back the new ones
     function editRow(timelineName, sectionIndex, key, fn) {
@@ -283,9 +243,9 @@ ApplicationWindow {
     // ---- Other settings ----------------------------------------------------------------------------------------
 
     property real timelineLength: 500
-    property real snapDistance: 30      // px from the other card's edge (or corner) where it snaps
-    property real snapRelease: 60       // px it has to be dragged away to let go again
-    property real snapGap: 0            // px between the two cards when snapped
+    property real snapDistance: LiftKeyframes.snapDistance      // px from the other card's edge (or corner) where it snaps
+    property real snapRelease: LiftKeyframes.snapRelease        // px it has to be dragged away to let go again
+    property real snapGap: LiftKeyframes.snapGap                // px between the two cards when snapped
     property string glowColor: "#ffffff"
     property bool slowMotion: false
     readonly property real slow: slowMotion ? 8 : 1
@@ -441,6 +401,26 @@ ApplicationWindow {
             return keys
         })
         selection = null
+    }
+
+    // ---- Saving to the app ----------------------------------------------------------------------------------------
+
+    // Writes the keyframes, the snap distance, the snap release and the gap into LiftKeyframes.js, between its snapping-tool
+    // lines, for the app to use once it's rebuilt. One row of keyframes per line. Gives back an error, or "".
+    function saveToApp() {
+        const timelines = timelineNames.map(name => {
+            const sections = anim[name].sections.map(section => {
+                const rows = Object.keys(section.rows).map(key =>
+                    "            " + JSON.stringify(key) + ": " + JSON.stringify(section.rows[key]))
+                return "        { \"name\": " + JSON.stringify(section.name) + ", \"color\": " + JSON.stringify(section.color)
+                    + ", \"rows\": {\n" + rows.join(",\n") + "\n        } }"
+            })
+            return "    " + JSON.stringify(name) + ": { \"sections\": [\n" + sections.join(",\n") + "\n    ] }"
+        })
+        const lines = "const snapDistance = " + snapDistance + "\nconst snapRelease = " + snapRelease
+            + "\nconst snapGap = " + snapGap
+            + "\nconst anim = {\n" + timelines.join(",\n") + "\n}"
+        return GlassToolFile.save("LiftKeyframes.js", lines, "snapping-tool")
     }
 
     // ---- Scrubbing and snapping --------------------------------------------------------------------------------
@@ -1477,6 +1457,22 @@ ApplicationWindow {
                             text: "Copy settings"
                             onClicked: GlassToolFile.copy(JSON.stringify(tool.snapshot(), null, 2))
                         }
+                    }
+                    // Writes the keyframes, the snap distances and the gap into the app (LiftKeyframes.js). Not the
+                    // glow colour: the app has its own.
+                    Button {
+                        text: "Save to app"
+                        onClicked: {
+                            const error = tool.saveToApp()
+                            saveStatus.text = error || "Saved to LiftKeyframes.js. Rebuild to see it in Tangens."
+                        }
+                    }
+                    Label {
+                        id: saveStatus
+                        visible: text !== ""
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: "#8a929c"
                     }
                     Button {
                         text: "Add component"
