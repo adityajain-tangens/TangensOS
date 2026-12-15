@@ -351,8 +351,15 @@ Rectangle {
     readonly property real swingMax: 16
     // Degrees per (screen px per second) when held at an edge
     readonly property real swingPerSpeed: 0.018
-    // Off while it's dragged with others snapped to it (Workspace.qml); and while it's snapping, it springs back straight
-    property bool swingAllowed: true
+    // A dragged group swings as one: the one held (swingLeader, Workspace.qml sets it on each of the group) works out
+    // the turn for all of them (swingGroup), and each turns by it round the same point. While any of them is snapping,
+    // it springs back straight.
+    property ComponentFrame swingLeader: null
+    property var swingGroup: []
+    readonly property ComponentFrame swingBy: swingLeader ?? frame
+    readonly property real swingShown: swingBy.swing
+    // The held point, in its own coordinates
+    readonly property point swingOrigin: Qt.point(swingBy.x + swingBy.swingPivot.x - x, swingBy.y + swingBy.swingPivot.y - y)
     property real swing: 0
     property real swingSpeed: 0
     property point swingPivot
@@ -366,30 +373,36 @@ Rectangle {
             if (dt <= 0)
                 return
             let target = 0
-            if (frame.dragging && frame.swingAllowed && !frame.snappedNow) {
+            const group = frame.swingGroup.length > 0 ? frame.swingGroup : [frame]
+            if (frame.dragging && !group.some(f => f.snappedNow)) {
                 // Its own speed on screen (not the pointer's: snapped, it stays put), smoothed over a few frames
                 const k = 1 - Math.exp(-dt / 0.06)
                 frame.swingVx += ((frame.x - frame.swingLast.x) * frame.workspaceZoom / dt - frame.swingVx) * k
                 frame.swingVy += ((frame.y - frame.swingLast.y) * frame.workspaceZoom / dt - frame.swingVy) * k
                 frame.swingLast = Qt.point(frame.x, frame.y)
-                // From the held point to its middle, as a share of half its size
-                const lx = (frame.width / 2 - frame.swingPivot.x) / Math.max(1, frame.width / 2)
+                // From the held point to the middle of all that's dragged, as a share of half its size
+                const left = Math.min(...group.map(f => f.x)), top = Math.min(...group.map(f => f.y))
+                const w = Math.max(...group.map(f => f.x + f.width)) - left
+                const h = Math.max(...group.map(f => f.y + f.height)) - top
+                const px = frame.x + frame.swingPivot.x - left, py = frame.y + frame.swingPivot.y - top
+                const lx = (w / 2 - px) / Math.max(1, w / 2)
                 // Held near the middle it still turns, as if held a little below it: moved right, it tips left
-                const ly = (frame.height / 2 - frame.swingPivot.y) / Math.max(1, frame.height / 2) - 0.5
+                const ly = (h / 2 - py) / Math.max(1, h / 2) - 0.5
                 target = (frame.swingVx * ly - frame.swingVy * lx) * frame.swingPerSpeed
                 target = Math.max(-frame.swingMax, Math.min(frame.swingMax, target))
             }
-            // A soft spring toward it
-            frame.swingSpeed += (300 * (target - frame.swing) - 18 * frame.swingSpeed) * dt
+            // A soft spring toward it: a little bouncy for one, settling without a bounce for a group
+            const damping = group.length > 1 ? 34 : 18
+            frame.swingSpeed += (300 * (target - frame.swing) - damping * frame.swingSpeed) * dt
             frame.swing += frame.swingSpeed * dt
         }
     }
 
     transform: [
         Rotation {
-            origin.x: frame.swingPivot.x
-            origin.y: frame.swingPivot.y
-            angle: frame.swing
+            origin.x: frame.swingOrigin.x
+            origin.y: frame.swingOrigin.y
+            angle: frame.swingShown
         },
         Rotation {
             origin.x: frame.width / 2
@@ -430,7 +443,7 @@ Rectangle {
         opacity: Math.max(0, Math.min(1, frame.look.shadowAlpha))
         visible: frame.shadowLayer !== null && !frame.maximized && opacity > 0
         transform: [
-            Rotation { origin.x: frame.swingPivot.x; origin.y: frame.swingPivot.y; angle: frame.swing },
+            Rotation { origin.x: frame.swingOrigin.x; origin.y: frame.swingOrigin.y; angle: frame.swingShown },
             Translate { x: frame.look.shadowX; y: frame.look.shadowY },
             Rotation {
                 origin.x: shadow.width / 2
@@ -552,7 +565,7 @@ Rectangle {
         property real tilt: snapped ? 0 : 1
         Behavior on tilt { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         transform: [
-            Rotation { origin.x: glow.room + frame.swingPivot.x; origin.y: glow.room + frame.swingPivot.y; angle: frame.swing },
+            Rotation { origin.x: glow.room + frame.swingOrigin.x; origin.y: glow.room + frame.swingOrigin.y; angle: frame.swingShown },
             Translate {
                 x: (frame.look.glowX * glow.offsetX - frame.look.glowY * glow.offsetY) * glow.offsetScale
                 y: (frame.look.glowX * glow.offsetY + frame.look.glowY * glow.offsetX) * glow.offsetScale

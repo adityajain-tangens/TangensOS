@@ -788,12 +788,12 @@ Flickable {
                     color: "#5b5bd6"
                     clip: true
                     selectByMouse: true
-                    // On its own, it swings with its component, round the same point (ComponentFrame.qml swing)
-                    readonly property ComponentFrame alone: groupView.modelData.length === 1 ? groupView.modelData[0] : null
+                    // It swings with its components, round the same point (ComponentFrame.qml swing)
+                    readonly property ComponentFrame swingBy: groupView.modelData[0].swingBy
                     transform: Rotation {
-                        origin.x: title.alone ? title.alone.x + title.alone.swingPivot.x - title.x : 0
-                        origin.y: title.alone ? title.alone.y + title.alone.swingPivot.y - title.y : 0
-                        angle: title.alone ? title.alone.swing : 0
+                        origin.x: title.swingBy.x + title.swingBy.swingPivot.x - title.x
+                        origin.y: title.swingBy.y + title.swingBy.swingPivot.y - title.y
+                        angle: title.swingBy.swing
                     }
 
                     // Typing breaks its link to the title: this puts it back
@@ -864,8 +864,6 @@ Flickable {
 
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
-                    // Swings round the pointer only when dragged on its own, not with others snapped to it
-                    swingAllowed: workspace.dragGroup.length <= 1
                     // Pressed, dragged and let go: SnapManager lifts it, moves it and snaps it
                     onPointerPressed: (position) => snapper.pressed(frame, position)
                     onPointerReleased: snapper.released()
@@ -873,6 +871,12 @@ Flickable {
                     onDraggingChanged: {
                         if (dragging) {
                             snapper.dragStarted(frame)
+                            // What's dragged swings as one, turned by this one (ComponentFrame.qml swing)
+                            for (const f of workspace.frames())
+                                f.swingLeader = null
+                            for (const f of snapper.dragGroup)
+                                f.swingLeader = frame
+                            frame.swingGroup = snapper.dragGroup
                         } else {
                             solo = false
                             snapper.dropped(frame)
