@@ -24,7 +24,7 @@
 
 // snapping-tool: begin
 const snapDistance = 30
-const snapRelease = 60
+const snapRelease = 30
 const snapGap = 12
 const anim = {
     "press": { "sections": [
