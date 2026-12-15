@@ -5,7 +5,7 @@
 // smaller toward the rim, where it turns over; colours part a little there. The large sphere bends it as a globe
 // instead: true to size in the middle, curving away only toward the rim (globe()); there what it looks at is also seen
 // sharp and live, from a second pair of pictures of just that part (seenAt()). The component under the pointer there
-// has a strong glow round it, drawn here. Lit by one light at the top left, like
+// has a strong glow round it, drawn here; one being carried out of it has its place greyed. Lit by one light at the top left, like
 // every space and button in the prototype: a shadow cast away from it, a clear rim, a glint and the light it gathers.
 // The room around the ball in the item is for its shadow.
 
@@ -49,6 +49,11 @@ layout(std140, binding = 0) uniform buf {
     vec4 hoveredColor;
     // How much its glow is seen: 0 none (nothing under the pointer), 1 all of it. Eased by LensItem.qml.
     float hoveredGlow;
+    // The component being carried out of the large sphere (LensItem.qml carried), for its place there to be greyed:
+    // where it is on the workspace, its corners' radius, and how grey (0 not at all, 1 fully; eased by LensItem.qml)
+    vec4 carriedRect;
+    float carriedCorner;
+    float carriedGrey;
 };
 
 // What's seen in the glass, as a picture (LensItem.qml map): the workspace
@@ -180,6 +185,18 @@ void main() {
         col = mix(col, glowColor, clamp(halo * (1.0 + 1.8 * pale), 0.0, 0.95));
         // ... and the component itself a touch brighter (4%)
         col = mix(col, vec3(1.0), 0.04 * smoothstep(0.5, -0.5, fromEdge) * hoverShown);
+    }
+
+    // The component being carried out of it: its place greyed, a light cool grey over it, like the prototype's
+    // (lens/glass.js, round 56), bent with everything. Its edge smooth over about a screen pixel.
+    float greyShown = carriedGrey * big;
+    if (greyShown > 0.0) {
+        vec2 onWorkspace = viewCenter + reachOut;
+        float perPixel = max(1e-5, 0.5 * (length(dFdx(onWorkspace)) + length(dFdy(onWorkspace))));
+        vec2 halfSize = carriedRect.zw * 0.5;
+        float fromEdge = roundedBoxDistance(onWorkspace - carriedRect.xy - halfSize, halfSize,
+                                            min(carriedCorner, min(halfSize.x, halfSize.y))) / perPixel;
+        col = mix(col, vec3(0.784, 0.808, 0.839), 0.62 * greyShown * smoothstep(0.6, -0.6, fromEdge));
     }
 
     // The light, from the top left. N: which way the ball's surface faces here (out from its middle); facing: how much
