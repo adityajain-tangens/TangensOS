@@ -155,8 +155,9 @@ Rectangle {
 
     // The timeline it's playing (LiftKeyframes.js anim), and how far in (ms)
     property string timeline: "letGo"
-    property real time: 0
-    property real duration: 1
+    // At first, at its end: lying flat
+    property real time: LiftKeyframes.durationOf("letGo")
+    property real duration: LiftKeyframes.durationOf("letGo")
     // What it had when the timeline started, and how far that was from the timeline's start
     property var heldLook: LiftKeyframes.restLook()
     property var lookDiff: ({})
