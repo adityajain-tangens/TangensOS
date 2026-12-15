@@ -16,9 +16,12 @@ int main(int argc, char *argv[])
         &app,
         []() { QCoreApplication::exit(-1); },
         Qt::QueuedConnection);
-    // Started with --glass-tool, it opens the glass button tool (GlassTool.qml) instead of Tangens
-    const bool glassTool = QCoreApplication::arguments().contains("--glass-tool");
-    engine.loadFromModule("Tangens", glassTool ? "GlassTool" : "Main");
+    // Started with --glass-tool or --snapping-tool, it opens that tool (GlassTool.qml, SnappingTool.qml) instead of Tangens
+    const QStringList arguments = QCoreApplication::arguments();
+    const char *window = arguments.contains("--glass-tool")      ? "GlassTool"
+                         : arguments.contains("--snapping-tool") ? "SnappingTool"
+                                                                 : "Main";
+    engine.loadFromModule("Tangens", window);
 
     return QGuiApplication::exec();
 }
