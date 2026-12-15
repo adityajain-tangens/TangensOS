@@ -172,11 +172,14 @@ function lookOf(name, t, held, diff, duration) {
     const p = evaluate(name, t, held)
     const fade = Math.max(0, 1 - t / Math.max(1, duration))
     const out = {}
+    // Let go ends lying flat, so what it has no row for fades back to how it is at rest (a snapped glow's offset)
+    const toRest = name === "letGo" || name === "letGoSnapped"
     for (const key in identity) {
+        const from = key in held ? held[key] : identity[key]
         if (key in p)
             out[key] = p[key] + (diff[key] ?? 0) * fade
         else
-            out[key] = key in held ? held[key] : identity[key]
+            out[key] = toRest ? identity[key] + (from - identity[key]) * fade : from
     }
     return out
 }
