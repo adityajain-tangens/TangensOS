@@ -864,6 +864,8 @@ Flickable {
 
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
+                    // Swings round the pointer only when dragged on its own, not with others snapped to it
+                    swingAllowed: workspace.dragGroup.length <= 1
                     // Pressed, dragged and let go: SnapManager lifts it, moves it and snaps it
                     onPointerPressed: (position) => snapper.pressed(frame, position)
                     onPointerReleased: snapper.released()

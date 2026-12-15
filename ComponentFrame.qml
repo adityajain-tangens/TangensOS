@@ -255,12 +255,14 @@ Rectangle {
     // Plays Let go, or Let go snapped
     function letGo(snapped) {
         pressLater.stop()
+        snappedNow = false
         play(snapped ? "letGoSnapped" : "letGo")
     }
     // Snapped by this edge (the way from it into it, as an angle): plays Snap. From one snapped edge to another, it
     // turns over to the new one the short way round.
     function snapTo(angle) {
         const turning = timeline === "snap"
+        snappedNow = true
         angle += Math.round((snapAngle - angle) / (2 * Math.PI)) * 2 * Math.PI
         snapTurns = turning
         snapAngle = angle
@@ -269,8 +271,11 @@ Rectangle {
         else
             play("snap")
     }
+    // True from snapTo() till unsnap() or letGo(): the Snap timeline still plays a while after it's unsnapped
+    property bool snappedNow: false
     // No longer snapped: plays Snap backwards
     function unsnap() {
+        snappedNow = false
         if (timeline === "snap")
             playTo(0)
     }
@@ -346,6 +351,8 @@ Rectangle {
     readonly property real swingMax: 16
     // Degrees per (screen px per second) when held at an edge
     readonly property real swingPerSpeed: 0.018
+    // Off while it's dragged with others snapped to it (Workspace.qml); and while it's snapping, it springs back straight
+    property bool swingAllowed: true
     property real swing: 0
     property real swingSpeed: 0
     property point swingPivot
@@ -359,7 +366,7 @@ Rectangle {
             if (dt <= 0)
                 return
             let target = 0
-            if (frame.dragging) {
+            if (frame.dragging && frame.swingAllowed && !frame.snappedNow) {
                 // Its own speed on screen (not the pointer's: snapped, it stays put), smoothed over a few frames
                 const k = 1 - Math.exp(-dt / 0.06)
                 frame.swingVx += ((frame.x - frame.swingLast.x) * frame.workspaceZoom / dt - frame.swingVx) * k
