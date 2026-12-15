@@ -43,7 +43,8 @@ QtObject {
     // The ones the last press lifted
     property var lifted: []
     // Their group's title lifts too, like one more component joined above the topmost of them, once that one's top
-    // side lifts: { base: that topmost one, delay: when (ms) }, or null (Workspace.qml)
+    // side lifts: { base: that topmost one, delay: when (ms), members: the lifted ones }, or null (Workspace.qml). Only
+    // the title of a group of just those lifts.
     property var titleLift: null
 
     // The way from one component to the other it's joined to: across or up and down, whichever they're apart
@@ -95,7 +96,7 @@ QtObject {
         const base = group.reduce((a, b) => b.area.y < a.area.y || b.area.y === a.area.y && b.area.x < a.area.x ? b : a)
         const from = starts.get(base)
         const side = -Math.sin(from.angle) >= 0 ? "far" : "near"
-        titleLift = { base: base, delay: from.t + LiftKeyframes.pressSideStart(side) }
+        titleLift = { base: base, delay: from.t + LiftKeyframes.pressSideStart(side), members: group }
     }
 
     // Let go: everything the press lifted lies down again; the snapped one, from its snapped edge
@@ -117,9 +118,10 @@ QtObject {
         for (const f of others)
             f.liftRound = -1
         lifted = lifted.filter(f => f === frame)
-        // Its group's title lies down with the rest of the group; one on its own keeps its title lifted with it
+        // Its group's title lies down with the rest of the group, and its own title, once it's away from them, is
+        // lifted with it. One on its own keeps its title lifted as it was.
         if (others.length > 0)
-            titleLift = null
+            titleLift = { base: frame, delay: 0, members: [frame] }
         frame.liftParent = null
         frame.glideBy(was.x, was.y)
     }

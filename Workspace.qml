@@ -794,6 +794,7 @@ Flickable {
                     // (SnapManager.qml titleLift), keeping its gap from it as that one's edge grows out
                     property LiftTimeline lift: LiftTimeline {}
                     readonly property bool lifted: snapper.titleLift !== null && groupView.modelData.includes(snapper.titleLift.base)
+                                                   && groupView.modelData.every(f => snapper.titleLift.members.includes(f))
                     // The one it's lifted from, kept while it lies down again
                     property ComponentFrame base: null
                     onLiftedChanged: {
