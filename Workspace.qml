@@ -857,11 +857,6 @@ Flickable {
 
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
-                    // Outlined only while the dragged component would merge into it, or while it's solo (held still,
-                    // so the next drag moves just it). No border otherwise, like the prototype.
-                    border.color: "#5b5bd6"
-                    border.width: workspace.mergeTarget === frame || solo ? 3 : 0
-
                     // Pressed, dragged and let go: SnapManager lifts it, moves it and snaps it
                     onPointerPressed: (position) => snapper.pressed(frame, position)
                     onPointerReleased: snapper.released()
