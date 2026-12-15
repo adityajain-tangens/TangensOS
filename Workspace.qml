@@ -804,6 +804,14 @@ Flickable {
                             lift.letGo()
                         }
                     }
+                    // Made again while its group is lifted, as the groups are worked out again each time a component
+                    // moves (allGroups()), like every step of a drag: it's lifted already
+                    Component.onCompleted: {
+                        if (lifted) {
+                            base = snapper.titleLift.base
+                            lift.hold()
+                        }
+                    }
                     transform: [
                         Rotation {
                             origin.x: title.swingBy.x + title.swingBy.swingPivot.x - title.x

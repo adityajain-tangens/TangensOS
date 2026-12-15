@@ -48,6 +48,16 @@ QtObject {
             play("press")
         }
     }
+    // At the end of Press at once: lifted, as if it had been all along
+    function hold() {
+        later.stop()
+        animation.stop()
+        heldLook = LiftKeyframes.restLook()
+        lookDiff = {}
+        timeline = "press"
+        duration = LiftKeyframes.durationOf("press")
+        time = duration
+    }
     // Plays Let go, if it was lifted
     function letGo() {
         later.stop()
