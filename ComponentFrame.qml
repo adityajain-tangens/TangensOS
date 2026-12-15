@@ -139,8 +139,9 @@ Rectangle {
     // The prototype's card colour (style.css --card), and no border: a card is just its background
     color: "#f5f7f9"
     border.width: 0
-    // In front of the others while it, or something in it, is dragged
-    z: dragging || (content.item?.dragging ?? false) ? 1 : 0
+    // In front of the others while it, or something in it, is dragged, or while it's held still to be dragged
+    // alone (solo)
+    z: dragging || solo || (content.item?.dragging ?? false) ? 1 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
@@ -162,7 +163,8 @@ Rectangle {
     property var heldLook: LiftKeyframes.restLook()
     property var lookDiff: ({})
     // Every property now: how high its two sides are, its shadow and how its glow is changed
-    readonly property var look: LiftKeyframes.lookOf(timeline, time, heldLook, lookDiff, duration)
+    readonly property var look: settleAt < 1 ? settledLook(settleAt)
+                                             : LiftKeyframes.lookOf(timeline, time, heldLook, lookDiff, duration)
     NumberAnimation on time {
         id: timeAnimation
         running: false
@@ -176,6 +178,8 @@ Rectangle {
     // Plays a timeline from its start, carrying on from how it looks now
     function play(name) {
         let now = Object.assign({}, look)
+        settleAnimation.stop()
+        settleAt = 1
         // When which side is "near" changes (the touched one, or the snapped one), the same tilt, seen from there
         const along = Math.cos(liftTurnOf(name) - liftTurnOf(timeline))
         const middle = (now.liftNear + now.liftFar) / 2, tip = (now.liftNear - now.liftFar) / 2
@@ -197,6 +201,8 @@ Rectangle {
     function rest() {
         timeAnimation.stop()
         pressLater.stop()
+        settleAnimation.stop()
+        settleAt = 1
         heldLook = LiftKeyframes.restLook()
         lookDiff = {}
         timeline = "letGo"
@@ -204,6 +210,32 @@ Rectangle {
         time = duration
     }
     onMaximizedChanged: rest()
+    // Lying flat in its own place quickly (0.1 s, easing out), from how it looks and where it's moved to now
+    function settle() {
+        const from = Object.assign({}, look), shift = liftShift
+        rest()
+        settleFrom = from
+        settleShift = shift
+        settleAt = 0
+        settleAnimation.restart()
+    }
+    property real settleAt: 1
+    property var settleFrom: ({})
+    property point settleShift
+    NumberAnimation {
+        id: settleAnimation
+        target: frame
+        property: "settleAt"
+        to: 1
+        duration: 100
+        easing.type: Easing.OutCubic
+    }
+    function settledLook(p) {
+        const rest = LiftKeyframes.restLook(), out = {}
+        for (const key in rest)
+            out[key] = (settleFrom[key] ?? rest[key]) + (rest[key] - (settleFrom[key] ?? rest[key])) * p
+        return out
+    }
 
     // Plays Press, lifting from the side at this angle (the way from that side into it), after this long (ms)
     function press(angle, delay) {
@@ -282,7 +314,7 @@ Rectangle {
     property int liftRound: -1
     readonly property point liftShift: {
         if (liftParent === null || liftParent.liftRound !== liftRound || liftRound < 0)
-            return Qt.point(0, 0)
+            return Qt.point(settleShift.x * (1 - settleAt), settleShift.y * (1 - settleAt))
         const out = liftParent.edgeOut(liftAxis.x, liftAxis.y) + edgeOut(-liftAxis.x, -liftAxis.y)
         return Qt.point(liftParent.liftShift.x + liftAxis.x * out, liftParent.liftShift.y + liftAxis.y * out)
     }

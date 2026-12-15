@@ -96,14 +96,19 @@ QtObject {
         lifted = []
     }
 
-    // Held still, so the drag moves just it: the rest of its group lies down again, and moves no more with it
+    // Held still, so the drag moves just it: the rest of its group is quickly back flat in its own place (settle()),
+    // and moves no more with it. It keeps the gaps from no one now, gliding back from where it was moved to for them.
     function soloed(frame) {
-        for (const f of lifted)
-            if (f !== frame) {
-                f.letGo(false)
-                f.liftRound = -1
-            }
+        // All of them from where they're drawn now, before any stops keeping its gaps
+        const was = frame.liftShift
+        const others = lifted.filter(f => f !== frame)
+        for (const f of others)
+            f.settle()
+        for (const f of others)
+            f.liftRound = -1
         lifted = lifted.filter(f => f === frame)
+        frame.liftParent = null
+        frame.glideBy(was.x, was.y)
     }
 
     // Keeps the gaps from `root` out: the others in the drag move away from it as they lift (liftShift), each from
