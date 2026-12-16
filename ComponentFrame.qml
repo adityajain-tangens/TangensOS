@@ -259,9 +259,9 @@ Rectangle {
         pressLater.stop()
         snappedNow = false
         play(snapped ? "letGoSnapped" : "letGo")
-        // The one that was touched (not one lifted after it in its group), let go on its own: as each side comes down,
-        // its glow ripples out of that side: first the opposite one, then the touched one
-        if (!snapped && liftParent === null) {
+        // As each side comes down, its glow ripples out of that side: first the opposite one, then the touched one. In a
+        // group, each lifted with it does the same, its "touched" side the one facing the one it lifted after.
+        if (!snapped) {
             rippleDir = Qt.point(-Math.cos(pressAngle), -Math.sin(pressAngle))
             rippleAnimation.restart()
         }
