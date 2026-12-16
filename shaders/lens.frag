@@ -35,12 +35,13 @@ layout(std140, binding = 0) uniform buf {
     // How lit it is: its shadow, rim, glint and the light it gathers. 1: all of it. (Later it fades in as it arrives.)
     float lit;
     // How much it bends like the large sphere: 0 the small ball (a crystal ball), 1 the large sphere (a globe).
-    // For now it's 0 or 1; later it slides between them as the ball grows.
+    // It slides between them as the ball grows and shrinks.
     float big;
     // Where on the workspace the sharp pictures are, at full size: x, y, width, height. Only the part the large sphere
     // is looking at (LensItem.qml sharpArea).
     vec4 sharpRect;
-    // 1 while the sharp pictures are there to use (the large sphere is open), 0 when they aren't
+    // How much the sharp pictures are used: 0 not at all (the small ball has none), 1 fully (the large sphere). It slides
+    // between them as the ball grows and shrinks.
     float sharpOn;
     // The component under the pointer in the large sphere (LensItem.qml hoveredFrame), for its glow: where it is on the
     // workspace (x, y, width, height), its corners' radius, and its glow's colour (its group's), in workspace pixels

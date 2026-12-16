@@ -14,6 +14,57 @@ function globe(r) {
     return r < 1e-3 ? 1 : Math.asin(r) / r
 }
 
+// From 0 to 1, starting and ending softly, for `x` from 0 to 1 (held at 0 before that, and at 1 after)
+function smooth(x) {
+    x = Math.min(1, Math.max(0, x))
+    return x * x * x * (x * (x * 6 - 15) + 10)
+}
+
+// The value this share of the way from `a` to `b`
+function mix(a, b, share) {
+    return a + (b - a) * share
+}
+function mixPoints(a, b, share) {
+    return Qt.point(mix(a.x, b.x, share), mix(a.y, b.y, share))
+}
+
+// The same for sizes and zooms: even to the eye, as each equal step of the share multiplies it by the same amount
+function mixSizes(a, b, share) {
+    return Math.exp(mix(Math.log(a), Math.log(b), share))
+}
+
+// The glass grown this far: 0 the small ball, 1 the large sphere, anything between on the way from one to the other.
+// Its middle and radius, and how much it bends like the large sphere (`big`, the shader's): it's all the large sphere's
+// way once its radius is 55% of the way there, like the prototype's (lens/lens.js bigU).
+function sphereAt(grown, smallCenter, smallRadius, bigCenter, bigRadius) {
+    const radius = mixSizes(smallRadius, bigRadius, grown)
+    return {
+        center: mixPoints(smallCenter, bigCenter, grown),
+        radius: radius,
+        big: smooth((radius - smallRadius) / (bigRadius - smallRadius) / 0.55)
+    }
+}
+
+// Where the glass looks when it's grown this far (`sphere` is sphereAt()'s): the spot on the workspace at its middle, how
+// far from it its rim would reach with no bending (the shader's viewCenter and viewRadius), and how many window pixels a
+// workspace pixel takes at its middle, so it can be used as a camera. Small, it looks at smallViewCenter, reaching
+// smallViewRadius; large, through the large sphere's camera. Like the prototype's (lens/lens.js camMix(), kc): one
+// camera goes from the one to the other along with the growth, its middle moving as its zoom does; early on, while the
+// glass still bends like the small ball, it mostly still sees as the small ball does.
+function viewAt(grown, sphere, smallRadius, smallViewCenter, smallViewRadius, camera) {
+    const smallScale = smallRadius / smallViewRadius
+    const scale = mixSizes(smallScale, camera.scale, grown)
+    // How far its middle has moved: as far as the zoom has come (as far as it has grown, if both zooms are the same)
+    const zooming = camera.scale / smallScale - 1
+    const moved = Math.abs(zooming) > 1e-6 ? (scale / smallScale - 1) / zooming : grown
+    const radius = mix(smallViewRadius, sphere.radius / scale, sphere.big)
+    return {
+        center: mixPoints(smallViewCenter, mixPoints(smallViewCenter, camera.center, moved), sphere.big),
+        radius: radius,
+        scale: sphere.radius / radius
+    }
+}
+
 // The smallest rectangle holding both, like Workspace.qml unite()
 function unite(a, b) {
     const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y)
@@ -27,8 +78,7 @@ function grow(r, by) {
 
 // The rectangle this share of the way from `a` to `b`: 0 is `a`, 1 is `b`
 function between(a, b, share) {
-    const mix = (u, v) => u + (v - u) * share
-    return Qt.rect(mix(a.x, b.x), mix(a.y, b.y), mix(a.width, b.width), mix(a.height, b.height))
+    return Qt.rect(mix(a.x, b.x, share), mix(a.y, b.y, share), mix(a.width, b.width, share), mix(a.height, b.height, share))
 }
 
 // How far a point is from a rectangle: 0 inside it
