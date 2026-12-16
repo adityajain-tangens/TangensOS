@@ -5,6 +5,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <cstdlib>
 #include <limits>
 
 WorkspaceModel::WorkspaceModel(QObject *parent)
@@ -103,6 +104,14 @@ void WorkspaceModel::setName(int component, const QString &name)
     emit dataChanged(index(component), index(component), { NameRole });
 }
 
+void WorkspaceModel::setComponentGap(int componentGap)
+{
+    if (gap == componentGap)
+        return;
+    gap = componentGap;
+    emit componentGapChanged();
+}
+
 void WorkspaceModel::setGroupNames(const QVariantList &names)
 {
     if (m_groupNames == names)
@@ -134,10 +143,13 @@ void WorkspaceModel::startChange()
 // and where they are from each other
 void WorkspaceModel::moveComponents(const QList<int> &components, int dx, int dy)
 {
-    QHash<int, QRect> moved;
+    // Nothing is pushed out of their way: they snap to the others instead (SnapManager.qml), and go back if let go
+    // over them
     for (int component : components)
-        moved[component] = m_atStart.at(component).translated(dx, dy);
-    place(moved);
+        m_components[component] = m_atStart.at(component).translated(dx, dy);
+    if (!components.isEmpty())
+        emit dataChanged(index(0), index(m_components.size() - 1), { AreaRole });
+    emit boundsChanged();
 }
 
 // Moves one corner of a component by (dx, dy) from where it was when the resize started.
@@ -162,33 +174,39 @@ void WorkspaceModel::resizeComponent(int component, bool atLeft, bool atTop, int
     place({ { component, QRect(left, top, right - left, bottom - top) } });
 }
 
-// Puts some components at new rectangles: one being moved or resized, or a group being moved.
-// Any other component now too close to one of them moves to the nearest free spot. Always works from where
-// things were when the change started, so a pushed component goes back if the changed ones move away again.
+// Puts some components at new rectangles: one being resized. Any other component now too close to one of them is
+// pushed straight away from it, the shortest way out, to one gap from it; and pushes on any it now comes too close to,
+// the same way. Always works from where things were when the change started, so a pushed component goes back if the
+// resized one shrinks again.
 void WorkspaceModel::place(const QHash<int, QRect> &moved)
 {
-    // True when this rectangle is too close to any of the changed ones
-    const auto inTheWay = [&](const QRect &rect) {
-        return std::any_of(moved.begin(), moved.end(), [&](const QRect &other) { return tooClose(rect, other); });
-    };
-
-    // First everything that stays: the changed components, and every component not too close to them
     QList<QRect> result = m_atStart;
-    QList<QRect> taken;
+    QList<int> pushers;
     for (auto it = moved.begin(); it != moved.end(); ++it) {
         result[it.key()] = it.value();
-        taken.append(it.value());
-    }
-    for (int i = 0; i < result.size(); ++i) {
-        if (!moved.contains(i) && !inTheWay(result.at(i)))
-            taken.append(result.at(i));
+        pushers.append(it.key());
     }
 
-    // Then each one that is, into the nearest spot that's still free
-    for (int i = 0; i < result.size(); ++i) {
-        if (!moved.contains(i) && inTheWay(result.at(i))) {
-            result[i] = nearestFreeSpot(result.at(i), taken);
-            taken.append(result.at(i));
+    // Each one that moves pushes on the others in turn. A limit, so a crowded workspace can never push forever.
+    const qsizetype limit = result.size() * result.size() + pushers.size();
+    for (qsizetype p = 0; p < pushers.size() && p < limit; ++p) {
+        const QRect pusher = result.at(pushers.at(p));
+        for (int i = 0; i < result.size(); ++i) {
+            if (moved.contains(i) || i == pushers.at(p) || !tooClose(result.at(i), pusher))
+                continue;
+            const QRect r = result.at(i);
+            // How far it has to go right, left, down or up to be one gap away; it goes the shortest of them
+            const int right = pusher.x() + pusher.width() + gap - r.x();
+            const int left = pusher.x() - gap - (r.x() + r.width());
+            const int down = pusher.y() + pusher.height() + gap - r.y();
+            const int up = pusher.y() - gap - (r.y() + r.height());
+            const int across = right < -left ? right : left;
+            const int upDown = down < -up ? down : up;
+            if (std::abs(across) <= std::abs(upDown))
+                result[i].translate(across, 0);
+            else
+                result[i].translate(0, upDown);
+            pushers.append(i);
         }
     }
 
@@ -207,7 +225,7 @@ QRect WorkspaceModel::bounds() const
 }
 
 // True when two components overlap, or are less than the gap apart
-bool WorkspaceModel::tooClose(const QRect &a, const QRect &b)
+bool WorkspaceModel::tooClose(const QRect &a, const QRect &b) const
 {
     return a.adjusted(-gap, -gap, gap, gap).intersects(b);
 }
@@ -215,7 +233,7 @@ bool WorkspaceModel::tooClose(const QRect &a, const QRect &b)
 // The free spot of the same size that's closest to where the component is now.
 // The closest spot either is where it is, or touches the gap around other components on one or two sides.
 // So only these are tried: its own x and y, and the x and y that put it just left, right, above or below each other one.
-QRect WorkspaceModel::nearestFreeSpot(const QRect &component, const QList<QRect> &taken)
+QRect WorkspaceModel::nearestFreeSpot(const QRect &component, const QList<QRect> &taken) const
 {
     QList<int> xs { component.x() };
     QList<int> ys { component.y() };

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Window
 import QtQuick.Effects
+import "LiftKeyframes.js" as LiftKeyframes
 
 // The frame every component sits in. Drag it from anywhere to move it, or a corner to resize it.
 // What sits inside is a ComponentItem, named in the model (see WorkspaceModel.cpp). It's only shown:
@@ -65,6 +66,8 @@ Rectangle {
     readonly property bool dragging: grab.active
     // Where the pointer is in the window while it's dragged
     readonly property point dragPoint: grab.centroid.scenePosition
+    // ... and where it was pressed
+    readonly property point dragPressPoint: grab.centroid.scenePressPosition
 
     // Sent while a corner is dragged: which corner, and how far the pointer has moved on screen since it was pressed
     signal resizeStarted()
@@ -136,16 +139,335 @@ Rectangle {
     // The prototype's card colour (style.css --card), and no border: a card is just its background
     color: "#f5f7f9"
     border.width: 0
-    // In front of the others while it, or something in it, is dragged
-    z: dragging || (content.item?.dragging ?? false) ? 1 : 0
+    // In front of the others while it, or something in it, is dragged, or while it's held still to be dragged
+    // alone (solo)
+    z: dragging || solo || (content.item?.dragging ?? false) ? 1 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
     // A maximized one is moved by MaximizedViewItem's own animations instead.
-    Behavior on x { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on y { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    // Nor while it glides (glideBy()), which moves it itself.
+    Behavior on x { enabled: !frame.maximized && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on y { enabled: !frame.maximized && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     Behavior on width { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     Behavior on height { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+    // ---- How it moves as it's pressed, snapped and let go (LiftKeyframes.js; SnapManager.qml says when) ----------
+
+    // The timeline it's playing (LiftKeyframes.js anim), and how far in (ms)
+    property string timeline: "letGo"
+    // At first, at its end: lying flat
+    property real time: LiftKeyframes.durationOf("letGo")
+    property real duration: LiftKeyframes.durationOf("letGo")
+    // What it had when the timeline started, and how far that was from the timeline's start
+    property var heldLook: LiftKeyframes.restLook()
+    property var lookDiff: ({})
+    // Every property now: how high its two sides are, its shadow and how its glow is changed
+    readonly property var look: settleAt < 1 ? settledLook(settleAt)
+                                             : LiftKeyframes.lookOf(timeline, time, heldLook, lookDiff, duration)
+    NumberAnimation on time {
+        id: timeAnimation
+        running: false
+    }
+    function playTo(to) {
+        timeAnimation.stop()
+        timeAnimation.to = to
+        timeAnimation.duration = Math.abs(to - time)
+        timeAnimation.start()
+    }
+    // Plays a timeline from its start, carrying on from how it looks now
+    function play(name) {
+        let now = Object.assign({}, look)
+        settleAnimation.stop()
+        settleAt = 1
+        // When which side is "near" changes (the touched one, or the snapped one), the same tilt, seen from there
+        const along = Math.cos(liftTurnOf(name) - liftTurnOf(timeline))
+        const middle = (now.liftNear + now.liftFar) / 2, tip = (now.liftNear - now.liftFar) / 2
+        now.liftNear = middle + tip * along
+        now.liftFar = middle - tip * along
+        timeAnimation.stop()
+        const begin = LiftKeyframes.evaluate(name, 0, now)
+        const d = {}
+        for (const key in begin)
+            d[key] = now[key] - begin[key]
+        heldLook = now
+        lookDiff = d
+        timeline = name
+        duration = LiftKeyframes.durationOf(name)
+        time = 0
+        playTo(duration)
+    }
+    // Lying flat, at once
+    function rest() {
+        timeAnimation.stop()
+        pressLater.stop()
+        settleAnimation.stop()
+        settleAt = 1
+        heldLook = LiftKeyframes.restLook()
+        lookDiff = {}
+        timeline = "letGo"
+        duration = LiftKeyframes.durationOf("letGo")
+        time = duration
+    }
+    onMaximizedChanged: rest()
+    // Lying flat in its own place quickly (0.1 s, easing out), from how it looks and where it's moved to now
+    function settle() {
+        const from = Object.assign({}, look), shift = liftShift
+        rest()
+        settleFrom = from
+        settleShift = shift
+        settleAt = 0
+        settleAnimation.restart()
+    }
+    property real settleAt: 1
+    property var settleFrom: ({})
+    property point settleShift
+    NumberAnimation {
+        id: settleAnimation
+        target: frame
+        property: "settleAt"
+        to: 1
+        duration: 100
+        easing.type: Easing.OutCubic
+    }
+    function settledLook(p) {
+        const rest = LiftKeyframes.restLook(), out = {}
+        for (const key in rest)
+            out[key] = (settleFrom[key] ?? rest[key]) + (rest[key] - (settleFrom[key] ?? rest[key])) * p
+        return out
+    }
+
+    // Plays Press, lifting from the side at this angle (the way from that side into it), after this long (ms)
+    function press(angle, delay) {
+        pressLater.stop()
+        pressAngle = angle
+        if (delay > 0) {
+            pressLater.interval = delay
+            pressLater.start()
+        } else {
+            play("press")
+        }
+    }
+    Timer {
+        id: pressLater
+        onTriggered: frame.play("press")
+    }
+    // Plays Let go, or Let go snapped
+    function letGo(snapped) {
+        pressLater.stop()
+        snappedNow = false
+        play(snapped ? "letGoSnapped" : "letGo")
+    }
+    // Snapped by this edge (the way from it into it, as an angle): plays Snap. From one snapped edge to another, it
+    // turns over to the new one the short way round.
+    function snapTo(angle) {
+        const turning = timeline === "snap"
+        snappedNow = true
+        angle += Math.round((snapAngle - angle) / (2 * Math.PI)) * 2 * Math.PI
+        snapTurns = turning
+        snapAngle = angle
+        if (turning)
+            playTo(duration)
+        else
+            play("snap")
+    }
+    // True from snapTo() till unsnap() or letGo(): the Snap timeline still plays a while after it's unsnapped
+    property bool snappedNow: false
+    // No longer snapped: plays Snap backwards
+    function unsnap() {
+        snappedNow = false
+        if (timeline === "snap")
+            playTo(0)
+    }
+
+    // The way from the side it was touched on into it, as an angle, and from the snapped edge into it
+    property real pressAngle: 0
+    property real snapAngle: 0
+    property bool snapTurns: false
+    Behavior on snapAngle {
+        enabled: frame.snapTurns
+        NumberAnimation { duration: LiftKeyframes.glideDuration }
+    }
+    readonly property real edgeX: Math.cos(snapAngle)
+    readonly property real edgeY: Math.sin(snapAngle)
+
+    // Lift: the touched (or snapped) side up liftNear px and the opposite side liftFar px, seen from straight above
+    // its middle: it tips by the difference and is raised (bigger) by the average. So a side that stays down stays
+    // where it is, and the other comes up toward you. "Near" is the touched side on Press and Let go, the snapped one
+    // on Snap and Let go snapped.
+    function liftTurnOf(name) {
+        return name === "snap" || name === "letGoSnapped" ? snapAngle : pressAngle
+    }
+    readonly property real liftDirX: Math.cos(liftTurnOf(timeline))
+    readonly property real liftDirY: Math.sin(liftTurnOf(timeline))
+    readonly property real liftSpan: 2 * Math.min(width / 2 / Math.max(0.0001, Math.abs(liftDirX)),
+                                                  height / 2 / Math.max(0.0001, Math.abs(liftDirY)))
+    readonly property real liftAngle: Math.atan2(look.liftNear - look.liftFar, liftSpan) * 180 / Math.PI
+    readonly property real liftScale: 1024 / (1024 - Math.max(-900, Math.min(900, (look.liftNear + look.liftFar) / 2)))
+    // How far out its edge on this side (ex, ey: one of the four ways) is drawn while lifted, in px
+    function edgeOut(ex, ey) {
+        const h = (look.liftNear + look.liftFar) / 2 + (look.liftFar - look.liftNear) / 2 * (ex * liftDirX + ey * liftDirY)
+        const half = Math.abs(ex) * width / 2 + Math.abs(ey) * height / 2
+        return half * (1024 / (1024 - Math.max(-900, Math.min(900, h))) - 1)
+    }
+
+    // In a group, the ones lifted with it keep their gap from each other while their edges grow out as they lift:
+    // each moves away from the one it's joined to (liftParent, that way: liftAxis) by how far both their edges between
+    // them are out, and as far as that one has moved. Only while both were lifted by the same press (liftRound).
+    property ComponentFrame liftParent: null
+    property point liftAxis
+    property int liftRound: -1
+    readonly property point liftShift: {
+        if (liftParent === null || liftParent.liftRound !== liftRound || liftRound < 0)
+            return Qt.point(settleShift.x * (1 - settleAt), settleShift.y * (1 - settleAt))
+        const out = liftParent.edgeOut(liftAxis.x, liftAxis.y) + edgeOut(-liftAxis.x, -liftAxis.y)
+        return Qt.point(liftParent.liftShift.x + liftAxis.x * out, liftParent.liftShift.y + liftAxis.y * out)
+    }
+
+    // Gliding: drawn this far from its place, less and less, following Snap's Glide row (Workspace.qml adds it to
+    // x and y). glideBy() starts it from where it's drawn now, this much farther.
+    readonly property real glideX: glideFrom.x * (1 - LiftKeyframes.glideAt(glideProgress))
+    readonly property real glideY: glideFrom.y * (1 - LiftKeyframes.glideAt(glideProgress))
+    property point glideFrom
+    property real glideProgress: 1
+    function glideBy(dx, dy) {
+        if (dx === 0 && dy === 0)
+            return
+        glideFrom = Qt.point(glideX + dx, glideY + dy)
+        glideAnimation.restart()
+    }
+    NumberAnimation {
+        id: glideAnimation
+        target: frame
+        property: "glideProgress"
+        from: 0
+        to: 1
+        duration: LiftKeyframes.glideDuration
+    }
+
+    // ---- Swing: dragged, it turns round the point it's held by, trailing behind like a card pulled by a pin --------
+    // The faster it moves the more it turns, up to swingMax degrees, and springs back straight when it slows or is let
+    // go. Turned by how its middle trails the held point: held near its top and moved sideways, its bottom swings back.
+    readonly property real swingMax: 16
+    // Degrees per (screen px per second) when held at an edge
+    readonly property real swingPerSpeed: 0.018
+    // A dragged group swings as one: the one held (swingLeader, Workspace.qml sets it on each of the group) works out
+    // the turn for all of them (swingGroup), and each turns by it round the same point. While any of them is snapping,
+    // it springs back straight.
+    property ComponentFrame swingLeader: null
+    property var swingGroup: []
+    readonly property ComponentFrame swingBy: swingLeader ?? frame
+    readonly property real swingShown: swingBy.swing
+    // The held point, in its own coordinates
+    readonly property point swingOrigin: Qt.point(swingBy.x + swingBy.swingPivot.x - x, swingBy.y + swingBy.swingPivot.y - y)
+    property real swing: 0
+    property real swingSpeed: 0
+    property point swingPivot
+    property real swingVx: 0
+    property real swingVy: 0
+    property point swingLast
+    FrameAnimation {
+        running: frame.dragging || Math.abs(frame.swing) > 0.01 || Math.abs(frame.swingSpeed) > 0.01
+        onTriggered: {
+            const dt = Math.min(frameTime, 0.05)
+            if (dt <= 0)
+                return
+            let target = 0
+            const group = frame.swingGroup.length > 0 ? frame.swingGroup : [frame]
+            if (frame.dragging && !group.some(f => f.snappedNow)) {
+                // Its own speed on screen (not the pointer's: snapped, it stays put), smoothed over a few frames
+                const k = 1 - Math.exp(-dt / 0.06)
+                frame.swingVx += ((frame.x - frame.swingLast.x) * frame.workspaceZoom / dt - frame.swingVx) * k
+                frame.swingVy += ((frame.y - frame.swingLast.y) * frame.workspaceZoom / dt - frame.swingVy) * k
+                frame.swingLast = Qt.point(frame.x, frame.y)
+                // From the held point to the middle of all that's dragged, as a share of half its size
+                const left = Math.min(...group.map(f => f.x)), top = Math.min(...group.map(f => f.y))
+                const w = Math.max(...group.map(f => f.x + f.width)) - left
+                const h = Math.max(...group.map(f => f.y + f.height)) - top
+                const px = frame.x + frame.swingPivot.x - left, py = frame.y + frame.swingPivot.y - top
+                const lx = (w / 2 - px) / Math.max(1, w / 2)
+                // Held near the middle it still turns, as if held a little below it: moved right, it tips left
+                const ly = (h / 2 - py) / Math.max(1, h / 2) - 0.5
+                target = (frame.swingVx * ly - frame.swingVy * lx) * frame.swingPerSpeed
+                target = Math.max(-frame.swingMax, Math.min(frame.swingMax, target))
+            }
+            // A soft spring toward it: a little bouncy for one, settling without a bounce for a group
+            const damping = group.length > 1 ? 34 : 18
+            frame.swingSpeed += (300 * (target - frame.swing) - damping * frame.swingSpeed) * dt
+            frame.swing += frame.swingSpeed * dt
+        }
+    }
+
+    transform: [
+        Rotation {
+            origin.x: frame.swingOrigin.x
+            origin.y: frame.swingOrigin.y
+            angle: frame.swingShown
+        },
+        Rotation {
+            origin.x: frame.width / 2
+            origin.y: frame.height / 2
+            axis { x: -frame.liftDirY; y: frame.liftDirX; z: 0 }
+            angle: frame.liftAngle
+        },
+        Scale {
+            origin.x: frame.width / 2
+            origin.y: frame.height / 2
+            xScale: frame.liftScale
+            yScale: frame.liftScale
+        },
+        Translate {
+            x: frame.liftShift.x
+            y: frame.liftShift.y
+        }
+    ]
+
+    // Sent when it's pressed (not on a corner), where in it, and when it's let go
+    signal pointerPressed(point position)
+    signal pointerReleased()
+
+    // Where its shadow is drawn: the workspace's shadow layer, under every component (Workspace.qml fills it in), so
+    // no shadow covers a neighbour. Null: no shadow.
+    property Item shadowLayer: null
+
+    // Its shadow: black, under it, as the timelines say (LiftKeyframes.js shadow rows), lifted and tipped with it
+    Rectangle {
+        id: shadow
+        parent: frame.shadowLayer
+        x: frame.x
+        y: frame.y
+        width: frame.width
+        height: frame.height
+        radius: frame.radius
+        color: "black"
+        opacity: Math.max(0, Math.min(1, frame.look.shadowAlpha))
+        visible: frame.shadowLayer !== null && !frame.maximized && opacity > 0
+        transform: [
+            Rotation { origin.x: frame.swingOrigin.x; origin.y: frame.swingOrigin.y; angle: frame.swingShown },
+            Translate { x: frame.look.shadowX; y: frame.look.shadowY },
+            Rotation {
+                origin.x: shadow.width / 2
+                origin.y: shadow.height / 2
+                axis { x: -frame.liftDirY; y: frame.liftDirX; z: 0 }
+                angle: frame.liftAngle
+            },
+            Scale {
+                origin.x: shadow.width / 2
+                origin.y: shadow.height / 2
+                xScale: frame.liftScale
+                yScale: frame.liftScale
+            },
+            Translate { x: frame.liftShift.x; y: frame.liftShift.y }
+        ]
+        layer.enabled: visible
+        layer.effect: MultiEffect {
+            autoPaddingEnabled: true
+            blurEnabled: true
+            // Blurs up to 128 px; MultiEffect's own blur only goes from 0 to 1 of that
+            blurMax: 128
+            blur: Math.max(0, Math.min(1, frame.look.shadowBlur / 128))
+        }
+    }
 
     // Where its glow is drawn: the workspace's glow layer, under every component (Workspace.qml fills it in), so no
     // glow covers a neighbour. Null: no glow.
@@ -211,10 +533,14 @@ Rectangle {
         parent: frame.glowLayer
         // How far it reaches out from its edge, in workspace pixels: 30, less for a small component and more for a big
         // one (by its shorter side against 420, from 0.35 to 1.5 times), and never more than 18 pixels on screen
-        readonly property real glowReach: Math.min(18 / Math.max(0.01, frame.workspaceZoom),
+        // The timelines make it reach farther or less far (LiftKeyframes.js glowBlur: 26 is as it is)
+        readonly property real sizeReach: Math.min(18 / Math.max(0.01, frame.workspaceZoom),
                                                    30 * Math.min(1.5, Math.max(0.35, Math.min(frame.width, frame.height) / 420)))
+        readonly property real glowReach: sizeReach * Math.max(0, frame.look.glowBlur) / 26
+        // How far the timelines grow the box it glows round, on every side (LiftKeyframes.js glowSpread)
+        readonly property real spread: Math.max(0, frame.look.glowSpread)
         // Room round the component for all of it: it's gone 8 reaches out
-        readonly property real room: glowReach * 8
+        readonly property real room: glowReach * 8 + spread
         x: frame.x - room
         y: frame.y - room
         width: frame.width + room * 2
@@ -222,13 +548,43 @@ Rectangle {
         visible: frame.glowLayer !== null && !frame.maximized
         onVisibleChanged: if (visible) glowFadeIn.restart()
         Component.onCompleted: glowFadeIn.restart()
-        NumberAnimation { id: glowFadeIn; target: glow; property: "opacity"; from: 0; to: 1; duration: 400; easing.type: Easing.OutCubic }
+        property real fadeIn: 1
+        NumberAnimation { id: glowFadeIn; target: glow; property: "fadeIn"; from: 0; to: 1; duration: 400; easing.type: Easing.OutCubic }
+        // How much of it shows: fading in, and as the timelines say (LiftKeyframes.js glowAlpha)
+        opacity: fadeIn * Math.max(0, Math.min(1, frame.look.glowAlpha))
+
+        // Moved as the timelines say (glowX, glowY): on Snap and Let go snapped, X is away from the snapped side and Y
+        // along it, whichever side that is. Then tipped with the component (not while snapped), but not grown.
+        readonly property bool snapped: frame.timeline === "snap" || frame.timeline === "letGoSnapped"
+        readonly property real offsetX: snapped ? frame.edgeX : 1
+        readonly property real offsetY: snapped ? frame.edgeY : 0
+        // Glow X and Y are as far as they move a small component's glow (whose reach, for its size, is 30 * 0.35); a
+        // bigger one's reaches farther, so it moves as much farther, the same share of its glow at every size
+        readonly property real offsetScale: sizeReach / (30 * 0.35)
+        // How much it tips with the component: not while snapped (it stays a flat rectangle), easing between the two
+        property real tilt: snapped ? 0 : 1
+        Behavior on tilt { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        transform: [
+            Rotation { origin.x: glow.room + frame.swingOrigin.x; origin.y: glow.room + frame.swingOrigin.y; angle: frame.swingShown },
+            Translate {
+                x: (frame.look.glowX * glow.offsetX - frame.look.glowY * glow.offsetY) * glow.offsetScale
+                y: (frame.look.glowX * glow.offsetY + frame.look.glowY * glow.offsetX) * glow.offsetScale
+            },
+            Rotation {
+                origin.x: glow.width / 2
+                origin.y: glow.height / 2
+                axis { x: -frame.liftDirY; y: frame.liftDirX; z: 0 }
+                angle: frame.liftAngle * glow.tilt
+            },
+            // Not grown with the lift: it stays the component's own size
+            Translate { x: frame.liftShift.x; y: frame.liftShift.y }
+        ]
 
         fragmentShader: "qrc:/shaders/glow.frag.qsb"
         // Each property here reaches the shader as the value with the same name
         property size itemSize: Qt.size(width, height)
-        property size boxSize: Qt.size(frame.width, frame.height)
-        property real corner: frame.radius
+        property size boxSize: Qt.size(frame.width + spread * 2, frame.height + spread * 2)
+        property real corner: frame.radius + spread
         property real reach: glowReach
         // How strong: the prototype's at rest
         property real strength: 0.15
@@ -243,21 +599,45 @@ Rectangle {
     }
 
     // Picked up: it takes the focus. Let go: its glow stays resting until the pointer has left it (hoverBlocked).
+    // Picked up, it also starts swinging round where it's held (swing)
     onDraggingChanged: {
-        if (dragging)
+        if (dragging) {
             forceActiveFocus()
-        else
+            swingPivot = grab.centroid.pressPosition
+            swingLast = Qt.point(x, y)
+            swingVx = 0
+            swingVy = 0
+        } else {
             hoverBlocked = true
+        }
     }
 
     // Hold anywhere on the frame to drag it. Behind what's inside, so in a GridItem a press on a file drags the file.
     Item {
         anchors.fill: parent
 
+        // It doesn't move it: SnapManager.qml does, following the pointer, snapping it to the others
         DragHandler {
             id: grab
             enabled: !frame.maximized
-            target: frame
+            target: null
+        }
+
+        // Pressed and let go, wherever on it, even while it's dragged: it lifts and lies down again
+        // (SnapManager.qml). Not on a corner, which resizes it without lifting it.
+        PointHandler {
+            enabled: !frame.maximized
+            acceptedButtons: Qt.LeftButton
+            onActiveChanged: {
+                if (active) {
+                    const p = point.pressPosition
+                    const atCorner = (p.x < 10 || p.x > frame.width - 10) && (p.y < 10 || p.y > frame.height - 10)
+                    if (!atCorner)
+                        frame.pointerPressed(p)
+                } else {
+                    frame.pointerReleased()
+                }
+            }
         }
 
         // Taking the focus closes an empty "Start typing..." field (EmptySpacePromptItem).

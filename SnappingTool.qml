@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import QtQuick.Effects
 import QtQuick.Shapes
 import QtQuick.Dialogs
+import "LiftKeyframes.js" as LiftKeyframes
 
 // A tool for designing how a component moves when it's pressed, dragged, snapped to another one and let go.
 // Opens instead of Tangens when the app is started with --snapping-tool. The rectangles stand in for components.
@@ -93,7 +94,7 @@ ApplicationWindow {
             sides[first] = keys[0].v
         for (let i = 0; i < keys.length - 1 && t > keys[i].t; i++) {
             const a = keys[i], b = keys[i + 1], side = liftSideOf(a), from = sides[side]
-            sides[side] = t >= b.t ? b.v : from + (b.v - from) * ease(a.c, (t - a.t) / Math.max(0.001, b.t - a.t))
+            sides[side] = t >= b.t ? b.v : from + (b.v - from) * LiftKeyframes.lineAt(a, b, t)
         }
         return sides
     }
@@ -110,7 +111,8 @@ ApplicationWindow {
 
     // ---- The keyframes -----------------------------------------------------------------------------------------
 
-    // A keyframe: when (ms), its value, and the curve to the next one ([x1, y1, x2, y2], as in CSS's cubic-bezier()).
+    // A keyframe: when (ms), its value, and the curve to the next one ([x1, y1, x2, y2], as in CSS's cubic-bezier()),
+    // or a spring instead (s: stiffness, damping, mass and velocity, LiftKeyframes.springAt()).
     // On a Lift row, also the edge the line to the next one turns around (a, see liftSides()).
     function k(t, v, c, a) {
         let kf = { t: t, v: v, c: c ?? [0.25, 0.1, 0.25, 1] }
@@ -120,49 +122,8 @@ ApplicationWindow {
     }
     // Every timeline: its steps, and each step's rows that have keyframes. Always replaced as a whole when changed
     // (editRow()), so everything showing it updates, and undo can keep the old one.
-    property var anim: ({
-        press: { sections: [
-            { name: "Lift", color: "#2f6fde", rows: {
-                lift: [k(30, 0, [0.2, 0.8, 0.3, 1], "far"), k(160, 40, [0.4, 0, 0.2, 1], "near"), k(240, 40)],
-                shadowY: [k(30, 0), k(240, 14)],
-                shadowBlur: [k(30, 0), k(240, 26)],
-                shadowAlpha: [k(30, 0), k(240, 0.35)],
-                glowBlur: [k(0, 26)],
-                glowAlpha: [k(30, 0.9), k(240, 0)]
-            } }
-        ] },
-        snap: { sections: [
-            { name: "Side down", color: "#8a4fd6", rows: {
-                glide: [k(0, 0, [0.2, 0.8, 0.3, 1]), k(150, 1)],
-                lift: [k(0, 40, [0.2, 0.8, 0.3, 1], "far"), k(150, 0)],
-                glowX: [k(0, 0), k(150, 12)],
-                glowBlur: [k(0, 26), k(150, 30)],
-                glowSpread: [k(0, 0), k(150, 6)],
-                glowAlpha: [k(0, 0), k(150, 0.9)],
-                shadowAlpha: [k(0, 0.35), k(150, 0)]
-            } }
-        ] },
-        letGo: { sections: [
-            { name: "Lift", color: "#2f6fde", rows: {
-                lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(120, 0, [0.4, 0, 0.2, 1], "far"), k(200, 0)],
-                shadowY: [k(0, 14), k(200, 0)],
-                shadowBlur: [k(0, 26), k(200, 0)],
-                shadowAlpha: [k(0, 0.35), k(200, 0)],
-                glowBlur: [k(0, 26)],
-                glowAlpha: [k(0, 0), k(200, 0.9)]
-            } }
-        ] },
-        letGoSnapped: { sections: [
-            { name: "Side down", color: "#8a4fd6", rows: {
-                lift: [k(0, 40, [0.4, 0, 0.2, 1], "near"), k(180, 0)],
-                shadowAlpha: [k(0, 0)],
-                glowX: [k(150, 12, [0.4, 0, 0.2, 1]), k(450, 0)],
-                glowBlur: [k(150, 30), k(450, 26)],
-                glowSpread: [k(150, 6), k(450, 0)],
-                glowAlpha: [k(0, 0.9)]
-            } }
-        ] }
-    })
+    // Starts as the app has it (LiftKeyframes.js); "Save to app" writes it back there (saveToApp()).
+    property var anim: JSON.parse(JSON.stringify(LiftKeyframes.anim))
 
     // Changes the keyframes of one row through fn, which gets a copy of them and gives back the new ones
     function editRow(timelineName, sectionIndex, key, fn) {
@@ -203,7 +164,7 @@ ApplicationWindow {
         for (let i = 0; i < keys.length - 1; i++) {
             const a = keys[i], b = keys[i + 1]
             if (t < b.t)
-                return a.v + (b.v - a.v) * ease(a.c, (t - a.t) / Math.max(0.001, b.t - a.t))
+                return a.v + (b.v - a.v) * LiftKeyframes.lineAt(a, b, t)
         }
         return keys[keys.length - 1].v
     }
@@ -283,9 +244,9 @@ ApplicationWindow {
     // ---- Other settings ----------------------------------------------------------------------------------------
 
     property real timelineLength: 500
-    property real snapDistance: 30      // px from the other card's edge (or corner) where it snaps
-    property real snapRelease: 60       // px it has to be dragged away to let go again
-    property real snapGap: 0            // px between the two cards when snapped
+    property real snapDistance: LiftKeyframes.snapDistance      // px from the other card's edge (or corner) where it snaps
+    property real snapRelease: LiftKeyframes.snapRelease        // px it has to be dragged away to let go again
+    property real snapGap: LiftKeyframes.snapGap                // px between the two cards when snapped
     property string glowColor: "#ffffff"
     property bool slowMotion: false
     readonly property real slow: slowMotion ? 8 : 1
@@ -425,6 +386,23 @@ ApplicationWindow {
             return keys
         })
     }
+    // The selected line: a spring (these values), or its curve again (null)
+    function setSelectedSpring(spring) {
+        const s = selection
+        remember()
+        editRow(s.timeline, s.section, s.key, keys => {
+            if (spring)
+                keys[s.index].s = spring
+            else
+                delete keys[s.index].s
+            return keys
+        })
+    }
+    function setSelectedSpringValue(name, v) {
+        const spring = Object.assign({}, selectedKey.s)
+        spring[name] = v
+        setSelectedSpring(spring)
+    }
     function setSelectedAnchor(a) {
         const s = selection
         remember()
@@ -441,6 +419,26 @@ ApplicationWindow {
             return keys
         })
         selection = null
+    }
+
+    // ---- Saving to the app ----------------------------------------------------------------------------------------
+
+    // Writes the keyframes, the snap distance, the snap release and the gap into LiftKeyframes.js, between its snapping-tool
+    // lines, for the app to use once it's rebuilt. One row of keyframes per line. Gives back an error, or "".
+    function saveToApp() {
+        const timelines = timelineNames.map(name => {
+            const sections = anim[name].sections.map(section => {
+                const rows = Object.keys(section.rows).map(key =>
+                    "            " + JSON.stringify(key) + ": " + JSON.stringify(section.rows[key]))
+                return "        { \"name\": " + JSON.stringify(section.name) + ", \"color\": " + JSON.stringify(section.color)
+                    + ", \"rows\": {\n" + rows.join(",\n") + "\n        } }"
+            })
+            return "    " + JSON.stringify(name) + ": { \"sections\": [\n" + sections.join(",\n") + "\n    ] }"
+        })
+        const lines = "const snapDistance = " + snapDistance + "\nconst snapRelease = " + snapRelease
+            + "\nconst snapGap = " + snapGap
+            + "\nconst anim = {\n" + timelines.join(",\n") + "\n}"
+        return GlassToolFile.save("LiftKeyframes.js", lines, "snapping-tool")
     }
 
     // ---- Scrubbing and snapping --------------------------------------------------------------------------------
@@ -1095,13 +1093,8 @@ ApplicationWindow {
         readonly property real liftScale: 1024 / (1024 - Math.max(-900, Math.min(900, (look.liftNear + look.liftFar) / 2)))
 
         opacity: Math.max(0, Math.min(1, look.alpha))
+        // The lift's tip is on the face (and the glow tips on its own), so the glow can stay flat while snapped
         transform: [
-            Rotation {
-                origin.x: card.width / 2
-                origin.y: card.height / 2
-                axis { x: -card.liftDirY; y: card.liftDirX; z: 0 }
-                angle: card.liftAngle
-            },
             Scale {
                 origin.x: card.width / 2
                 origin.y: card.height / 2
@@ -1139,6 +1132,7 @@ ApplicationWindow {
 
         // The glow, behind the card
         Rectangle {
+            id: cardGlow
             readonly property real spread: Math.max(0, card.look.glowSpread)
             anchors.fill: parent
             anchors.margins: -spread
@@ -1146,14 +1140,32 @@ ApplicationWindow {
             color: tool.glowColor
             opacity: Math.max(0, Math.min(1, card.look.glowAlpha))
             visible: opacity > 0
-            transform: Translate {
-                // On Snap and Let go snapped, X is away from the snapped side and Y along it, whichever side that is
-                readonly property bool snapped: card.timeline === "snap" || card.timeline === "letGoSnapped"
-                readonly property real dx: snapped ? card.edgeX : 1
-                readonly property real dy: snapped ? card.edgeY : 0
-                x: card.look.glowX * dx - card.look.glowY * dy
-                y: card.look.glowX * dy + card.look.glowY * dx
-            }
+            // On Snap and Let go snapped, X is away from the snapped side and Y along it, whichever side that is
+            readonly property bool snapped: card.timeline === "snap" || card.timeline === "letGoSnapped"
+            readonly property real dx: snapped ? card.edgeX : 1
+            readonly property real dy: snapped ? card.edgeY : 0
+            // How much it tips with the card: not while snapped (it stays a flat rectangle), easing between the two
+            property real tilt: snapped ? 0 : 1
+            Behavior on tilt { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+            transform: [
+                Translate {
+                    x: card.look.glowX * cardGlow.dx - card.look.glowY * cardGlow.dy
+                    y: card.look.glowX * cardGlow.dy + card.look.glowY * cardGlow.dx
+                },
+                Rotation {
+                    origin.x: cardGlow.width / 2
+                    origin.y: cardGlow.height / 2
+                    axis { x: -card.liftDirY; y: card.liftDirX; z: 0 }
+                    angle: card.liftAngle * cardGlow.tilt
+                },
+                // Not grown with the lift (the card's Scale undoes this): it stays the card's own size
+                Scale {
+                    origin.x: cardGlow.width / 2
+                    origin.y: cardGlow.height / 2
+                    xScale: 1 / card.liftScale
+                    yScale: 1 / card.liftScale
+                }
+            ]
             layer.enabled: true
             layer.effect: MultiEffect {
                 autoPaddingEnabled: true
@@ -1164,31 +1176,40 @@ ApplicationWindow {
             }
         }
 
-        Rectangle {
-            id: face
+        Item {
             anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0; color: "#ffffff" }
-                GradientStop { position: 1; color: "#dfe6ee" }
+            transform: Rotation {
+                origin.x: card.width / 2
+                origin.y: card.height / 2
+                axis { x: -card.liftDirY; y: card.liftDirX; z: 0 }
+                angle: card.liftAngle
             }
-            Text {
-                anchors.centerIn: parent
-                text: "Component"
-                font.pixelSize: 28
-                font.weight: Font.DemiBold
-                color: "#5a6470"
-            }
+            Rectangle {
+                id: face
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "#ffffff" }
+                    GradientStop { position: 1; color: "#dfe6ee" }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    text: "Component"
+                    font.pixelSize: 28
+                    font.weight: Font.DemiBold
+                    color: "#5a6470"
+                }
 
-            layer.enabled: true
-            layer.effect: MultiEffect {
-                shadowEnabled: true
-                autoPaddingEnabled: true
-                shadowColor: "black"
-                shadowOpacity: Math.max(0, Math.min(1, card.look.shadowAlpha))
-                blurMax: 128
-                shadowBlur: Math.max(0, Math.min(1, card.look.shadowBlur / 128))
-                shadowHorizontalOffset: card.look.shadowX
-                shadowVerticalOffset: card.look.shadowY
+                layer.enabled: true
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    autoPaddingEnabled: true
+                    shadowColor: "black"
+                    shadowOpacity: Math.max(0, Math.min(1, card.look.shadowAlpha))
+                    blurMax: 128
+                    shadowBlur: Math.max(0, Math.min(1, card.look.shadowBlur / 128))
+                    shadowHorizontalOffset: card.look.shadowX
+                    shadowVerticalOffset: card.look.shadowY
+                }
             }
         }
 
@@ -1478,6 +1499,22 @@ ApplicationWindow {
                             onClicked: GlassToolFile.copy(JSON.stringify(tool.snapshot(), null, 2))
                         }
                     }
+                    // Writes the keyframes, the snap distances and the gap into the app (LiftKeyframes.js). Not the
+                    // glow colour: the app has its own.
+                    Button {
+                        text: "Save to app"
+                        onClicked: {
+                            const error = tool.saveToApp()
+                            saveStatus.text = error || "Saved to LiftKeyframes.js. Rebuild to see it in Tangens."
+                        }
+                    }
+                    Label {
+                        id: saveStatus
+                        visible: text !== ""
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: "#8a929c"
+                    }
                     Button {
                         text: "Add component"
                         onClicked: cards.append({})
@@ -1541,16 +1578,67 @@ ApplicationWindow {
                             text: "Delete keyframe"
                             onClicked: tool.deleteSelectedKey()
                         }
-                        // The line after a keyframe: its curve
+                        // The line after a keyframe: its curve, or a spring
                         Label {
                             visible: inspector.isSegment
                             text: inspector.isSegment
                                 ? Math.round(tool.selectedKey.t) + " → " + Math.round(tool.selectedKeys[inspector.s.index + 1].t) + " ms   "
-                                  + tool.selectedKey.c.map(value => value.toFixed(2)).join(", ")
+                                  + (inspector.spring ? "spring" : tool.selectedKey.c.map(value => value.toFixed(2)).join(", "))
                                 : ""
                         }
-                        CurveGraph {
+                        readonly property var spring: isSegment && tool.selectedKey.s ? tool.selectedKey.s : null
+                        RowLayout {
                             visible: inspector.isSegment
+                            Label { text: "Type" }
+                            ComboBox {
+                                Layout.fillWidth: true
+                                model: ["Curve", "Spring"]
+                                currentIndex: inspector.spring ? 1 : 0
+                                onActivated: index => {
+                                    if ((index === 1) !== (inspector.spring !== null))
+                                        tool.setSelectedSpring(index === 1 ? Object.assign({}, LiftKeyframes.defaultSpring) : null)
+                                }
+                            }
+                        }
+                        // A spring: how it moves. It runs in real time from the keyframe, and is at the next keyframe's
+                        // value from that keyframe on, settled or not.
+                        Repeater {
+                            model: inspector.spring ? [
+                                { name: "stiffness", label: "Stiffness", hint: "pull toward the end" },
+                                { name: "damping", label: "Damping", hint: "less: more bounce" },
+                                { name: "mass", label: "Mass", hint: "more: slower, more bounce" },
+                                { name: "velocity", label: "Initial velocity", hint: "the whole way per second" }
+                            ] : []
+                            delegate: RowLayout {
+                                required property var modelData
+                                Label { text: modelData.label; Layout.preferredWidth: 100 }
+                                TextField {
+                                    Layout.preferredWidth: 70
+                                    text: inspector.spring ? String(+(inspector.spring[modelData.name] ?? 0).toFixed(3)) : ""
+                                    validator: DoubleValidator {}
+                                    onEditingFinished: {
+                                        const v = parseFloat(text)
+                                        if (!isNaN(v) && inspector.spring && v !== inspector.spring[modelData.name])
+                                            tool.setSelectedSpringValue(modelData.name, v)
+                                    }
+                                }
+                                Label { text: modelData.hint; color: "#8a929c" }
+                            }
+                        }
+                        Label {
+                            visible: inspector.spring !== null
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            readonly property int settles: inspector.spring ? LiftKeyframes.springSettles(inspector.spring) : 0
+                            readonly property int lineLength: inspector.isSegment
+                                ? Math.round(tool.selectedKeys[inspector.s.index + 1].t - tool.selectedKey.t) : 0
+                            color: settles > lineLength ? "#c0392b" : "#8a929c"
+                            text: "Settles in " + settles + " ms" + (settles > lineLength
+                                ? ": the line is " + lineLength + " ms, so it jumps to the end there. Move the next keyframe later."
+                                : ".")
+                        }
+                        CurveGraph {
+                            visible: inspector.isSegment && inspector.spring === null
                             Layout.fillWidth: true
                             Layout.preferredHeight: width * 0.8
                             curve: tool.selectedKey ? tool.selectedKey.c : [0, 0, 1, 1]

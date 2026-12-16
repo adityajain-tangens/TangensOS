@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import "LiftKeyframes.js" as LiftKeyframes
 
 // The app's only window. It always fills the whole screen.
 ApplicationWindow {
@@ -12,6 +13,8 @@ ApplicationWindow {
     // The components on the workspace and where they sit on it (WorkspaceModel.cpp)
     WorkspaceModel {
         id: componentList
+        // The gap the snapping tool keeps between components (LiftKeyframes.js)
+        componentGap: LiftKeyframes.snapGap
     }
 
     Workspace {

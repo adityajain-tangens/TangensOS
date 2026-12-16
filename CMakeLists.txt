@@ -61,6 +61,9 @@ qt_add_qml_module(appTangens
         GlassContent.qml
         GlassTool.qml
         SnappingTool.qml
+        SnapManager.qml
+        LiftTimeline.qml
+        LiftKeyframes.js
         ExpandedNavigationContainerItem.qml
         LensItem.qml
         LensMath.js
