@@ -265,9 +265,16 @@ Rectangle {
             rippleDir = Qt.point(-Math.cos(pressAngle), -Math.sin(pressAngle))
             rippleAnimation.restart()
         }
+        // Let go snapped, its snapped side is down already: only the opposite one comes down, and its glow ripples out
+        // of that one, away from the one it's snapped to
+        if (snapped) {
+            rippleDir = Qt.point(Math.cos(snapAngle), Math.sin(snapAngle))
+            snappedRippleAnimation.restart()
+        }
     }
     // The ripples' progress (glow.frag ripple, rippleFar): 0 leaving the touched side (or the opposite one), 1 gone;
-    // and the way the touched side's goes, out of that side (the opposite one's goes the other way)
+    // and the way the touched side's goes, out of that side (the opposite one's goes the other way). Let go snapped,
+    // ripple is the one out of the side opposite the snapped one, and rippleDir its way.
     property real ripple: 1
     property real rippleFar: 1
     property point rippleDir
@@ -284,8 +291,15 @@ Rectangle {
             NumberAnimation { target: frame; property: "ripple"; from: 0; to: 1; duration: 750; easing.type: Easing.OutCubic }
         }
     }
+    SequentialAnimation {
+        id: snappedRippleAnimation
+        // Until Let go snapped has put the opposite side down: the end of its first Lift line
+        PauseAnimation { duration: LiftKeyframes.anim.letGoSnapped.sections[0].rows.lift[1].t }
+        NumberAnimation { target: frame; property: "ripple"; from: 0; to: 1; duration: 750; easing.type: Easing.OutCubic }
+    }
     function stopRipple() {
         rippleAnimation.stop()
+        snappedRippleAnimation.stop()
         ripple = 1
         rippleFar = 1
     }
