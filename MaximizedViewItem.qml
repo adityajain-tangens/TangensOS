@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Shapes
+import QtQuick.Effects
 
 // Shows components big and usable, in front of the workspace and OverlayView.
 // show() moves a component's frame itself in here, out of the workspace, and grows it from where it was.
@@ -11,7 +12,7 @@ import QtQuick.Shapes
 // The other components are shown small around them (MaximizedComponentsViewItem). Tapping one of those shows
 // it here too. They're laid out in rows of two, the last one in the middle when there's an odd number,
 // placed like on the workspace: higher ones in higher rows, left ones on the left,
-// as big as fits in 80% of the window's width and 90% of its height, each keeping its shape.
+// as big as fits in nearly the whole window (MaximizedSize.qml area()), each keeping its shape (two side by side: halves).
 // Their corners resize them, like on the workspace. Above each, at the right, a glass X button
 // shrinks them back, like clicking outside them (it doesn't delete anything).
 // Clicking outside them shrinks them all back to their places and hands them back to the workspace, while the
@@ -46,24 +47,46 @@ Item {
     readonly property real closeSpace: MaximizedSize.closeSpace
 
     // Where each shown component sits once grown, in the same order as frames: in rows of two, the last one
-    // in the middle when there's an odd number. All rows are as tall as each other, as tall as fits the share of
-    // the window's width and height set in MaximizedSize.qml, with 20 pixels between them, counting the space for the
-    // X button above each one (closeSpace). Each keeps its shape: everything in a component is shrunk as one
-    // (ComponentFrame), so it only grows, nothing in it is laid out again.
-    readonly property list<rect> layout: {
+    // in the middle when there's an odd number, in the middle of where maximized components go (MaximizedSize.qml
+    // area()). All rows are as tall as each other, as tall as fits there, with 20 pixels between them, counting the
+    // space for the X button above each one (closeSpace). Each keeps its shape: everything in a component is shrunk as
+    // one (ComponentFrame), so it only grows, nothing in it is laid out again.
+    // Two, side by side, are the exception, like the prototype's (split.js halves()): they share that space in two
+    // halves, 12 pixels apart (MaximizedSize.qml splitGap), edge to edge, each as tall as there is room for. Each takes its half's shape (what's in it is laid
+    // out again for it), except a picture, which keeps its shape: as big as fits in its half, in its middle.
+    // While room is made for one more (roomSide), its empty slot is in it too, on that side (slotAspects, slotKeeps);
+    // each shown one's slot is then slotOf() its place in frames.
+    readonly property list<rect> layout: layoutOf(slotAspects, slotKeeps)
+    // The same, for components of these shapes; `keeps` says, for each, whether it keeps its shape side by side (a
+    // picture)
+    function layoutOf(aspects, keeps) {
         const gap = 20
+        const place = MaximizedSize.area(width, height)
+        if (aspects.length === 2) {
+            const split = MaximizedSize.splitGap
+            const halfWidth = (place.width - split) / 2, halfHeight = place.height - closeSpace
+            const top = place.y + closeSpace
+            return aspects.map((aspect, i) => {
+                const x = place.x + i * (halfWidth + split)
+                if (!(keeps?.[i] ?? false))
+                    return Qt.rect(Math.round(x), Math.round(top), Math.round(halfWidth), Math.round(halfHeight))
+                // A picture: as big as fits, keeping its shape, in the middle of its half
+                const w = Math.min(halfWidth, halfHeight * aspect), h = w / aspect
+                return Qt.rect(Math.round(x + (halfWidth - w) / 2), Math.round(top + (halfHeight - h) / 2), Math.round(w), Math.round(h))
+            })
+        }
         const rows = []
         for (let i = 0; i < aspects.length; i += 2)
             rows.push(aspects.slice(i, i + 2))
         const sum = (row) => row.reduce((a, b) => a + b, 0)
-        let rowHeight = (height * MaximizedSize.heightShare - gap * (rows.length - 1)) / rows.length - closeSpace
+        let rowHeight = (place.height - gap * (rows.length - 1)) / rows.length - closeSpace
         for (const row of rows)
-            rowHeight = Math.min(rowHeight, (width * MaximizedSize.widthShare - gap * (row.length - 1)) / sum(row))
-        const top = (height - (closeSpace + rowHeight) * rows.length - gap * (rows.length - 1)) / 2
+            rowHeight = Math.min(rowHeight, (place.width - gap * (row.length - 1)) / sum(row))
+        const top = place.y + (place.height - (closeSpace + rowHeight) * rows.length - gap * (rows.length - 1)) / 2
         const rects = []
         rows.forEach((row, r) => {
             const rowWidth = rowHeight * sum(row) + gap * (row.length - 1)
-            let x = (width - rowWidth) / 2
+            let x = place.x + (place.width - rowWidth) / 2
             for (const aspect of row) {
                 // On whole pixels, so what's inside isn't drawn between them and blurred
                 rects.push(Qt.rect(Math.round(x), Math.round(top + r * (closeSpace + rowHeight + gap) + closeSpace),
@@ -74,11 +97,172 @@ Item {
         return rects
     }
 
+    // Room for one more beside the one shown, while one is carried out of the lens over this view, like the prototype's
+    // (renderer.js sideAt(), setPreview()): over the left half of where maximized components go (MaximizedSize.qml:
+    // nearly the whole window, area()), room on the left; over the right half, on the right; elsewhere (the margins round
+    // them, or the lens itself), none. The one shown glides over to make it, and back when there's none.
+    // Only with one shown, while it's not growing, shrinking or switching.
+    // Which side the room is on: 0 left, 1 right, -1 none
+    property int roomSide: -1
+    // The shape (width divided by height) of the one it's for
+    property real roomAspect: 1
+    // ... and whether it keeps its shape side by side (a picture: ComponentFrame isPicture)
+    property bool roomKeeps: false
+    // The shapes of the slots: the shown ones', with the room's on its side; and whether each keeps its shape
+    readonly property list<real> slotAspects: {
+        const all = Array.from(aspects)
+        if (roomSide >= 0)
+            all.splice(roomSide, 0, roomAspect)
+        return all
+    }
+    readonly property var slotKeeps: {
+        const all = frames.map(f => f.isPicture)
+        if (roomSide >= 0)
+            all.splice(roomSide, 0, roomKeeps)
+        return all
+    }
+    // The slot of the shown one at this place in frames: after the room, one further along
+    function slotOf(i) {
+        return roomSide >= 0 && i >= roomSide ? i + 1 : i
+    }
+    // Where each shown one goes, in the same order as frames
+    function frameSlots() {
+        return frames.map((frame, i) => layout[slotOf(i)])
+    }
+    // Each shown one follows its slot from now on, so they follow the window's size
+    function followLayout() {
+        frames.forEach((frame, i) => {
+            frame.x = Qt.binding(() => view.layout[view.slotOf(i)].x)
+            frame.y = Qt.binding(() => view.layout[view.slotOf(i)].y)
+            frame.width = Qt.binding(() => view.layout[view.slotOf(i)].width)
+            frame.height = Qt.binding(() => view.layout[view.slotOf(i)].height)
+        })
+    }
+    // The lens (LensItem.qml) says one is carried (`frame`), the pointer at `point` in this view; or that none is, or
+    // it's over the lens (null): room is made, moved over or taken away to match
+    function previewDrop(frame, point) {
+        let side = -1
+        if (frame !== null && frames.length === 1 && arrived && !shrinking && !switching) {
+            const place = MaximizedSize.area(width, height)
+            if (point.x >= place.x && point.x <= place.x + place.width && point.y >= place.y && point.y <= place.y + place.height)
+                side = point.x < place.x + place.width / 2 ? 0 : 1
+        }
+        if (side === roomSide)
+            return
+        // Where each shown one is now, before the slots change. (Setting each to where it already is doesn't stop it
+        // following its slot: it would jump to its new one as soon as they change.)
+        const starts = frames.map(f => Qt.rect(f.x, f.y, f.width, f.height))
+        if (side >= 0) {
+            roomAspect = frame.aspect
+            roomKeeps = frame.isPicture
+            roomFrame = frame
+        }
+        roomSide = side
+        // Each put back where it was (no longer following its slot), to glide from there to its new one
+        frames.forEach((shown, i) => {
+            shown.x = starts[i].x
+            shown.y = starts[i].y
+            shown.width = starts[i].width
+            shown.height = starts[i].height
+        })
+        // A slide: each laid out once, for the slot it's going to, and only stretched on the way (ComponentFrame
+        // heldLayout)
+        const slots = frameSlots()
+        glideTo(slots, true)
+        frames.forEach((shown, i) => shown.heldLayout = shown.layoutFor(slots[i].width, slots[i].height))
+    }
+    // The one room is made for (its name and colour, on its placeholder)
+    property ComponentFrame roomFrame: null
+    // The lens says the one it carried was let go, its picture at `from` in this view: with room made for it, it's
+    // shown there, beside the one shown, growing from its picture into the room (show()), and this says so (true);
+    // with none, nothing happens (false)
+    function dropInRoom(frame, from) {
+        if (roomSide < 0 || frame !== roomFrame)
+            return false
+        show(frame, from, roomSide)
+        return true
+    }
+
+    // Where room is made, a placeholder for the one it's for, like the prototype's (style.css .split-ph,
+    // renderer.js phFrame()): a see-through panel, a soft white wash with round corners, a faint shadow under it and a
+    // faint glow round it in that one's group colour, its name in the middle. One for each side: it fades in on its
+    // side as room is made there (about a quarter of a second, the prototype's 260 ms), and out where it was as the
+    // room goes. It fills its slot, but never reaches past the one shown, which is gliding aside (or back): so it grows
+    // in from the edge as that one makes room, and narrows as it takes the room back, like the prototype's.
+    Repeater {
+        model: 2
+        Item {
+            id: placeholder
+            required property int index
+            // Its slot: while room is made on its side, where it is (it follows the window's size); after, where it was
+            readonly property bool here: view.roomSide === index
+            readonly property rect target: here && index < view.layout.length ? view.layout[index] : Qt.rect(0, 0, 0, 0)
+            property rect slot
+            onTargetChanged: if (here) slot = target
+            // Left or right of it, the one shown, 12 pixels apart (MaximizedSize.qml splitGap)
+            readonly property Item shown: view.frames.length > 0 ? view.frames[0] : null
+            readonly property real fromX: index === 1 && shown !== null
+                ? Math.max(slot.x, shown.x + shown.width + MaximizedSize.splitGap) : slot.x
+            readonly property real toX: index === 0 && shown !== null
+                ? Math.min(slot.x + slot.width, shown.x - MaximizedSize.splitGap) : slot.x + slot.width
+            x: fromX
+            y: slot.y
+            width: Math.max(0, toX - fromX)
+            height: slot.height
+            opacity: here ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+            visible: opacity > 0.001 && width >= 1 && view.roomFrame !== null
+            // Its colour: the group's glow, or for a group with no colour, a soft grey-blue (the prototype's)
+            readonly property color tint: {
+                const c = view.roomFrame !== null ? view.roomFrame.glowColor : "white"
+                return Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 30 / 255 ? Qt.rgba(120 / 255, 130 / 255, 150 / 255, 1) : c
+            }
+
+            // The faint shadow under it, and the faint glow round it
+            RectangularShadow {
+                anchors.fill: parent
+                offset.y: 12
+                blur: 36
+                radius: 24
+                color: Qt.rgba(10 / 255, 20 / 255, 40 / 255, 0.08)
+            }
+            RectangularShadow {
+                anchors.fill: parent
+                blur: 30
+                radius: 24
+                color: Qt.alpha(placeholder.tint, 0.18)
+            }
+            // The see-through panel: a soft white wash, stronger at the top and bottom
+            Rectangle {
+                anchors.fill: parent
+                radius: 24
+                gradient: Gradient {
+                    GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.34) }
+                    GradientStop { position: 0.55; color: Qt.rgba(1, 1, 1, 0.16) }
+                    GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0.24) }
+                }
+            }
+            // Its name, in the workspace's title colour, once it's wide enough for it (from 90 pixels, all of it at 230)
+            Text {
+                anchors.centerIn: parent
+                width: Math.min(parent.width * 0.8, implicitWidth)
+                text: view.roomFrame !== null ? view.workspace.componentTitle(view.roomFrame) : ""
+                elide: Text.ElideRight
+                color: "#5b5bd6"
+                font.pixelSize: 19
+                font.bold: true
+                opacity: Math.min(1, Math.max(0, (placeholder.width - 90) / 140))
+            }
+        }
+    }
+
     // Shows this component here too, growing from `from` in this item's coordinates:
     // its thumbnail, or where it's drawn on the workspace when not given
-    function show(component, from) {
-        if (shrinking)
+    // Put beside one shown, `side` says where: 0 on its left, 1 on its right; not given, by their places on the workspace.
+    function show(component, from, side) {
+        if (shrinking || switching)
             return
+        roomSide = -1
         from = from ?? workspace.areaIn(component, view)
         component.maximized = true
         component.parent = view
@@ -86,14 +270,21 @@ Item {
         component.y = from.y
         component.width = from.width
         component.height = from.height
-        // Placed like on the workspace: the higher ones in the higher rows, and in each row, left to right
-        const middle = (f) => Qt.point(f.area.x + f.area.width / 2, f.area.y + f.area.height / 2)
-        const byHeight = frames.concat([component]).sort((a, b) => middle(a).y - middle(b).y)
-        const ordered = []
-        for (let i = 0; i < byHeight.length; i += 2)
-            ordered.push(...byHeight.slice(i, i + 2).sort((a, b) => middle(a).x - middle(b).x))
-        // Each keeps the shape it has now: the ones already shown even if resized, the new one its shape on the workspace
-        aspects = ordered.map(f => f.aspect)
+        // Placed on the side given; or like on the workspace: the higher ones in the higher rows, and in each row, left
+        // to right
+        let ordered = []
+        if (side === 0 || side === 1) {
+            ordered = side === 0 ? [component].concat(Array.from(frames)) : Array.from(frames).concat([component])
+        } else {
+            const middle = (f) => Qt.point(f.area.x + f.area.width / 2, f.area.y + f.area.height / 2)
+            const byHeight = frames.concat([component]).sort((a, b) => middle(a).y - middle(b).y)
+            for (let i = 0; i < byHeight.length; i += 2)
+                ordered.push(...byHeight.slice(i, i + 2).sort((a, b) => middle(a).x - middle(b).x))
+        }
+        // Each keeps the shape it has: the ones already shown the one they were given (even if resized here, and not
+        // the shape of a half they may be in now), the new one its shape on the workspace
+        const known = new Map(Array.from(frames).map((f, i) => [f, aspects[i]]))
+        aspects = ordered.map(f => known.get(f) ?? f.aspect)
         frames = ordered
         // The first one: the workspace flies in with it, its place there ending up exactly where it's shown here
         if (frames.length === 1) {
@@ -103,7 +294,7 @@ Item {
             workspace.fitRect(component.area, to.width / component.area.width,
                               Qt.point(to.x + to.width / 2, to.y + to.height / 2))
         }
-        glideTo(layout)
+        glideTo(frameSlots())
     }
 
     // Gives a shown component this shape (width divided by height), here and back on the workspace. An item asks for the
@@ -115,12 +306,13 @@ Item {
         aspects = changed
         if (!resizedFrames.includes(frame))
             resizedFrames.push(frame)
-        glideTo(layout)
+        glideTo(frameSlots())
     }
 
     function hide() {
-        if (frames.length === 0 || shrinking)
+        if (frames.length === 0 || shrinking || switching)
             return
+        roomSide = -1
         shrinking = true
         arrived = false
         for (const frame of resizedFrames)
@@ -133,13 +325,126 @@ Item {
         glideTo(frames.map(f => drawn(f.area)))
     }
 
+    // Goes over to this component (from the lens, LensItem.qml), instead of the ones shown, like the prototype's
+    // (renderer.js switchTo(), goTile()): as if the camera flew across the workspace to it. The workspace flies so its
+    // place there ends up where it's shown maximized (on its own), and every shown component, it included, stays on
+    // its place on the workspace all the way (switchPlace()): everything moves as one picture. The one you were on
+    // slides away with its place; this one, lifted onto this view where it's drawn now (at the zoom the one you were
+    // on is shown at), slides in with its place and grows or shrinks with the zoom to its maximized size. The
+    // prototype's flight: 1.05 seconds, starting slowly, speeding up, settling (config.js CAMERA).
+    // At the end, the ones you were on are back on the workspace, and it's the one shown. Going back out (hide())
+    // still goes back to where the workspace was before the first one was shown.
+    signal switched()
+    property bool switching: false
+    // The ones going back to the workspace at the end of it
+    property list<ComponentFrame> leaving
+    // How far each shown one is from its place on the workspace at the start (x, y, width, height), in the same order
+    // as frames. None for this one, nor for one shown on its own that wasn't resized; for the others (resized, or
+    // side by side), it's taken up gradually as it flies, so nothing jumps.
+    property var switchOffsets: []
+    property real switchProgress: 0
+    readonly property list<real> flightCurve: [0.55, 0, 0.3, 1]
+    readonly property int flightDuration: 1050
+    function switchTo(component) {
+        if (shrinking || switching || frames.length === 0 || frames.includes(component))
+            return
+        glide.stop()
+        roomSide = -1
+        switching = true
+        // Resized ones take their new shape on the workspace first, as when going back out
+        for (const frame of resizedFrames)
+            workspace.reshape(frame, frame.aspect)
+        resizedFrames = []
+        leaving = Array.from(frames)
+        // Where it'll be shown, on its own, and how big each of its workspace pixels will be there (its corners)
+        const to = layoutOf([component.aspect])[0]
+        component.grownScale = Math.sqrt(to.width * to.height / Math.max(1, component.area.width * component.area.height))
+        // Lifted onto this view, where it's drawn now
+        const from = workspace.areaIn(component, view)
+        component.maximized = true
+        component.parent = view
+        component.x = from.x
+        component.y = from.y
+        component.width = from.width
+        component.height = from.height
+        frames = leaving.concat([component])
+        switchOffsets = frames.map(frame => {
+            const place = workspace.areaIn(frame, view)
+            return [frame.x - place.x, frame.y - place.y, frame.width - place.width, frame.height - place.height]
+        })
+        switchProgress = 0
+        workspace.fitRect(component.area, to.width / component.area.width, Qt.point(to.x + to.width / 2, to.y + to.height / 2),
+                          flightDuration, flightCurve)
+        flight.restart()
+    }
+    // Puts each shown one on its place on the workspace as it's drawn now, less what's left of how far it was from it
+    function switchPlace() {
+        if (!switching)
+            return
+        const left = 1 - switchProgress
+        frames.forEach((frame, i) => {
+            const place = workspace.areaIn(frame, view), off = switchOffsets[i]
+            frame.x = place.x + off[0] * left
+            frame.y = place.y + off[1] * left
+            frame.width = place.width + off[2] * left
+            frame.height = place.height + off[3] * left
+        })
+    }
+    onSwitchProgressChanged: switchPlace()
+    // Each time the workspace moves under them in the flight
+    Connections {
+        target: view.workspace
+        enabled: view.switching
+        function onContentXChanged() { view.switchPlace() }
+        function onContentYChanged() { view.switchPlace() }
+        function onZoomChanged() { view.switchPlace() }
+    }
+    NumberAnimation {
+        id: flight
+        target: view
+        property: "switchProgress"
+        from: 0
+        to: 1
+        duration: view.flightDuration
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: view.flightCurve.concat([1, 1])
+        onFinished: {
+            view.switchPlace()
+            // The ones you were on: back on the workspace
+            for (const frame of view.leaving)
+                view.workspace.takeBack(frame)
+            const shown = view.frames.filter(f => !view.leaving.includes(f))
+            view.leaving = []
+            view.frames = shown
+            view.aspects = shown.map(f => f.aspect)
+            view.switching = false
+            // Follow the window's size from now on, as when grown
+            view.followLayout()
+            view.switched()
+        }
+    }
+
     // Moves and sizes each shown component to the rectangle at the same place in `rects`,
-    // animated, from wherever it is now
+    // animated, from wherever it is now. Growing or shrinking back: in 0.3 seconds, as long as the workspace's flight with
+    // them. A slide (`slide`: from one place among them to another, as when room is made beside one): like the
+    // prototype's (config.js STAGE MOVE, EASE), 0.42 seconds, quick then a long soft landing; their tabs stay on them.
     property list<rect> glideStarts
     property list<rect> glideEnds
     property real glided: 0
-    function glideTo(rects) {
+    property bool sliding: false
+    function glideTo(rects, slide) {
         glide.stop()
+        // Any layout held for a slide before is let go (a slide holds them again, right after this)
+        for (const frame of frames)
+            frame.heldLayout = Qt.size(0, 0)
+        sliding = slide === true
+        glide.duration = sliding ? 420 : 300
+        if (sliding) {
+            glide.easing.type = Easing.BezierSpline
+            glide.easing.bezierCurve = [0.22, 0.8, 0.24, 1, 1, 1]
+        } else {
+            glide.easing.type = Easing.OutCubic
+        }
         glideStarts = frames.map(f => Qt.rect(f.x, f.y, f.width, f.height))
         glideEnds = rects
         // Growing (not shrinking back): how many screen pixels each workspace pixel of each one will take once it's
@@ -165,11 +470,16 @@ Item {
         property: "glided"
         from: 0
         to: 1
-        // As long as the workspace's glide (Workspace.qml fitGlide), and eased the same way, so they move as one
+        // How long, and how it eases: set by glideTo() each time (growing or shrinking back: as long as the workspace's
+        // flight, Workspace.qml fitGlide, eased the same way, so they move as one; a slide: the prototype's)
         duration: 300
         easing.type: Easing.OutCubic
 
         onFinished: {
+            // Laid out for where they are now, as always
+            for (const frame of view.frames)
+                frame.heldLayout = Qt.size(0, 0)
+            view.sliding = false
             if (view.shrinking) {
                 // Back in their places: the workspace has them again
                 for (const frame of view.frames)
@@ -180,12 +490,7 @@ Item {
             } else {
                 view.arrived = true
                 // Grown: follow the window's size from now on
-                view.frames.forEach((frame, i) => {
-                    frame.x = Qt.binding(() => view.layout[i].x)
-                    frame.y = Qt.binding(() => view.layout[i].y)
-                    frame.width = Qt.binding(() => view.layout[i].width)
-                    frame.height = Qt.binding(() => view.layout[i].height)
-                })
+                view.followLayout()
             }
         }
     }
@@ -345,7 +650,8 @@ Item {
             height: modelData.height + view.closeSpace
             topSpace: view.closeSpace
             barColor: modelData.tabColor
-            opacity: !glide.running && !view.shrinking ? 1 : 0
+            // Hidden while they grow or shrink back; it stays on it while it slides (view.sliding)
+            opacity: (!glide.running || view.sliding) && !view.shrinking ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 150 } }
             visible: opacity > 0
 
@@ -571,11 +877,12 @@ Item {
             // Where it was when the current resize started
             property rect resizeStart
 
-            // The X button: above its top right corner, 10 pixels clear of it. Shown once they've grown.
+            // The X button: above its top right corner, 10 pixels clear of it. Shown once they've grown, and on it while
+            // it slides.
             GlassButton {
                 x: watcher.modelData.x + watcher.modelData.width - width
                 y: watcher.modelData.y - view.closeSpace
-                opacity: !glide.running && !view.shrinking ? 1 : 0
+                opacity: (!glide.running || view.sliding) && !view.shrinking ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
                 visible: opacity > 0
                 onClicked: view.hide()

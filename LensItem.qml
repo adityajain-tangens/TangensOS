@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import "LensMath.js" as LensMath
 
 // The lens: a small glass ball at the bottom left of the window, like the prototype's (its lens/ folder).
@@ -18,9 +19,13 @@ Item {
     // The workspace it shows
     required property Workspace workspace
 
-    // True while the pointer is on the glass, or it's being dragged or pinched: then it's the large sphere (for now at
-    // once, without growing). A drag that slips past its edge doesn't close it.
-    readonly property bool open: hover.hovered || panDrag.active || pinch.active
+    // True while the pointer is on the glass, or it's being dragged or pinched, or a component is carried out of it
+    // (until its picture is back in it): then it's the large sphere (for now at once, without growing). A drag that slips
+    // past its edge doesn't close it.
+    readonly property bool open: hover.hovered && !hushed || panDrag.active || pinch.active || carried !== null
+    // True after a click on a component in it: it closes, and stays closed until the pointer has left it, so it doesn't
+    // open again right there, like the prototype's (lens.js hush)
+    property bool hushed: false
     // Each time it opens, it looks at your group again. Closed, nothing in it is hovered.
     onOpenChanged: {
         if (open)
@@ -49,18 +54,137 @@ Item {
     // spring that doesn't overshoot, lens.js hl)
     property real hoveredGlow: hoveredFrame !== null ? 1 : 0
     Behavior on hoveredGlow { NumberAnimation { duration: 350; easing.type: Easing.OutQuad } }
-    // Looks at what's under the pointer (pointerAt), through the sphere's bend (LensMath.toWorkspace())
+    // The component at this point in the window, in the large sphere, or null: through its bend
+    // (LensMath.toWorkspace()). The maximized ones count, in their places. Off the sphere, nothing; and where the small
+    // ball is, nothing: that spot is always the button back out to the workspace, like the prototype's (its button),
+    // open or not, so a click there never goes to a component.
+    function frameAt(windowPoint) {
+        if (Math.hypot(windowPoint.x - bigCenter.x, windowPoint.y - bigCenter.y) >= bigRadius
+                || Math.hypot(windowPoint.x - smallCenter.x, windowPoint.y - smallCenter.y) < smallRadius)
+            return null
+        const p = LensMath.toWorkspace(windowPoint, bigCenter, bigRadius, { center: camCenter, scale: camScale })
+        const all = workspace.frames().concat(Array.from(maximizedView.frames))
+        return all.find(f => p.x >= f.area.x && p.x < f.area.x + f.area.width
+                             && p.y >= f.area.y && p.y < f.area.y + f.area.height) ?? null
+    }
+    // Looks at what's under the pointer (pointerAt): hovered while the pointer is on it, it's open, and what's seen isn't
+    // being dragged or pinched, nor a component carried
     function lookUnderPointer() {
-        if (!hover.hovered || !open || panDrag.active || pinch.active
-                || Math.hypot(pointerAt.x - bigCenter.x, pointerAt.y - bigCenter.y) >= bigRadius) {
-            hoverFrame(null)
+        hoverFrame(hover.hovered && open && !panDrag.active && !pinch.active ? frameAt(pointerAt) : null)
+    }
+
+    // A component carried out of the large sphere, like the prototype's (lens/lens-drag.js): pressed on and dragged, a
+    // picture of it lifts out from where it's seen there and follows the pointer, held where it was pressed, its place in
+    // the sphere greyed meanwhile (what's seen doesn't move: it's taken, not carried along). Let go, the picture goes
+    // back into its place. (Dropping it beside the one you're on comes next.) Not the maximized ones: pressed on one of
+    // them, a drag moves what's seen, as on the glass itself.
+    // The one carried, or null
+    property ComponentFrame carried: null
+    // Where it was seen in the sphere when it was picked up, in the window (pickUp()). What's seen doesn't move while it's
+    // carried, so that's also where its picture goes back to.
+    property rect carriedSeen
+    // The picture's size in the hand, and the spot on it the pointer holds (where it was pressed, on it)
+    property size carriedSize
+    property point carriedHold
+    // Where the pointer is, in the window, while it's carried
+    property point carriedAt
+    // How far its picture has lifted out: 0 where it was seen, 1 in the hand
+    property real carriedLift: 0
+    // True while its picture goes back into its place, let go
+    property bool puttingBack: false
+    // Its place in the sphere greyed (shaders/lens.frag): the one picked up last, fading in as it lifts out, and out once
+    // its picture is back. A fifth of a second, like the prototype's (a spring, lens.js dm).
+    property ComponentFrame greyedFrame: null
+    property bool greyed: false
+    property real carriedGrey: greyed ? 1 : 0
+    Behavior on carriedGrey { NumberAnimation { duration: 200; easing.type: Easing.OutQuad } }
+    // Where its picture is, in the window: from where it was seen to in the hand at the pointer, as it lifts out
+    readonly property rect pictureRect: {
+        const hand = Qt.rect(carriedAt.x - carriedHold.x, carriedAt.y - carriedHold.y, carriedSize.width, carriedSize.height)
+        const s = carriedSeen, k = carriedLift
+        return Qt.rect(s.x + (hand.x - s.x) * k, s.y + (hand.y - s.y) * k,
+                       s.width + (hand.width - s.width) * k, s.height + (hand.height - s.height) * k)
+    }
+
+    // Picks this component up, pressed at `pressAt` in the window, the pointer now at `pointer`
+    function pickUp(frame, pressAt, pointer) {
+        const a = frame.area
+        // Where on it it was pressed: this share of the way across, and down
+        const p = LensMath.toWorkspace(pressAt, bigCenter, bigRadius, { center: camCenter, scale: camScale })
+        const across = Math.min(1, Math.max(0, (p.x - a.x) / a.width))
+        const down = Math.min(1, Math.max(0, (p.y - a.y) / a.height))
+        // How many window pixels each of its workspace pixels takes there: the camera's scale, less as the globe gathers
+        // what's farther from the middle (LensMath.globe()). So it's seen this big, with that spot under the press.
+        const fromMiddle = Math.min(1, Math.hypot(pressAt.x - bigCenter.x, pressAt.y - bigCenter.y) / bigRadius)
+        const k = camScale / LensMath.globe(fromMiddle)
+        const seenWidth = a.width * k, seenHeight = a.height * k
+        carriedSeen = Qt.rect(pressAt.x - across * seenWidth, pressAt.y - down * seenHeight, seenWidth, seenHeight)
+        // In the hand, flat: about 220 pixels on its longer side, keeping its shape, but at most 1.6 times and at least
+        // half the size it was seen at (the prototype's)
+        const hand = Math.min(1.6, Math.max(0.5, 220 / Math.max(1, seenWidth, seenHeight)))
+        carriedSize = Qt.size(seenWidth * hand, seenHeight * hand)
+        carriedHold = Qt.point(across * carriedSize.width, down * carriedSize.height)
+        carriedAt = pointer
+        carriedOutside = false
+        carried = frame
+        greyedFrame = frame
+        greyed = true
+        puttingBack = false
+        // Lifting out: from where it was seen, in about a fifth of a second (the prototype's 220 ms, its ease)
+        liftEase.stop()
+        liftEase.from = 0
+        liftEase.to = 1
+        liftEase.duration = 220
+        liftEase.start()
+    }
+    // Let go: where room was made for it beside the one shown (MaximizedViewItem dropInRoom()), it's shown there, growing
+    // from its picture, and the sphere closes until the pointer has left it, like the prototype's; anywhere else, it's put
+    // back (putBack())
+    function letGo() {
+        const at = mapToItem(maximizedView, pictureRect.x, pictureRect.y)
+        if (!maximizedView.dropInRoom(carried, Qt.rect(at.x, at.y, pictureRect.width, pictureRect.height))) {
+            putBack()
             return
         }
-        const p = LensMath.toWorkspace(pointerAt, bigCenter, bigRadius, { center: camCenter, scale: camScale })
-        const all = workspace.frames().concat(Array.from(maximizedView.frames))
-        const under = all.find(f => p.x >= f.area.x && p.x < f.area.x + f.area.width
-                                    && p.y >= f.area.y && p.y < f.area.y + f.area.height)
-        hoverFrame(under ?? null)
+        // It's shown now: its picture is gone at once, its place in the sphere no longer greyed. Closed until the pointer
+        // has left it, if it's still on it (dropped out of it, it already has). A new picture of the workspace, which it
+        // has left.
+        liftEase.stop()
+        carried = null
+        carriedOutside = false
+        greyed = false
+        hushed = hover.hovered
+        lookUnderPointer()
+        capture.scheduleUpdate()
+    }
+    // Its picture goes back into its place, fading out, in about a quarter of a second (the prototype's 260 ms), and any
+    // room made for it beside the one shown is taken away
+    function putBack() {
+        maximizedView.previewDrop(null, Qt.point(0, 0))
+        carriedOutside = false
+        puttingBack = true
+        liftEase.stop()
+        liftEase.from = carriedLift
+        liftEase.to = 0
+        liftEase.duration = 260
+        liftEase.start()
+    }
+    NumberAnimation {
+        id: liftEase
+        target: lens
+        property: "carriedLift"
+        // The prototype's ease (config.js EASE): quick, then a long soft landing
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [0.22, 0.8, 0.24, 1, 1, 1]
+        onFinished: {
+            if (!lens.puttingBack)
+                return
+            // Back in its place: what's under the pointer is hovered again
+            lens.carried = null
+            lens.greyed = false
+            lens.puttingBack = false
+            lens.lookUnderPointer()
+        }
     }
     // What's seen moved under the pointer (a glide, two fingers on the trackpad): what's under it may be another one
     onCamCenterChanged: lookUnderPointer()
@@ -75,9 +199,21 @@ Item {
     // window tall, past the window's left and bottom edges
     readonly property point bigCenter: Qt.point(smallCenter.x + smallRadius, smallCenter.y - smallRadius)
     readonly property real bigRadius: Math.max(smallRadius * 2, bigCenter.y - height * 0.25)
-    // The glass as it is now: small, or the large sphere while the pointer is on it
-    readonly property real radius: open ? bigRadius : smallRadius
-    readonly property point center: open ? bigCenter : smallCenter
+    // While a component carried out of it is outside it, it's smaller, so what's behind it is easy to reach, like the
+    // prototype's (lens.js setBig()): half as big (never smaller than the small ball), still seeing the same, only
+    // smaller. Its middle is as far back toward the small ball's as its size is (as on the prototype's way from small to
+    // large, measured as a logarithm), so it stays in its corner. Back over it, or let go to go back, it's whole again.
+    // For now at once, without growing or shrinking.
+    property bool carriedOutside: false
+    readonly property bool halfOpen: carried !== null && carriedOutside && !puttingBack
+    readonly property real halfRadius: Math.max(smallRadius * 1.01, bigRadius / 2)
+    readonly property real halfWay: Math.log(halfRadius / smallRadius) / Math.log(bigRadius / smallRadius)
+    readonly property point halfCenter: Qt.point(smallCenter.x + (bigCenter.x - smallCenter.x) * halfWay,
+                                                 smallCenter.y + (bigCenter.y - smallCenter.y) * halfWay)
+    // The glass as it is now: small, the large sphere while the pointer is on it, or half as big while a component carried
+    // out of it is outside it
+    readonly property real radius: !open ? smallRadius : halfOpen ? halfRadius : bigRadius
+    readonly property point center: !open ? smallCenter : halfOpen ? halfCenter : bigCenter
     // Room kept around it on every side for the shadow the glass will cast
     readonly property real shadowRoom: 44
     // Where the ball is in the window. The edge thumbnails (MaximizedComponentsViewItem) stay hidden while the
@@ -87,8 +223,13 @@ Item {
     // True while it's shown: once the first one has grown, and while there's still one maximized (deleting the last
     // one with its X button leaves none)
     readonly property bool shown: maximizedView.arrived && maximizedView.frames.length > 0
-    // Each time it comes, a new picture of the workspace
+    // Each time it comes, a new picture of the workspace; and after going over to another component, as the one you
+    // were on is back on the workspace and the new one has left it
     onShownChanged: if (shown) capture.scheduleUpdate()
+    Connections {
+        target: lens.maximizedView
+        function onSwitched() { capture.scheduleUpdate() }
+    }
 
     // The part of the workspace it takes a picture of, at full size: the area around all its components, with some
     // background past them on every side
@@ -260,6 +401,11 @@ Item {
                 : lens.glowedFrame.maximized ? lens.glowedFrame.workspaceRadius : lens.glowedFrame.radius
             property color hoveredColor: lens.glowedFrame !== null ? lens.glowedFrame.glowColor : "white"
             property real hoveredGlow: lens.glowedFrame !== null ? lens.hoveredGlow : 0
+            // The one carried out of it (greyedFrame), for its place to be greyed: where it is on the workspace, its
+            // corners there, and how grey
+            property rect carriedRect: lens.greyedFrame !== null ? lens.greyedFrame.area : Qt.rect(0, 0, 0, 0)
+            property real carriedCorner: lens.greyedFrame !== null ? lens.greyedFrame.radius : 0
+            property real carriedGrey: lens.greyedFrame !== null ? lens.carriedGrey : 0
             // Where the glass looks, on the workspace at full size: the spot at its middle, and how far from it its rim
             // would reach with no bending. The bend enlarges the middle of that and gathers what's farther out toward the
             // rim. Small: all the components; large: through its camera.
@@ -284,17 +430,34 @@ Item {
                 lens.pointerAt = orb.mapToItem(lens, point.position.x, point.position.y)
                 lens.lookUnderPointer()
             }
-            onHoveredChanged: lens.lookUnderPointer()
+            onHoveredChanged: {
+                // Left it: it may open again
+                if (!hovered)
+                    lens.hushed = false
+                lens.lookUnderPointer()
+            }
         }
 
         // Takes the press, so the click doesn't also land behind it on the maximized view's outside area.
         // A drag takes over from it (panDrag), so a drag isn't a click.
+        // Open, a click on a component goes over to it (MaximizedViewItem switchTo()); on one already shown, it only
+        // closes. A click on the glass itself, or on the small ball, goes back out to the workspace, to where it was.
         TapHandler {
             gesturePolicy: TapHandler.ReleaseWithinBounds
-            onTapped: lens.maximizedView.hide()
+            onTapped: {
+                const clicked = lens.open ? lens.hoveredFrame : null
+                if (clicked === null) {
+                    lens.maximizedView.hide()
+                    return
+                }
+                lens.hushed = true
+                if (!lens.maximizedView.frames.includes(clicked))
+                    lens.maximizedView.switchTo(clicked)
+            }
         }
 
-        // Open, dragging moves what's seen with the pointer
+        // Open, dragging moves what's seen with the pointer; or, started on a component (not a maximized one), carries it
+        // (pickUp()), and let go, puts it back (putBack())
         DragHandler {
             id: panDrag
             target: null
@@ -303,10 +466,31 @@ Item {
             // Dragging: nothing hovered; let go: what's under the pointer again
             onActiveChanged: {
                 last = Qt.point(0, 0)
+                if (active) {
+                    // On what it was pressed, not where the pointer has got to since
+                    const pressAt = lens.mapFromItem(null, centroid.scenePressPosition.x, centroid.scenePressPosition.y)
+                    const pressed = lens.frameAt(pressAt)
+                    if (pressed !== null && !lens.maximizedView.frames.includes(pressed))
+                        lens.pickUp(pressed, pressAt, lens.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y))
+                } else if (lens.carried !== null && !lens.puttingBack) {
+                    lens.letGo()
+                }
                 lens.lookUnderPointer()
             }
+            onCentroidChanged: {
+                if (!active || lens.carried === null || lens.puttingBack)
+                    return
+                lens.carriedAt = lens.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
+                // Out of the sphere, the maximized view makes room beside the one shown, on the side the pointer is
+                // over (MaximizedViewItem previewDrop()); back over the sphere, none
+                // Over it as it is now (whole, or half as big while the carried one is outside it)
+                const overSphere = Math.hypot(lens.carriedAt.x - lens.center.x, lens.carriedAt.y - lens.center.y) < lens.radius
+                lens.carriedOutside = !overSphere
+                lens.maximizedView.previewDrop(overSphere ? null : lens.carried,
+                                               lens.mapToItem(lens.maximizedView, lens.carriedAt.x, lens.carriedAt.y))
+            }
             onActiveTranslationChanged: {
-                if (!active)
+                if (!active || lens.carried !== null)
                     return
                 lens.panBy(activeTranslation.x - last.x, activeTranslation.y - last.y)
                 last = Qt.point(activeTranslation.x, activeTranslation.y)
@@ -351,6 +535,59 @@ Item {
                 else if (wheel.angleDelta.y !== 0 && !glide.running)
                     lens.step(wheel.angleDelta.y > 0, mapToItem(lens, wheel.x, wheel.y))
             }
+        }
+    }
+
+    // The picture of the one carried out of the large sphere (carried), above it, so it can go anywhere in the window. Flat
+    // from the start: it lifts out from where the component was seen, faint (60%), to in the hand, all of it; and fades
+    // out going back. Like the prototype's (style.css .lens-drag): its corners, a soft shadow below it, a thin edge and a
+    // faint glow in its group's colour. A live picture of the component on the workspace (ComponentSnapshotItem).
+    Item {
+        id: carriedPicture
+        visible: lens.carried !== null
+        x: lens.pictureRect.x
+        y: lens.pictureRect.y
+        width: lens.pictureRect.width
+        height: lens.pictureRect.height
+        opacity: lens.puttingBack ? lens.carriedLift : 0.6 + 0.4 * lens.carriedLift
+        // Its corners: the component's own, shrunk with it to the picture's size
+        readonly property real corner: lens.carried !== null ? lens.carried.radius * width / Math.max(1, lens.carried.width) : 0
+        // Its group's glow colour
+        readonly property color tint: lens.carried !== null ? lens.carried.glowColor : "white"
+
+        // The shadow: wide and soft well below it, and close and tight just below it
+        RectangularShadow {
+            anchors.fill: parent
+            offset.y: 14
+            blur: 34
+            radius: carriedPicture.corner
+            color: Qt.rgba(10 / 255, 20 / 255, 40 / 255, 0.24)
+        }
+        RectangularShadow {
+            anchors.fill: parent
+            offset.y: 2
+            blur: 6
+            radius: carriedPicture.corner
+            color: Qt.rgba(10 / 255, 20 / 255, 40 / 255, 0.14)
+        }
+        // The faint glow round it, in its group's colour
+        RectangularShadow {
+            anchors.fill: parent
+            blur: 26
+            radius: carriedPicture.corner
+            color: Qt.alpha(carriedPicture.tint, 0.4)
+        }
+        ComponentSnapshotItem {
+            anchors.fill: parent
+            component: lens.carried
+        }
+        // The thin edge in its group's colour
+        Rectangle {
+            anchors.fill: parent
+            color: "transparent"
+            radius: carriedPicture.corner
+            border.width: 1.5
+            border.color: Qt.alpha(carriedPicture.tint, 0.45)
         }
     }
 
