@@ -149,20 +149,27 @@ Item {
         }
         if (side === roomSide)
             return
-        // Each shown one stays exactly where it is (no longer following its slot), then glides to its new one
-        for (const shown of frames) {
-            shown.x = shown.x
-            shown.y = shown.y
-            shown.width = shown.width
-            shown.height = shown.height
-        }
+        // Where each shown one is now, before the slots change. (Setting each to where it already is doesn't stop it
+        // following its slot: it would jump to its new one as soon as they change.)
+        const starts = frames.map(f => Qt.rect(f.x, f.y, f.width, f.height))
         if (side >= 0) {
             roomAspect = frame.aspect
             roomKeeps = frame.isPicture
             roomFrame = frame
         }
         roomSide = side
-        glideTo(frameSlots())
+        // Each put back where it was (no longer following its slot), to glide from there to its new one
+        frames.forEach((shown, i) => {
+            shown.x = starts[i].x
+            shown.y = starts[i].y
+            shown.width = starts[i].width
+            shown.height = starts[i].height
+        })
+        // A slide: each laid out once, for the slot it's going to, and only stretched on the way (ComponentFrame
+        // heldLayout)
+        const slots = frameSlots()
+        glideTo(slots, true)
+        frames.forEach((shown, i) => shown.heldLayout = shown.layoutFor(slots[i].width, slots[i].height))
     }
     // The one room is made for (its name and colour, on its placeholder)
     property ComponentFrame roomFrame: null
@@ -418,12 +425,26 @@ Item {
     }
 
     // Moves and sizes each shown component to the rectangle at the same place in `rects`,
-    // animated, from wherever it is now
+    // animated, from wherever it is now. Growing or shrinking back: in 0.3 seconds, as long as the workspace's flight with
+    // them. A slide (`slide`: from one place among them to another, as when room is made beside one): like the
+    // prototype's (config.js STAGE MOVE, EASE), 0.42 seconds, quick then a long soft landing; their tabs stay on them.
     property list<rect> glideStarts
     property list<rect> glideEnds
     property real glided: 0
-    function glideTo(rects) {
+    property bool sliding: false
+    function glideTo(rects, slide) {
         glide.stop()
+        // Any layout held for a slide before is let go (a slide holds them again, right after this)
+        for (const frame of frames)
+            frame.heldLayout = Qt.size(0, 0)
+        sliding = slide === true
+        glide.duration = sliding ? 420 : 300
+        if (sliding) {
+            glide.easing.type = Easing.BezierSpline
+            glide.easing.bezierCurve = [0.22, 0.8, 0.24, 1, 1, 1]
+        } else {
+            glide.easing.type = Easing.OutCubic
+        }
         glideStarts = frames.map(f => Qt.rect(f.x, f.y, f.width, f.height))
         glideEnds = rects
         // Growing (not shrinking back): how many screen pixels each workspace pixel of each one will take once it's
@@ -449,11 +470,16 @@ Item {
         property: "glided"
         from: 0
         to: 1
-        // As long as the workspace's glide (Workspace.qml fitGlide), and eased the same way, so they move as one
+        // How long, and how it eases: set by glideTo() each time (growing or shrinking back: as long as the workspace's
+        // flight, Workspace.qml fitGlide, eased the same way, so they move as one; a slide: the prototype's)
         duration: 300
         easing.type: Easing.OutCubic
 
         onFinished: {
+            // Laid out for where they are now, as always
+            for (const frame of view.frames)
+                frame.heldLayout = Qt.size(0, 0)
+            view.sliding = false
             if (view.shrinking) {
                 // Back in their places: the workspace has them again
                 for (const frame of view.frames)
@@ -520,7 +546,8 @@ Item {
             height: modelData.height + view.closeSpace
             topSpace: view.closeSpace
             barColor: modelData.tabColor
-            opacity: !glide.running && !view.shrinking ? 1 : 0
+            // Hidden while they grow or shrink back; it stays on it while it slides (view.sliding)
+            opacity: (!glide.running || view.sliding) && !view.shrinking ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 150 } }
             visible: opacity > 0
 
@@ -636,11 +663,12 @@ Item {
             // Where it was when the current resize started
             property rect resizeStart
 
-            // The X button: above its top right corner, 10 pixels clear of it. Shown once they've grown.
+            // The X button: above its top right corner, 10 pixels clear of it. Shown once they've grown, and on it while
+            // it slides.
             GlassButton {
                 x: watcher.modelData.x + watcher.modelData.width - width
                 y: watcher.modelData.y - view.closeSpace
-                opacity: !glide.running && !view.shrinking ? 1 : 0
+                opacity: (!glide.running || view.sliding) && !view.shrinking ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
                 visible: opacity > 0
                 onClicked: view.hide()

@@ -90,13 +90,25 @@ Rectangle {
     signal scrolled(var scroll)
 
     // The size it's laid out at: the size it has when maximized on its own, not counting the tab above it
-    // (MaximizedSize.qml). Before it's in a window, its own size.
-    readonly property real layoutWidth: Window.width > 0
-        ? Math.max(1, Math.round(MaximizedSize.single(Window.width, Window.height, width / Math.max(1, height)).width))
-        : Math.max(1, width)
-    readonly property real layoutHeight: Math.max(1, Math.round(layoutWidth * height / Math.max(1, width)))
-    // How much it's shrunk to fit: 1 when it's shown at the size it's laid out at
+    // (MaximizedSize.qml). Before it's in a window, its own size. While its layout is held (heldLayout), that one.
+    readonly property real layoutWidth: layoutHeld ? heldLayout.width : layoutFor(width, height).width
+    readonly property real layoutHeight: layoutHeld ? heldLayout.height : layoutFor(width, height).height
+    // The size it's laid out at when it's shown at this size
+    function layoutFor(shownWidth, shownHeight) {
+        const w = Window.width > 0
+            ? Math.max(1, Math.round(MaximizedSize.single(Window.width, Window.height, shownWidth / Math.max(1, shownHeight)).width))
+            : Math.max(1, shownWidth)
+        return Qt.size(w, Math.max(1, Math.round(w * shownHeight / Math.max(1, shownWidth))))
+    }
+    // While it slides over to another place among the maximized ones (MaximizedViewItem), the size it's laid out at is
+    // held at the one it'll have there: what's in it is laid out once, for where it's going, and only stretched to the
+    // size it's shown at on the way, not laid out again at every step. Empty (0 × 0): not held.
+    property size heldLayout: Qt.size(0, 0)
+    readonly property bool layoutHeld: heldLayout.width > 0 && heldLayout.height > 0
+    // How much it's shrunk to fit, across: 1 when it's shown at the size it's laid out at
     readonly property real shrink: Math.max(0.01, width / layoutWidth)
+    // ... and down: the same, except while its layout is held, when what's in it may be stretched a little
+    readonly property real shrinkDown: Math.max(0.01, height / layoutHeight)
     // Its shape: width divided by height. Everything in it keeps it, as it's shrunk as one.
     readonly property real aspect: width / Math.max(1, height)
 
@@ -670,13 +682,13 @@ Rectangle {
         }
 
         // Everything in it but its corners, laid out at layoutWidth × layoutHeight and shrunk as one to fill it,
-        // from the top left corner. Clicks, typing and scrolling reach the right spot through the shrinking.
+        // from the top left corner (stretched a little, while its layout is held). Clicks, typing and scrolling reach the
+        // right spot through the shrinking.
         Item {
             id: inside
             width: frame.layoutWidth
             height: frame.layoutHeight
-            scale: frame.shrink
-            transformOrigin: Item.TopLeft
+            transform: Scale { xScale: frame.shrink; yScale: frame.shrinkDown }
 
             // What's inside: loads the file the model names, like TextFieldItem.qml
             Loader {
