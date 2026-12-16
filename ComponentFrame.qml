@@ -780,6 +780,7 @@ Rectangle {
                     if ("shaped" in item) item.shaped.connect(frame.reshapeWanted)
                     if ("screenAreaWanted" in item) item.screenAreaWanted.connect(frame.areaFor)
                     if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized)
+                    if ("maximized" in item) item.maximized = Qt.binding(() => frame.maximized)
                     if ("shrink" in item) item.shrink = Qt.binding(() => frame.shrink)
                     if ("contentShown" in item) item.contentShown.connect(tabColorLater.restart)
                     tabColorLater.restart()

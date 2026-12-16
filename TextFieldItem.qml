@@ -9,6 +9,12 @@ Item {
 
     // Where the text is typed, for buttons kept outside it
     readonly property TextArea editor: area
+    // True while it's maximized (ComponentFrame): its text then has less space around it
+    property bool maximized: false
+    // The space between the text and its edges: left and right, top and bottom
+    readonly property real sidePadding: maximized ? 16 : 50
+    readonly property real endPadding: maximized ? 14 : 50
+
     // The colour behind the text. Our checkboxes cover Qt's own with it.
     property color backgroundColor: "white"
 
@@ -45,6 +51,13 @@ Item {
             persistentSelection: true
             wrapMode: TextEdit.Wrap
             placeholderText: "Type here…"
+            // Space between the text and the component's edges, less when maximized. Inside the scrolling, so the text
+            // scrolls through it.
+            // Each side: the macOS style sets them itself, which would win over `padding`.
+            leftPadding: textField.sidePadding
+            rightPadding: textField.sidePadding
+            topPadding: textField.endPadding
+            bottomPadding: textField.endPadding
 
             // Counts up whenever the text or its layout changes, so the checkboxes below move with it
             property int revision: 0
