@@ -236,7 +236,8 @@ Item {
         property bool underline: false
         property bool checked: false
         signal clicked()
-        width: 28
+        // Narrower than NavigationIcon, so they sit close together
+        width: 20
         opacity: formatTap.pressed ? 0.5 : 1
 
         Rectangle {
@@ -271,7 +272,39 @@ Item {
         hoverEnabled: false
         focusPolicy: Qt.NoFocus
         background: null
+        // No padding above and below, so letters like g and y aren't cut off at the bottom: without its background
+        // the style pads 5 pixels each side, leaving less than the text's height (its text is clipped to its box)
+        topPadding: 0
+        bottomPadding: 0
+        // Room on the right for the chevron
+        rightPadding: indicator.width + 8
         font.pixelSize: 15
+        // A downward chevron at the right, drawn like the web buttons' icons, saying it opens a list
+        indicator: Shape {
+            x: parent.width - width - 4
+            anchors.verticalCenter: parent.verticalCenter
+            width: 10
+            height: 6
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: "#1d1d1f"
+                strokeWidth: 1.5
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathSvg { path: "M 1 1 L 5 5 L 9 1" }
+            }
+        }
+        // As wide as what it shows, plus the chevron. Not its implicitWidth, which the macOS style keeps at 90 or more.
+        width: implicitContentWidth + leftPadding + rightPadding
+        // Its list as wide as its longest choice, with its padding and each choice's (10 each side, in the macOS
+        // style's Popup and MenuItem), and never narrower than it
+        FontMetrics {
+            id: listMetrics
+            font: parent.font
+        }
+        popup.width: Math.max(width, Math.max(0, ...model.map(choice => listMetrics.advanceWidth(String(choice))))
+                                     + popup.leftPadding + popup.rightPadding + 20)
         // Its list opens just below it rather than over it, so a long one like the fonts doesn't go off the top of
         // the window. At most 300 pixels tall, scrolling past that, and kept 8 pixels inside the window.
         popup.y: height
@@ -409,7 +442,6 @@ Item {
             FormatList {
                 visible: navigation.note !== null
                 height: name.height
-                width: 150
                 model: Qt.fontFamilies()
                 displayText: navigation.editor?.cursorSelection.font.family ?? ""
                 onActivated: (index) => {
@@ -420,7 +452,6 @@ Item {
             FormatList {
                 visible: navigation.note !== null
                 height: name.height
-                width: 64
                 model: [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48, 72]
                 displayText: Math.round(navigation.editor?.cursorSelection.font.pointSize ?? 0)
                 onActivated: (index) => {
@@ -428,6 +459,8 @@ Item {
                     navigation.editor.forceActiveFocus()
                 }
             }
+            // Between groups of buttons: the font lists, bold to underline, and the ones for whole lines
+            ExpandedNavigationContainerItem.Gap { visible: navigation.note !== null }
             FormatIcon {
                 visible: navigation.note !== null
                 height: name.height
@@ -452,6 +485,7 @@ Item {
                 checked: navigation.editor?.cursorSelection.font.underline ?? false
                 onClicked: navigation.editor.cursorSelection.font.underline = !checked
             }
+            ExpandedNavigationContainerItem.Gap { visible: navigation.note !== null }
             FormatIcon {
                 visible: navigation.note !== null
                 height: name.height

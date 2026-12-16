@@ -14,6 +14,15 @@ import QtQuick
 Item {
     id: container
 
+    // Extra space between groups of items on the tab, on top of the usual spacing either side of it. Put one between
+    // the last item of a group and the first of the next. The colour never goes to it on hover (nearestItem()).
+    // It's 1 pixel tall: the Row leaves out items with no height.
+    component Gap: Item {
+        readonly property bool gap: true
+        width: 8
+        height: 1
+    }
+
     // The space above the component: the tab's height
     property real topSpace: 48
     // The tab's colour: one of the set colours (ComponentColors.qml). The component's own (ComponentFrame's
@@ -33,7 +42,7 @@ Item {
         let nearest = null
         let nearestDistance = Infinity
         for (const item of items.children) {
-            if (!item.visible || item.width <= 0 || item.height <= 0)
+            if (!item.visible || item.width <= 0 || item.height <= 0 || item.gap)
                 continue
             const r = container.mapFromItem(item, 0, 0, item.width, item.height)
             const dx = Math.max(r.x - point.x, 0, point.x - r.x - r.width)
