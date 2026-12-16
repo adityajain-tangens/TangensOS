@@ -203,6 +203,7 @@ Rectangle {
         pressLater.stop()
         settleAnimation.stop()
         settleAt = 1
+        stopRipple()
         heldLook = LiftKeyframes.restLook()
         lookDiff = {}
         timeline = "letGo"
@@ -240,6 +241,7 @@ Rectangle {
     // Plays Press, lifting from the side at this angle (the way from that side into it), after this long (ms)
     function press(angle, delay) {
         pressLater.stop()
+        stopRipple()
         pressAngle = angle
         if (delay > 0) {
             pressLater.interval = delay
@@ -257,6 +259,35 @@ Rectangle {
         pressLater.stop()
         snappedNow = false
         play(snapped ? "letGoSnapped" : "letGo")
+        // The one that was touched (not one lifted after it in its group), let go on its own: as each side comes down,
+        // its glow ripples out of that side: first the opposite one, then the touched one
+        if (!snapped && liftParent === null) {
+            rippleDir = Qt.point(-Math.cos(pressAngle), -Math.sin(pressAngle))
+            rippleAnimation.restart()
+        }
+    }
+    // The ripples' progress (glow.frag ripple, rippleFar): 0 leaving the touched side (or the opposite one), 1 gone;
+    // and the way the touched side's goes, out of that side (the opposite one's goes the other way)
+    property real ripple: 1
+    property real rippleFar: 1
+    property point rippleDir
+    ParallelAnimation {
+        id: rippleAnimation
+        SequentialAnimation {
+            // Until Let go has put the opposite side down: the end of its first Lift line
+            PauseAnimation { duration: LiftKeyframes.anim.letGo.sections[0].rows.lift[1].t }
+            NumberAnimation { target: frame; property: "rippleFar"; from: 0; to: 1; duration: 750; easing.type: Easing.OutCubic }
+        }
+        SequentialAnimation {
+            // Until Let go has put the touched side down
+            PauseAnimation { duration: LiftKeyframes.durationOf("letGo") }
+            NumberAnimation { target: frame; property: "ripple"; from: 0; to: 1; duration: 750; easing.type: Easing.OutCubic }
+        }
+    }
+    function stopRipple() {
+        rippleAnimation.stop()
+        ripple = 1
+        rippleFar = 1
     }
     // Snapped by this edge (the way from it into it, as an angle): plays Snap. From one snapped edge to another, it
     // turns over to the new one the short way round.
@@ -596,6 +627,10 @@ Rectangle {
         property real hover: frame.hoverAmount
         // How held it is (heldAmount): at its strongest and widest
         property real held: frame.heldAmount
+        // The ripples out of its sides once it's let go (ripple, rippleFar, rippleDir)
+        property real ripple: frame.ripple
+        property real rippleFar: frame.rippleFar
+        property point rippleDir: frame.rippleDir
     }
 
     // Picked up: it takes the focus. Let go: its glow stays resting until the pointer has left it (hoverBlocked).

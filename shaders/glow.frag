@@ -35,6 +35,12 @@ layout(std140, binding = 0) uniform buf {
     float hover;
     // How held it is, picked up and carried by a drag: 0 not at all, 1 fully (eased the same way)
     float held;
+    // The ripples once it's let go, one as each side comes down: how far each has gone, 0 starting at the edge, 1 gone.
+    // The touched side's (ripple) and the opposite side's (rippleFar), which comes down first.
+    float ripple;
+    float rippleFar;
+    // The way the touched side's goes: out of that side (a unit vector). The opposite side's goes the other way.
+    vec2 rippleDir;
 };
 
 // How far a point is from the edge of a rounded rectangle this size (half its width and height) round (0, 0), with
@@ -42,6 +48,18 @@ layout(std140, binding = 0) uniform buf {
 float roundedBoxDistance(vec2 p, vec2 halfSize, float r) {
     vec2 q = abs(p) - halfSize + r;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// How much a ripple covers here: one this far gone (0 to 1), out of the side this way (dir), at a pixel this way from
+// the middle (n, a unit vector, the box squashed to a square) and this far past the edge (d). Strongest straight out
+// of that side, a little round the corners, nothing on the other side.
+float rippleOut(float progress, vec2 n, vec2 dir, float d) {
+    float r = clamp(progress, 0.0, 1.0);
+    float facing = smoothstep(-0.1, 0.9, dot(n, dir));
+    float front = reach * mix(0.3, 4.0, r);
+    float band = exp(-pow((d - front) / (reach * mix(0.8, 1.8, r)), 2.0));
+    float left = exp(-d / reach) * (1.0 - r);
+    return facing * pow(1.0 - r, 1.5) * (band * 0.4 + left * 0.2);
 }
 
 void main() {
@@ -68,7 +86,14 @@ void main() {
     // Awake, it's stronger: from its strength at rest up toward 0.7, smoothly (fully hovered, about twice as strong)
     float k = mix(strength, 0.7, awake * awake * (3.0 - 2.0 * awake)) * end * (1.0 + 1.8 * pale);
     // How much it covers here: the bright part and tail, and the halo (a tenth of it, more when it's white)
-    float a = clamp(k * (tight * 0.62 + wide * 0.1 * (1.0 + 1.2 * pale)), 0.0, 0.92);
+    float a = k * (tight * 0.62 + wide * 0.1 * (1.0 + 1.2 * pale));
+
+    // The ripples: each a soft band of light leaving its side, travelling out 4 reaches and fading as it goes
+    vec2 n = p / max(boxSize * 0.5, vec2(1.0));
+    n /= max(length(n), 0.0001);
+    a += (rippleOut(ripple, n, rippleDir, d) + rippleOut(rippleFar, n, -rippleDir, d)) * (1.0 + pale) * end;
+
+    a = clamp(a, 0.0, 0.92);
     vec3 c = mix(color.rgb, vec3(1.0), pale * 0.9);
 
     fragColor = vec4(c * a, a) * qt_Opacity;
