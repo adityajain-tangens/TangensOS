@@ -1,5 +1,9 @@
 #include "TextFormatter.h"
 
+#include <QAbstractTextDocumentLayout>
+#include <QFontMetricsF>
+#include <QGlyphRun>
+#include <QTextLayout>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -16,6 +20,32 @@ static QTextCursor linesCursor(QQuickTextDocument *document, int start, int end)
     cursor.setPosition(end, QTextCursor::KeepAnchor);
     cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
     return cursor;
+}
+
+// Gives each line from the cursor's start to its end the font and size of the text it starts with, for its bullet,
+// number or checkbox: Qt draws those in the line's own format, which otherwise stays at the default font and size.
+// Empty lines are left alone: their own format is what's typed on them next.
+static void matchMarkersOf(const QTextCursor &cursor)
+{
+    const QTextDocument *document = cursor.document();
+    const QTextBlock last = document->findBlock(cursor.selectionEnd());
+    for (QTextBlock block = document->findBlock(cursor.selectionStart());
+         block.isValid() && block.blockNumber() <= last.blockNumber(); block = block.next()) {
+        if (block.length() <= 1)
+            continue;
+        // The format at a position is the one of the character before it
+        QTextCursor first(block);
+        first.setPosition(block.position() + 1);
+        const QTextCharFormat text = first.charFormat();
+        QTextCharFormat line = block.charFormat();
+        for (const int property : { QTextFormat::FontFamilies, QTextFormat::FontPointSize }) {
+            if (text.hasProperty(property))
+                line.setProperty(property, text.property(property));
+            else
+                line.clearProperty(property);
+        }
+        QTextCursor(block).setBlockCharFormat(line);
+    }
 }
 
 // Makes the lines into a list of this style, or back into plain lines if they already are one
@@ -41,6 +71,7 @@ static void toggleList(QTextCursor cursor, QTextListFormat::Style style, bool ch
         }
     } else {
         cursor.createList(style);
+        matchMarkersOf(cursor);
     }
     cursor.endEditBlock();
 }
@@ -58,6 +89,57 @@ void TextFormatter::toggleNumbers(QQuickTextDocument *document, int start, int e
 void TextFormatter::toggleCheckboxes(QQuickTextDocument *document, int start, int end)
 {
     toggleList(linesCursor(document, start, end), QTextListFormat::ListDisc, true);
+}
+
+void TextFormatter::matchMarkers(QQuickTextDocument *document, int start, int end)
+{
+    matchMarkersOf(linesCursor(document, start, end));
+}
+
+QVariantList TextFormatter::checkboxes(QQuickTextDocument *document)
+{
+    const QTextDocument *text = document->textDocument();
+    QVariantList lines;
+    for (QTextBlock block = text->begin(); block.isValid(); block = block.next()) {
+        const Marker marker = block.blockFormat().marker();
+        if (marker == Marker::NoMarker || !block.textList() || block.layout()->lineCount() == 0)
+            continue;
+
+        // Where Qt Quick draws its box, worked out the way it does (QQuickTextNodeEngine::addTextBlock): the box
+        // character in the line's own format, its right edge a space's width left of the text, on the first row's
+        // baseline. The character often comes from another font, taller than the line, so it can reach above it.
+        const QTextLine firstLine = block.layout()->lineAt(0);
+        const QPointF textStart = text->documentLayout()->blockBoundingRect(block).topLeft()
+                                  + firstLine.naturalTextRect().topLeft();
+        const QFont font = block.charFormat().font();
+        const QFontMetricsF metrics(font);
+        const qreal space = metrics.horizontalAdvance(QLatin1Char(' '));
+        const QString box(QChar(marker == Marker::Checked ? 0x2612 : 0x2610));
+        QTextLayout boxLayout(box, font);
+        boxLayout.beginLayout();
+        QTextLine boxLine = boxLayout.createLine();
+        boxLine.setPosition(QPointF(0, 0));
+        boxLayout.endLayout();
+        const QPointF boxOrigin = textStart + QPointF(-space - metrics.horizontalAdvance(box),
+                                                      firstLine.ascent() - boxLine.ascent());
+        QRectF ink;
+        for (const QGlyphRun &run : boxLayout.glyphRuns())
+            ink |= run.boundingRect();
+        ink.translate(boxOrigin);
+
+        // Our box goes in the middle of where the box character goes, ticked or not, and halfway up the text's
+        // capital letters
+        const qreal widest = qMax(metrics.horizontalAdvance(QChar(0x2610)), metrics.horizontalAdvance(QChar(0x2612)));
+        lines.append(QVariantMap{
+            { "start", block.position() },
+            { "checked", marker == Marker::Checked },
+            { "cover", ink },
+            { "center", QPointF(textStart.x() - space - widest / 2,
+                                textStart.y() + firstLine.ascent() - metrics.capHeight() / 2) },
+            { "size", metrics.height() },
+        });
+    }
+    return lines;
 }
 
 void TextFormatter::flipCheckbox(QQuickTextDocument *document, int position)

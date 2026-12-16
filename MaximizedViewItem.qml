@@ -457,6 +457,7 @@ Item {
                 displayText: navigation.editor?.cursorSelection.font.family ?? ""
                 onActivated: (index) => {
                     navigation.editor.cursorSelection.font.family = model[index]
+                    TextFormatter.matchMarkers(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
                     navigation.editor.forceActiveFocus()
                 }
             }
@@ -467,6 +468,7 @@ Item {
                 displayText: Math.round(navigation.editor?.cursorSelection.font.pointSize ?? 0)
                 onActivated: (index) => {
                     navigation.editor.cursorSelection.font.pointSize = model[index]
+                    TextFormatter.matchMarkers(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
                     navigation.editor.forceActiveFocus()
                 }
             }

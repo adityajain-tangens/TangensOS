@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Shapes
 
 // A text field to type in. Works inside a component or anywhere else. Its formatting buttons are on a maximized
 // component's tab (MaximizedViewItem), which formats the text through `editor`.
@@ -8,6 +9,8 @@ Item {
 
     // Where the text is typed, for buttons kept outside it
     readonly property TextArea editor: area
+    // The colour behind the text. Our checkboxes cover Qt's own with it.
+    property color backgroundColor: "white"
 
     // What's typed in it, as rich text with its formatting
     property alias text: area.text
@@ -43,11 +46,57 @@ Item {
             wrapMode: TextEdit.Wrap
             placeholderText: "Type here…"
 
-            // A click to the left of a line, where its checkbox is, ticks or unticks it
-            onReleased: (event) => {
-                const position = positionAt(event.x, event.y)
-                if (event.x < positionToRectangle(position).x - 4)
-                    TextFormatter.flipCheckbox(textDocument, position)
+            // Counts up whenever the text or its layout changes, so the checkboxes below move with it
+            property int revision: 0
+            onTextChanged: revision++
+            onWidthChanged: revision++
+            onContentHeightChanged: revision++
+
+            // Our own checkboxes, over Qt's, which is a box with a cross in it when ticked and can't be changed: a
+            // rounded box with a tick in it when ticked, drawn like the tab's icons and as big as the line's text.
+            // Each first covers Qt's with the colour behind the text. Tapping one ticks or unticks it.
+            Repeater {
+                model: { area.revision; return TextFormatter.checkboxes(area.textDocument) }
+                // Over Qt's box, a pixel past it each side so none of it shows. The document is drawn inside the padding.
+                Item {
+                    id: checkbox
+                    required property var modelData
+                    x: area.leftPadding + modelData.cover.x - 1
+                    y: area.topPadding + modelData.cover.y - 1
+                    width: modelData.cover.width + 2
+                    height: modelData.cover.height + 2
+
+                    Rectangle {
+                        anchors.fill: parent
+                        color: textField.backgroundColor
+                    }
+                    // Drawn in a 16-pixel square, scaled to the text's size, its lines too
+                    Shape {
+                        x: area.leftPadding + checkbox.modelData.center.x - checkbox.x - width / 2
+                        y: area.topPadding + checkbox.modelData.center.y - checkbox.y - height / 2
+                        width: 16
+                        height: 16
+                        // A ticked one a little smaller, around the same middle
+                        scale: checkbox.modelData.size * (checkbox.modelData.checked ? 0.52 : 0.6) / 16
+                        preferredRendererType: Shape.CurveRenderer
+                        ShapePath {
+                            strokeColor: area.color
+                            strokeWidth: 1.5
+                            fillColor: "transparent"
+                            capStyle: ShapePath.RoundCap
+                            joinStyle: ShapePath.RoundJoin
+                            PathSvg {
+                                path: "M 4 1.5 L 12 1.5 A 2.5 2.5 0 0 1 14.5 4 L 14.5 12 A 2.5 2.5 0 0 1 12 14.5 L 4 14.5"
+                                    + " A 2.5 2.5 0 0 1 1.5 12 L 1.5 4 A 2.5 2.5 0 0 1 4 1.5 Z"
+                                    + (checkbox.modelData.checked ? " M 4.8 8.2 L 7.1 10.6 L 11.2 5.6" : "")
+                            }
+                        }
+                    }
+
+                    TapHandler {
+                        onTapped: TextFormatter.flipCheckbox(area.textDocument, checkbox.modelData.start)
+                    }
+                }
             }
         }
     }
