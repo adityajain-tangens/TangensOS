@@ -2,8 +2,15 @@ import QtQuick
 import QtQuick.Controls
 
 // A text field to type in, with a formatting bar on top. Works inside a component or anywhere else.
+// Its own bar can be hidden (showBar) when the buttons are shown elsewhere, like on a maximized component's tab
+// (MaximizedViewItem), which formats the text through `editor`.
 Item {
     id: textField
+
+    // False to hide the bar across the top; the text then fills all of it
+    property bool showBar: true
+    // Where the text is typed, for buttons kept outside it
+    readonly property TextArea editor: area
 
     // What's typed in it, as rich text with its formatting
     property alias text: area.text
@@ -33,6 +40,7 @@ Item {
     // The bar
     Row {
         id: bar
+        visible: textField.showBar
         spacing: 2
 
         // The font, from the ones installed on this computer. Shows the selected text's font.
@@ -108,7 +116,7 @@ Item {
     Flickable {
         id: scroller
         anchors.fill: parent
-        anchors.topMargin: bar.height + 4
+        anchors.topMargin: textField.showBar ? bar.height + 4 : 0
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}

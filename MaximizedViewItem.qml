@@ -226,6 +226,54 @@ Item {
         }
     }
 
+    // A text formatting button on the tab, like NavigationIcon but a letter or symbol: "B", "I", "H", "•" and so on.
+    // A faint square behind it while `checked`, for bold, italics and underline that the selected text already has.
+    component FormatIcon: Item {
+        id: format
+        property alias text: label.text
+        property bool bold: false
+        property bool italic: false
+        property bool underline: false
+        property bool checked: false
+        signal clicked()
+        width: 28
+        opacity: formatTap.pressed ? 0.5 : 1
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: 24
+            height: 24
+            radius: 6
+            color: "#1d1d1f"
+            opacity: format.checked ? 0.12 : 0
+        }
+        Text {
+            id: label
+            anchors.centerIn: parent
+            font.pixelSize: 17
+            font.bold: format.bold
+            font.italic: format.italic
+            font.underline: format.underline
+            color: "#1d1d1f"
+        }
+
+        TapHandler {
+            id: formatTap
+            onTapped: format.clicked()
+        }
+    }
+
+    // The font and size lists on the tab: no box, no hovering of their own (it'd take it from the glass under them),
+    // never taking focus so the text keeps its selection. As tall as the other buttons, so the colour that goes
+    // to the hovered one is the same height on each.
+    component FormatList: ComboBox {
+        flat: true
+        hoverEnabled: false
+        focusPolicy: Qt.NoFocus
+        background: null
+        font.pixelSize: 15
+    }
+
     // For each shown component: the glass tab behind it, over it and the space above it, its tab at the top
     // left, its top level with the X button's. Behind the components, in front of the click catcher below.
     // Shown once they've grown.
@@ -256,11 +304,22 @@ Item {
                 when: navigation.web !== null && !view.shrinking
             }
 
+            // Its text editor, when it's a note: then its formatting buttons are on the tab the same way, and its own
+            // bar is hidden until it starts shrinking back
+            readonly property Item note: modelData.item === "TextFieldItem" ? modelData.loadedItem : null
+            readonly property TextArea editor: note?.editor ?? null
+            Binding {
+                target: navigation.note
+                property: "showBar"
+                value: false
+                when: navigation.note !== null && !view.shrinking
+            }
+
             // Its name, the way the workspace calls it. Cut short with "…" rather than reaching the X button
-            // (or the web buttons and address field, for a web page).
+            // (or the web buttons and address field, for a web page, or the formatting buttons, for a note).
             Text {
                 id: name
-                width: Math.min(implicitWidth, navigation.web ? 240 : navigation.width - 2 * view.closeSpace)
+                width: Math.min(implicitWidth, navigation.web || navigation.note ? 240 : navigation.width - 2 * view.closeSpace)
                 text: view.workspace.componentTitle(navigation.modelData)
                 elide: Text.ElideRight
                 font.pixelSize: 18
@@ -339,6 +398,79 @@ Item {
                     font: address.font
                     color: "#6e6e73"
                 }
+            }
+
+            // The note's formatting buttons, doing what the ones on its own bar do (TextFieldItem.qml)
+            FormatList {
+                visible: navigation.note !== null
+                height: name.height
+                width: 150
+                model: Qt.fontFamilies()
+                displayText: navigation.editor?.cursorSelection.font.family ?? ""
+                onActivated: (index) => {
+                    navigation.editor.cursorSelection.font.family = model[index]
+                    navigation.editor.forceActiveFocus()
+                }
+            }
+            FormatList {
+                visible: navigation.note !== null
+                height: name.height
+                width: 64
+                model: [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48, 72]
+                displayText: Math.round(navigation.editor?.cursorSelection.font.pointSize ?? 0)
+                onActivated: (index) => {
+                    navigation.editor.cursorSelection.font.pointSize = model[index]
+                    navigation.editor.forceActiveFocus()
+                }
+            }
+            FormatIcon {
+                visible: navigation.note !== null
+                height: name.height
+                text: "B"
+                bold: true
+                checked: navigation.editor?.cursorSelection.font.bold ?? false
+                onClicked: navigation.editor.cursorSelection.font.bold = !checked
+            }
+            FormatIcon {
+                visible: navigation.note !== null
+                height: name.height
+                text: "I"
+                italic: true
+                checked: navigation.editor?.cursorSelection.font.italic ?? false
+                onClicked: navigation.editor.cursorSelection.font.italic = !checked
+            }
+            FormatIcon {
+                visible: navigation.note !== null
+                height: name.height
+                text: "U"
+                underline: true
+                checked: navigation.editor?.cursorSelection.font.underline ?? false
+                onClicked: navigation.editor.cursorSelection.font.underline = !checked
+            }
+            FormatIcon {
+                visible: navigation.note !== null
+                height: name.height
+                text: "H"
+                bold: true
+                onClicked: TextFormatter.toggleHeadline(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
+            }
+            FormatIcon {
+                visible: navigation.note !== null
+                height: name.height
+                text: "•"
+                onClicked: TextFormatter.toggleBullets(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
+            }
+            FormatIcon {
+                visible: navigation.note !== null
+                height: name.height
+                text: "1."
+                onClicked: TextFormatter.toggleNumbers(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
+            }
+            FormatIcon {
+                visible: navigation.note !== null
+                height: name.height
+                text: "☐"
+                onClicked: TextFormatter.toggleCheckboxes(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
             }
         }
     }
