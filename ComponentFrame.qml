@@ -36,6 +36,10 @@ Rectangle {
     // VideoItem being paused or a WebViewItem loading a page.
     // White until it's been looked at, or when there's hardly any colour in it.
     property color tabColor: ComponentColors.white
+    // How wide its tab's items need when maximized to all fit on one row, its X button aside
+    // (ExpandedNavigationContainerItem oneRowWidth); 0 when none of them can go on a second row. Narrower, the ones
+    // marked secondRow go on a second row under the tab, and it's moved down to make room (MaximizedViewItem).
+    property real oneRowTabWidth: 0
     function updateTabColor() {
         if (content.item === null || content.width <= 0 || content.height <= 0)
             return

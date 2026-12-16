@@ -125,17 +125,33 @@ Item {
     function slotOf(i) {
         return roomSide >= 0 && i >= roomSide ? i + 1 : i
     }
+    // True when a component this wide is too narrow for its tab's items on one row: the ones that can go on a second
+    // row go under the tab (ExpandedNavigationContainerItem wrapped), its X button staying beside the tab
+    function twoTabRows(frame, width) {
+        return frame.oneRowTabWidth > 0 && width < frame.oneRowTabWidth + closeSpace
+    }
+    // The space above this one for its tab, with the second row when it has one
+    function tabSpace(frame) {
+        return twoTabRows(frame, frame.width) ? 2 * closeSpace : closeSpace
+    }
+    // Where the shown one at this place in frames goes: its slot, less room at the top for a second row on its tab
+    function frameSlot(i) {
+        const slot = layout[slotOf(i)], frame = frames[i]
+        if (!frame || !twoTabRows(frame, slot.width))
+            return slot
+        return Qt.rect(slot.x, slot.y + closeSpace, slot.width, slot.height - closeSpace)
+    }
     // Where each shown one goes, in the same order as frames
     function frameSlots() {
-        return frames.map((frame, i) => layout[slotOf(i)])
+        return frames.map((frame, i) => frameSlot(i))
     }
     // Each shown one follows its slot from now on, so they follow the window's size
     function followLayout() {
         frames.forEach((frame, i) => {
-            frame.x = Qt.binding(() => view.layout[view.slotOf(i)].x)
-            frame.y = Qt.binding(() => view.layout[view.slotOf(i)].y)
-            frame.width = Qt.binding(() => view.layout[view.slotOf(i)].width)
-            frame.height = Qt.binding(() => view.layout[view.slotOf(i)].height)
+            frame.x = Qt.binding(() => view.frameSlot(i).x)
+            frame.y = Qt.binding(() => view.frameSlot(i).y)
+            frame.width = Qt.binding(() => view.frameSlot(i).width)
+            frame.height = Qt.binding(() => view.frameSlot(i).height)
         })
     }
     // The lens (LensItem.qml) says one is carried (`frame`), the pointer at `point` in this view; or that none is, or
@@ -645,11 +661,18 @@ Item {
             required property ComponentFrame modelData
             z: -1
             x: modelData.x
-            y: modelData.y - view.closeSpace
+            y: modelData.y - view.tabSpace(modelData)
             width: modelData.width
-            height: modelData.height + view.closeSpace
+            height: modelData.height + view.tabSpace(modelData)
             topSpace: view.closeSpace
+            wrapped: view.twoTabRows(modelData, modelData.width)
             barColor: modelData.tabColor
+            // How wide it needs to be for one row, so its slot leaves room for a second one when it's narrower
+            Binding {
+                target: navigation.modelData
+                property: "oneRowTabWidth"
+                value: navigation.oneRowWidth
+            }
             // Hidden while they grow or shrink back; it stays on it while it slides (view.sliding)
             opacity: (!glide.running || view.sliding) && !view.shrinking ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -765,8 +788,10 @@ Item {
                 }
             }
 
-            // The note's formatting buttons, the only ones it has
+            // The note's formatting buttons, the only ones it has. When the note is too narrow for them beside its name,
+            // they go on a second row under it (secondRow); take that line out of one to keep it on the tab.
             FormatList {
+                property bool secondRow: true
                 visible: navigation.note !== null
                 height: name.height
                 model: Qt.fontFamilies()
@@ -778,6 +803,7 @@ Item {
                 }
             }
             FormatList {
+                property bool secondRow: true
                 visible: navigation.note !== null
                 height: name.height
                 model: [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48, 72]
@@ -789,8 +815,9 @@ Item {
                 }
             }
             // Between groups of buttons: the font lists, bold to underline, and the ones for whole lines
-            ExpandedNavigationContainerItem.Gap { visible: navigation.note !== null }
+            ExpandedNavigationContainerItem.Gap { visible: navigation.note !== null; property bool secondRow: true }
             FormatIcon {
+                property bool secondRow: true
                 visible: navigation.note !== null
                 height: name.height
                 text: "B"
@@ -799,6 +826,7 @@ Item {
                 onClicked: navigation.editor.cursorSelection.font.bold = !checked
             }
             FormatIcon {
+                property bool secondRow: true
                 visible: navigation.note !== null
                 height: name.height
                 text: "I"
@@ -807,6 +835,7 @@ Item {
                 onClicked: navigation.editor.cursorSelection.font.italic = !checked
             }
             FormatIcon {
+                property bool secondRow: true
                 visible: navigation.note !== null
                 height: name.height
                 text: "U"
@@ -814,9 +843,10 @@ Item {
                 checked: navigation.editor?.cursorSelection.font.underline ?? false
                 onClicked: navigation.editor.cursorSelection.font.underline = !checked
             }
-            ExpandedNavigationContainerItem.Gap { visible: navigation.note !== null }
+            ExpandedNavigationContainerItem.Gap { visible: navigation.note !== null; property bool secondRow: true }
             // Lining up the selected lines on the left, in the middle or on the right: lit up for the way they already are
             FormatIcon {
+                property bool secondRow: true
                 visible: navigation.note !== null
                 height: name.height
                 path: "M 2 3 L 14 3 M 2 6.3 L 10 6.3 M 2 9.7 L 14 9.7 M 2 13 L 10 13"
@@ -824,6 +854,7 @@ Item {
                 onClicked: navigation.editor.cursorSelection.alignment = Qt.AlignLeft
             }
             FormatIcon {
+                property bool secondRow: true
                 visible: navigation.note !== null
                 height: name.height
                 path: "M 2 3 L 14 3 M 4 6.3 L 12 6.3 M 2 9.7 L 14 9.7 M 4 13 L 12 13"
@@ -831,14 +862,16 @@ Item {
                 onClicked: navigation.editor.cursorSelection.alignment = Qt.AlignHCenter
             }
             FormatIcon {
+                property bool secondRow: true
                 visible: navigation.note !== null
                 height: name.height
                 path: "M 2 3 L 14 3 M 6 6.3 L 14 6.3 M 2 9.7 L 14 9.7 M 6 13 L 14 13"
                 checked: ((navigation.editor?.cursorSelection.alignment ?? 0) & Qt.AlignRight) !== 0
                 onClicked: navigation.editor.cursorSelection.alignment = Qt.AlignRight
             }
-            ExpandedNavigationContainerItem.Gap { visible: navigation.note !== null }
+            ExpandedNavigationContainerItem.Gap { visible: navigation.note !== null; property bool secondRow: true }
             FormatIcon {
+                property bool secondRow: true
                 visible: navigation.note !== null
                 height: name.height
                 text: "•"
@@ -846,6 +879,7 @@ Item {
                 onClicked: TextFormatter.toggleBullets(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
             }
             FormatIcon {
+                property bool secondRow: true
                 visible: navigation.note !== null
                 height: name.height
                 text: "1."
@@ -853,6 +887,7 @@ Item {
                 onClicked: TextFormatter.toggleNumbers(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
             }
             FormatIcon {
+                property bool secondRow: true
                 visible: navigation.note !== null
                 height: name.height
                 // A rounded box with a tick in it
@@ -881,7 +916,7 @@ Item {
             // it slides.
             GlassButton {
                 x: watcher.modelData.x + watcher.modelData.width - width
-                y: watcher.modelData.y - view.closeSpace
+                y: watcher.modelData.y - view.tabSpace(watcher.modelData)
                 opacity: (!glide.running || view.sliding) && !view.shrinking ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
                 visible: opacity > 0
@@ -925,7 +960,7 @@ Item {
                         right = Math.min(view.width, Math.max(right + moved.x, left + 114))
                     // Not so high that its X button goes off the top
                     if (atTop)
-                        top = Math.max(view.closeSpace, Math.min(top + moved.y, bottom - 72))
+                        top = Math.max(view.tabSpace(watcher.modelData), Math.min(top + moved.y, bottom - 72))
                     else
                         bottom = Math.min(view.height, Math.max(bottom + moved.y, top + 72))
                     const frame = watcher.modelData
@@ -969,7 +1004,7 @@ Item {
                 // Clicks on them that they don't use themselves land here too, and so do clicks on their X buttons
                 const onFrame = view.frames.some(f => {
                     const p = f.mapFromItem(outside, mouse.x, mouse.y)
-                    return p.x >= 0 && p.x <= f.width && p.y >= -view.closeSpace && p.y <= f.height
+                    return p.x >= 0 && p.x <= f.width && p.y >= -view.tabSpace(f) && p.y <= f.height
                 })
                 if (!onFrame)
                     view.hide()
