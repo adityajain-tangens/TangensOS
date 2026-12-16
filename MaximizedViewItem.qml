@@ -226,7 +226,7 @@ Item {
         }
     }
 
-    // A text formatting button on the tab, like NavigationIcon but a letter or symbol: "B", "I", "H", "•" and so on,
+    // A text formatting button on the tab, like NavigationIcon but a letter or symbol: "B", "I", "•" and so on,
     // or lines drawn in a 16-pixel square like NavigationIcon's when it has a `path` (an SVG path) instead.
     // A faint square behind it while `checked`, for formatting the selected text already has.
     component FormatIcon: Item {
@@ -270,6 +270,7 @@ Item {
                 strokeWidth: 1.5
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
                 PathSvg { path: format.path }
             }
         }
@@ -522,13 +523,6 @@ Item {
             FormatIcon {
                 visible: navigation.note !== null
                 height: name.height
-                text: "H"
-                bold: true
-                onClicked: TextFormatter.toggleHeadline(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
-            }
-            FormatIcon {
-                visible: navigation.note !== null
-                height: name.height
                 text: "•"
                 onClicked: TextFormatter.toggleBullets(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
             }
@@ -541,7 +535,8 @@ Item {
             FormatIcon {
                 visible: navigation.note !== null
                 height: name.height
-                text: "☐"
+                // A rounded box with a tick in it
+                path: "M 4 2 L 12 2 A 2 2 0 0 1 14 4 L 14 12 A 2 2 0 0 1 12 14 L 4 14 A 2 2 0 0 1 2 12 L 2 4 A 2 2 0 0 1 4 2 Z M 5 8.2 L 7.2 10.5 L 11 5.8"
                 onClicked: TextFormatter.toggleCheckboxes(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
             }
         }

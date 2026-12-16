@@ -18,27 +18,6 @@ static QTextCursor linesCursor(QQuickTextDocument *document, int start, int end)
     return cursor;
 }
 
-void TextFormatter::toggleHeadline(QQuickTextDocument *document, int start, int end)
-{
-    QTextCursor cursor = linesCursor(document, start, end);
-    const bool isHeadline = cursor.blockFormat().headingLevel() > 0;
-
-    QTextBlockFormat line;
-    line.setHeadingLevel(isHeadline ? 0 : 2);
-    // A headline is bold and 1.6 times the normal size
-    const qreal normalSize = document->textDocument()->defaultFont().pointSizeF();
-    QTextCharFormat text;
-    text.setFontWeight(isHeadline ? QFont::Normal : QFont::Bold);
-    text.setFontPointSize(isHeadline ? normalSize : qRound(normalSize * 1.6));
-
-    cursor.beginEditBlock();
-    cursor.mergeBlockFormat(line);
-    cursor.mergeCharFormat(text);
-    // So text typed on an empty headline line looks like a headline too
-    cursor.mergeBlockCharFormat(text);
-    cursor.endEditBlock();
-}
-
 // Makes the lines into a list of this style, or back into plain lines if they already are one
 static void toggleList(QTextCursor cursor, QTextListFormat::Style style, bool checkboxes)
 {
