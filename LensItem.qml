@@ -125,6 +125,7 @@ Item {
         carriedSize = Qt.size(seenWidth * hand, seenHeight * hand)
         carriedHold = Qt.point(across * carriedSize.width, down * carriedSize.height)
         carriedAt = pointer
+        carriedOutside = false
         carried = frame
         greyedFrame = frame
         greyed = true
@@ -150,6 +151,7 @@ Item {
         // has left.
         liftEase.stop()
         carried = null
+        carriedOutside = false
         greyed = false
         hushed = hover.hovered
         lookUnderPointer()
@@ -159,6 +161,7 @@ Item {
     // room made for it beside the one shown is taken away
     function putBack() {
         maximizedView.previewDrop(null, Qt.point(0, 0))
+        carriedOutside = false
         puttingBack = true
         liftEase.stop()
         liftEase.from = carriedLift
@@ -196,9 +199,21 @@ Item {
     // window tall, past the window's left and bottom edges
     readonly property point bigCenter: Qt.point(smallCenter.x + smallRadius, smallCenter.y - smallRadius)
     readonly property real bigRadius: Math.max(smallRadius * 2, bigCenter.y - height * 0.25)
-    // The glass as it is now: small, or the large sphere while the pointer is on it
-    readonly property real radius: open ? bigRadius : smallRadius
-    readonly property point center: open ? bigCenter : smallCenter
+    // While a component carried out of it is outside it, it's smaller, so what's behind it is easy to reach, like the
+    // prototype's (lens.js setBig()): half as big (never smaller than the small ball), still seeing the same, only
+    // smaller. Its middle is as far back toward the small ball's as its size is (as on the prototype's way from small to
+    // large, measured as a logarithm), so it stays in its corner. Back over it, or let go to go back, it's whole again.
+    // For now at once, without growing or shrinking.
+    property bool carriedOutside: false
+    readonly property bool halfOpen: carried !== null && carriedOutside && !puttingBack
+    readonly property real halfRadius: Math.max(smallRadius * 1.01, bigRadius / 2)
+    readonly property real halfWay: Math.log(halfRadius / smallRadius) / Math.log(bigRadius / smallRadius)
+    readonly property point halfCenter: Qt.point(smallCenter.x + (bigCenter.x - smallCenter.x) * halfWay,
+                                                 smallCenter.y + (bigCenter.y - smallCenter.y) * halfWay)
+    // The glass as it is now: small, the large sphere while the pointer is on it, or half as big while a component carried
+    // out of it is outside it
+    readonly property real radius: !open ? smallRadius : halfOpen ? halfRadius : bigRadius
+    readonly property point center: !open ? smallCenter : halfOpen ? halfCenter : bigCenter
     // Room kept around it on every side for the shadow the glass will cast
     readonly property real shadowRoom: 44
     // Where the ball is in the window. The edge thumbnails (MaximizedComponentsViewItem) stay hidden while the
@@ -468,7 +483,9 @@ Item {
                 lens.carriedAt = lens.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
                 // Out of the sphere, the maximized view makes room beside the one shown, on the side the pointer is
                 // over (MaximizedViewItem previewDrop()); back over the sphere, none
+                // Over it as it is now (whole, or half as big while the carried one is outside it)
                 const overSphere = Math.hypot(lens.carriedAt.x - lens.center.x, lens.carriedAt.y - lens.center.y) < lens.radius
+                lens.carriedOutside = !overSphere
                 lens.maximizedView.previewDrop(overSphere ? null : lens.carried,
                                                lens.mapToItem(lens.maximizedView, lens.carriedAt.x, lens.carriedAt.y))
             }
