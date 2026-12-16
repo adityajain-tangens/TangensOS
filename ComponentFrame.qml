@@ -792,18 +792,24 @@ Rectangle {
 
             // A right click asks the AI about what's inside. Items that have something to ask about give it with
             // askContext(), like TextFieldItem, for the spot that was clicked in them.
-            // In front of what's inside, so a note or web page doesn't open its own menu instead.
-            MouseArea {
+            // In front of what's inside, so a note or web page doesn't open its own menu instead: it takes the press
+            // for itself (WithinBounds). A TapHandler rather than a MouseArea, which would set an arrow cursor over
+            // everything inside, hiding a note's text cursor or a web page's own.
+            Item {
                 id: rightClick
                 anchors.fill: parent
-                acceptedButtons: Qt.RightButton
-                onPressed: (mouse) => {
-                    const scenePosition = mapToItem(null, mouse.x, mouse.y)
-                    if (content.item !== null && "askContext" in content.item)
-                        content.item.askContext(content.item.mapFromItem(rightClick, mouse.x, mouse.y), (found) => {
-                            if (found.around || found.image)
-                                frame.askAbout(found, scenePosition)
-                        })
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    gesturePolicy: TapHandler.WithinBounds
+                    onPressedChanged: if (pressed) {
+                        const at = point.position
+                        const scenePosition = rightClick.mapToItem(null, at.x, at.y)
+                        if (content.item !== null && "askContext" in content.item)
+                            content.item.askContext(content.item.mapFromItem(rightClick, at.x, at.y), (found) => {
+                                if (found.around || found.image)
+                                    frame.askAbout(found, scenePosition)
+                            })
+                    }
                 }
             }
         }
