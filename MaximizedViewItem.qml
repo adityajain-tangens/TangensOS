@@ -358,16 +358,10 @@ Item {
                 when: navigation.web !== null && !view.shrinking
             }
 
-            // Its text editor, when it's a note: then its formatting buttons are on the tab the same way, and its own
-            // bar is hidden until it starts shrinking back
+            // Its text editor, when it's a note: then its formatting buttons are on the tab the same way (it has no
+            // bar of its own)
             readonly property Item note: modelData.item === "TextFieldItem" ? modelData.loadedItem : null
             readonly property TextArea editor: note?.editor ?? null
-            Binding {
-                target: navigation.note
-                property: "showBar"
-                value: false
-                when: navigation.note !== null && !view.shrinking
-            }
 
             // Its name, the way the workspace calls it. Cut short with "…" rather than reaching the X button
             // (or the web buttons and address field, for a web page, or the formatting buttons, for a note).
@@ -454,7 +448,7 @@ Item {
                 }
             }
 
-            // The note's formatting buttons, doing what the ones on its own bar do (TextFieldItem.qml)
+            // The note's formatting buttons, the only ones it has
             FormatList {
                 visible: navigation.note !== null
                 height: name.height
