@@ -5,9 +5,18 @@ import QtQuick
 // How big components are when maximized (MaximizedViewItem). ComponentFrame lays each component out at the size it has
 // maximized on its own (single()), so that's the size it's shown at there. Change the size here and both follow.
 Item {
-    // Of the window, how much of its width and its height the maximized components take, their tabs included
-    readonly property real widthShare: 0.8
-    readonly property real heightShare: 0.9
+    // Where maximized components go in the window, their tabs included, like the prototype's (config.js FOCUS): nearly
+    // all of it, 24 pixels in from the left and right, 39 from the top, and ending 96 above the bottom (room for the lens)
+    readonly property real sideMargin: 24
+    readonly property real topMargin: 39
+    readonly property real bottomMargin: 96
+    // Two side by side: this far apart (config.js SPLIT GAP)
+    readonly property real splitGap: 12
+    // That place, in a window this size
+    function area(windowWidth, windowHeight) {
+        return Qt.rect(sideMargin, topMargin, Math.max(1, windowWidth - 2 * sideMargin),
+                       Math.max(1, windowHeight - topMargin - bottomMargin))
+    }
 
     // The space above each one for its tab, with its X button: the button, the size set in GlassButton.qml
     // (orbSize, read from this one, which isn't shown), and 10 pixels below it
@@ -17,7 +26,8 @@ Item {
     // The size of a component of this shape (width divided by height) maximized on its own in a window this size:
     // the component only, not its tab above it
     function single(windowWidth, windowHeight, aspect) {
-        const height = Math.min(windowHeight * heightShare - closeSpace, windowWidth * widthShare / aspect)
+        const place = area(windowWidth, windowHeight)
+        const height = Math.min(place.height - closeSpace, place.width / aspect)
         return Qt.size(height * aspect, height)
     }
 }

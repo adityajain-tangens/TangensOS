@@ -136,8 +136,29 @@ Item {
         liftEase.duration = 220
         liftEase.start()
     }
-    // Let go: its picture goes back into its place, fading out, in about a quarter of a second (the prototype's 260 ms)
+    // Let go: where room was made for it beside the one shown (MaximizedViewItem dropInRoom()), it's shown there, growing
+    // from its picture, and the sphere closes until the pointer has left it, like the prototype's; anywhere else, it's put
+    // back (putBack())
+    function letGo() {
+        const at = mapToItem(maximizedView, pictureRect.x, pictureRect.y)
+        if (!maximizedView.dropInRoom(carried, Qt.rect(at.x, at.y, pictureRect.width, pictureRect.height))) {
+            putBack()
+            return
+        }
+        // It's shown now: its picture is gone at once, its place in the sphere no longer greyed. Closed until the pointer
+        // has left it, if it's still on it (dropped out of it, it already has). A new picture of the workspace, which it
+        // has left.
+        liftEase.stop()
+        carried = null
+        greyed = false
+        hushed = hover.hovered
+        lookUnderPointer()
+        capture.scheduleUpdate()
+    }
+    // Its picture goes back into its place, fading out, in about a quarter of a second (the prototype's 260 ms), and any
+    // room made for it beside the one shown is taken away
     function putBack() {
+        maximizedView.previewDrop(null, Qt.point(0, 0))
         puttingBack = true
         liftEase.stop()
         liftEase.from = carriedLift
@@ -437,13 +458,19 @@ Item {
                     if (pressed !== null && !lens.maximizedView.frames.includes(pressed))
                         lens.pickUp(pressed, pressAt, lens.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y))
                 } else if (lens.carried !== null && !lens.puttingBack) {
-                    lens.putBack()
+                    lens.letGo()
                 }
                 lens.lookUnderPointer()
             }
             onCentroidChanged: {
-                if (active && lens.carried !== null && !lens.puttingBack)
-                    lens.carriedAt = lens.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
+                if (!active || lens.carried === null || lens.puttingBack)
+                    return
+                lens.carriedAt = lens.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
+                // Out of the sphere, the maximized view makes room beside the one shown, on the side the pointer is
+                // over (MaximizedViewItem previewDrop()); back over the sphere, none
+                const overSphere = Math.hypot(lens.carriedAt.x - lens.center.x, lens.carriedAt.y - lens.center.y) < lens.radius
+                lens.maximizedView.previewDrop(overSphere ? null : lens.carried,
+                                               lens.mapToItem(lens.maximizedView, lens.carriedAt.x, lens.carriedAt.y))
             }
             onActiveTranslationChanged: {
                 if (!active || lens.carried !== null)
