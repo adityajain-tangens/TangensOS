@@ -272,6 +272,11 @@ Item {
         focusPolicy: Qt.NoFocus
         background: null
         font.pixelSize: 15
+        // Its list opens just below it rather than over it, so a long one like the fonts doesn't go off the top of
+        // the window. At most 300 pixels tall, scrolling past that, and kept 8 pixels inside the window.
+        popup.y: height
+        popup.height: Math.min(popup.implicitContentHeight + popup.topPadding + popup.bottomPadding, 300)
+        popup.margins: 8
     }
 
     // For each shown component: the glass tab behind it, over it and the space above it, its tab at the top
