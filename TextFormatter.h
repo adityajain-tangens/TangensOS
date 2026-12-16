@@ -17,6 +17,8 @@ public:
     Q_INVOKABLE void toggleBullets(QQuickTextDocument *document, int start, int end);
     Q_INVOKABLE void toggleNumbers(QQuickTextDocument *document, int start, int end);
     Q_INVOKABLE void toggleCheckboxes(QQuickTextDocument *document, int start, int end);
+    // What kind of list the line with this position is in: "bullets", "numbers", "checkboxes", or "" for none
+    Q_INVOKABLE QString listKind(QQuickTextDocument *document, int position);
     // Makes the bullets, numbers and checkboxes on the lines the same font and size as the text they start with.
     // Done when the lines become a list; call it again when their text's font or size changes.
     Q_INVOKABLE void matchMarkers(QQuickTextDocument *document, int start, int end);

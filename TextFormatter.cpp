@@ -65,8 +65,15 @@ static void toggleList(QTextCursor cursor, QTextListFormat::Style style, bool ch
         QTextBlock block = document->findBlock(cursor.selectionStart());
         const QTextBlock last = document->findBlock(cursor.selectionEnd());
         while (block.isValid() && block.blockNumber() <= last.blockNumber()) {
-            if (QTextList *itsList = block.textList())
+            if (QTextList *itsList = block.textList()) {
+                // Taken out of its list, Qt keeps the line indented as far as the list was: undo that, so it goes
+                // back to the left
+                const int listIndent = itsList->format().indent();
                 itsList->remove(block);
+                QTextBlockFormat line = block.blockFormat();
+                line.setIndent(qMax(0, line.indent() - listIndent));
+                QTextCursor(block).setBlockFormat(line);
+            }
             block = block.next();
         }
     } else {
@@ -89,6 +96,17 @@ void TextFormatter::toggleNumbers(QQuickTextDocument *document, int start, int e
 void TextFormatter::toggleCheckboxes(QQuickTextDocument *document, int start, int end)
 {
     toggleList(linesCursor(document, start, end), QTextListFormat::ListDisc, true);
+}
+
+QString TextFormatter::listKind(QQuickTextDocument *document, int position)
+{
+    const QTextBlock block = document->textDocument()->findBlock(position);
+    const QTextList *list = block.textList();
+    if (!list)
+        return QString();
+    if (block.blockFormat().marker() != Marker::NoMarker)
+        return QStringLiteral("checkboxes");
+    return list->format().style() == QTextListFormat::ListDecimal ? QStringLiteral("numbers") : QStringLiteral("bullets");
 }
 
 void TextFormatter::matchMarkers(QQuickTextDocument *document, int start, int end)

@@ -228,7 +228,8 @@ Item {
 
     // A text formatting button on the tab, like NavigationIcon but a letter or symbol: "B", "I", "•" and so on,
     // or lines drawn in a 16-pixel square like NavigationIcon's when it has a `path` (an SVG path) instead.
-    // A faint square behind it while `checked`, for formatting the selected text already has.
+    // A faint square behind it while `checked`, for formatting the selected text already has, or the kind of list
+    // its line is in.
     component FormatIcon: Item {
         id: format
         property alias text: label.text
@@ -363,6 +364,15 @@ Item {
             // bar of its own)
             readonly property Item note: modelData.item === "TextFieldItem" ? modelData.loadedItem : null
             readonly property TextArea editor: note?.editor ?? null
+            // What kind of list the line the selection starts on is in ("bullets", "numbers", "checkboxes" or ""), so
+            // its button is lit up. Again whenever the text changes (the editor's revision) or the cursor moves.
+            readonly property string listKind: {
+                if (!editor)
+                    return ""
+                editor.revision
+                editor.cursorPosition
+                return TextFormatter.listKind(editor.textDocument, editor.selectionStart)
+            }
 
             // Its name, the way the workspace calls it. Cut short with "…" rather than reaching the X button
             // (or the web buttons and address field, for a web page, or the formatting buttons, for a note).
@@ -526,18 +536,21 @@ Item {
                 visible: navigation.note !== null
                 height: name.height
                 text: "•"
+                checked: navigation.listKind === "bullets"
                 onClicked: TextFormatter.toggleBullets(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
             }
             FormatIcon {
                 visible: navigation.note !== null
                 height: name.height
                 text: "1."
+                checked: navigation.listKind === "numbers"
                 onClicked: TextFormatter.toggleNumbers(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
             }
             FormatIcon {
                 visible: navigation.note !== null
                 height: name.height
                 // A rounded box with a tick in it
+                checked: navigation.listKind === "checkboxes"
                 path: "M 4 2 L 12 2 A 2 2 0 0 1 14 4 L 14 12 A 2 2 0 0 1 12 14 L 4 14 A 2 2 0 0 1 2 12 L 2 4 A 2 2 0 0 1 4 2 Z M 5 8.2 L 7.2 10.5 L 11 5.8"
                 onClicked: TextFormatter.toggleCheckboxes(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
             }
