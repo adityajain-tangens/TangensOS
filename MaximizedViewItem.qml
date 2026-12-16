@@ -226,11 +226,13 @@ Item {
         }
     }
 
-    // A text formatting button on the tab, like NavigationIcon but a letter or symbol: "B", "I", "H", "•" and so on.
-    // A faint square behind it while `checked`, for bold, italics and underline that the selected text already has.
+    // A text formatting button on the tab, like NavigationIcon but a letter or symbol: "B", "I", "H", "•" and so on,
+    // or lines drawn in a 16-pixel square like NavigationIcon's when it has a `path` (an SVG path) instead.
+    // A faint square behind it while `checked`, for formatting the selected text already has.
     component FormatIcon: Item {
         id: format
         property alias text: label.text
+        property string path
         property bool bold: false
         property bool italic: false
         property bool underline: false
@@ -256,6 +258,20 @@ Item {
             font.italic: format.italic
             font.underline: format.underline
             color: "#1d1d1f"
+        }
+        Shape {
+            visible: format.path !== ""
+            anchors.centerIn: parent
+            width: 16
+            height: 16
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: "#1d1d1f"
+                strokeWidth: 1.5
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                PathSvg { path: format.path }
+            }
         }
 
         TapHandler {
@@ -484,6 +500,29 @@ Item {
                 underline: true
                 checked: navigation.editor?.cursorSelection.font.underline ?? false
                 onClicked: navigation.editor.cursorSelection.font.underline = !checked
+            }
+            ExpandedNavigationContainerItem.Gap { visible: navigation.note !== null }
+            // Lining up the selected lines on the left, in the middle or on the right: lit up for the way they already are
+            FormatIcon {
+                visible: navigation.note !== null
+                height: name.height
+                path: "M 2 3 L 14 3 M 2 6.3 L 10 6.3 M 2 9.7 L 14 9.7 M 2 13 L 10 13"
+                checked: !((navigation.editor?.cursorSelection.alignment ?? 0) & (Qt.AlignHCenter | Qt.AlignRight))
+                onClicked: navigation.editor.cursorSelection.alignment = Qt.AlignLeft
+            }
+            FormatIcon {
+                visible: navigation.note !== null
+                height: name.height
+                path: "M 2 3 L 14 3 M 4 6.3 L 12 6.3 M 2 9.7 L 14 9.7 M 4 13 L 12 13"
+                checked: ((navigation.editor?.cursorSelection.alignment ?? 0) & Qt.AlignHCenter) !== 0
+                onClicked: navigation.editor.cursorSelection.alignment = Qt.AlignHCenter
+            }
+            FormatIcon {
+                visible: navigation.note !== null
+                height: name.height
+                path: "M 2 3 L 14 3 M 6 6.3 L 14 6.3 M 2 9.7 L 14 9.7 M 6 13 L 14 13"
+                checked: ((navigation.editor?.cursorSelection.alignment ?? 0) & Qt.AlignRight) !== 0
+                onClicked: navigation.editor.cursorSelection.alignment = Qt.AlignRight
             }
             ExpandedNavigationContainerItem.Gap { visible: navigation.note !== null }
             FormatIcon {
