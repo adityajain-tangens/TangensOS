@@ -10,4 +10,7 @@ WebEngineProfile {
     storageName: "Tangens"
     // Off the record is Qt's private browsing, which keeps everything only in memory. It's on unless turned off.
     offTheRecord: false
+    // Qt's default user agent names QtWebEngine, which Google treats as a bot and answers with a captcha.
+    // Dropping that word leaves a plain Chrome user agent, still with the Chrome version Qt really runs.
+    Component.onCompleted: httpUserAgent = httpUserAgent.replace(/ QtWebEngine\/\S+/, "")
 }
