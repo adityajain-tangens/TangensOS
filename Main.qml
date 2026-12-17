@@ -43,8 +43,8 @@ ApplicationWindow {
         workspace: workspace
         // The edge thumbnails stay hidden while the pointer is on the lens
         quietArea: lens.area
-        // Gets no clicks, drags, pinches or wheel turns while the lens is open as the large sphere: those are the lens's
-        enabled: !lens.open
+        // Gets no clicks, drags, pinches or wheel turns while the pointer is on the lens, or holds it: those are the lens's
+        enabled: !lens.pointed && !lens.held
     }
 
     // The lens at the bottom left while components are maximized: clicked, back out to the workspace (LensItem.qml)

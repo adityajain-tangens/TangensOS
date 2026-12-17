@@ -19,20 +19,42 @@ Item {
     // The workspace it shows
     required property Workspace workspace
 
-    // True while the pointer is on the glass, or it's being dragged or pinched, or a component is carried out of it
-    // (until its picture is back in it): then it grows into the large sphere, or stays it (grown). A drag that slips
-    // past its edge doesn't close it.
-    readonly property bool open: hover.hovered && !hushed || panDrag.active || pinch.active || carried !== null
-    // True after a click on a component in it: it closes, and stays closed until the pointer has left it, so it doesn't
-    // open again right there, like the prototype's (lens.js hush)
+    // True while the pointer is on the glass (not once it's hushed)
+    readonly property bool pointed: hover.hovered && !hushed
+    // True while it's being dragged or pinched, or a component is carried out of it (until its picture is back in it)
+    readonly property bool held: panDrag.active || pinch.active || carried !== null
+    // True once the pointer has rested on it, until a moment after it has left it (restWait, leaveWait)
+    property bool rested: false
+    // While it's open, it grows into the large sphere, or stays it (grown). A drag that slips past its edge doesn't close
+    // it. Closed, nothing in it is hovered.
+    readonly property bool open: rested || held
+    onOpenChanged: if (!open) hoverFrame(null)
+    // True after a click on a component in it, or one dropped out of it, until the pointer has left it: it stays closed, so
+    // it doesn't open again right there, like the prototype's (lens.js hush)
     property bool hushed: false
-    // Each time it opens, it looks at your group again; opened again while it's still shrinking, it keeps looking where it
-    // was. Closed, nothing in it is hovered.
-    onOpenChanged: {
-        if (!open)
-            hoverFrame(null)
-        else if (grown === 0)
-            lookAt(LensMath.fitCamera(groupArea, seeBox, bigCenter, 1.2))
+
+    // The pointer comes onto it: it only swells a little (growTo) until the pointer has rested on it for a moment, so going
+    // past it doesn't open it. Back on it while it's still large, it opens again at once. The pointer leaves it: it stays
+    // open a moment longer, so slipping off it doesn't close it. Like the prototype's (lens.js enter(), leave()).
+    onPointedChanged: {
+        if (pointed) {
+            leaveWait.stop()
+            if (grown > 0.25)
+                rested = true
+            else
+                restWait.start()
+        } else {
+            restWait.stop()
+            leaveWait.start()
+        }
+    }
+    // How long those moments are, in milliseconds (the prototype's, config.js BIG QUICK and LEAVE)
+    Timer { id: restWait; interval: 90; onTriggered: lens.rested = true }
+    Timer { id: leaveWait; interval: 160; onTriggered: lens.rested = false }
+    // Closes it now, without that moment, until the pointer has left it if it's on it
+    function closeNow() {
+        hushed = hover.hovered
+        rested = false
     }
 
     // The component under the pointer in the large sphere, or null. The sphere draws a strong glow round it
@@ -155,7 +177,7 @@ Item {
         carried = null
         carriedOutside = false
         greyed = false
-        hushed = hover.hovered
+        closeNow()
         lookUnderPointer()
         capture.scheduleUpdate()
     }
@@ -214,10 +236,16 @@ Item {
     // How far the glass has grown: 0 the small ball, 1 the large sphere. Its place, its size, how it bends (sphere) and what
     // it sees (seen) all follow from this one number, so they always go together, whatever it grows or shrinks from and to.
     property real grown: 0
-    // How far it should be grown: small, the large sphere while it's open, or half as big while a component carried out of it
-    // is outside it. It goes there from wherever it is now.
-    readonly property real growTo: !open ? 0 : halfOpen ? halfWay : 1
+    // How far it's grown when it only swells under the pointer, before it opens (the prototype's, config.js BIG SWELL)
+    readonly property real swell: 0.07
+    // How far it should be grown: small, swelling under the pointer, the large sphere while it's open, or half as big while a
+    // component carried out of it is outside it. It goes there from wherever it is now.
+    readonly property real growTo: open ? (halfOpen ? halfWay : 1) : pointed ? swell : 0
     onGrowToChanged: {
+        // Each time it starts growing from the small ball, it looks at your group again. Growing again while it's still
+        // shrinking, it keeps looking where it was.
+        if (grown === 0)
+            lookAt(LensMath.fitCamera(groupArea, seeBox, bigCenter, 1.2))
         growEase.stop()
         growEase.to = growTo
         if (growTo > 0) {
@@ -459,7 +487,7 @@ Item {
             property real big: lens.sphere.big
         }
 
-        // The pointer on the glass: it's the large sphere while it is (open). Each time it moves, what's under it.
+        // The pointer on the glass: it opens while it is (pointed). Each time it moves, what's under it.
         HoverHandler {
             id: hover
             cursorShape: Qt.PointingHandCursor
@@ -487,7 +515,7 @@ Item {
                     lens.maximizedView.hide()
                     return
                 }
-                lens.hushed = true
+                lens.closeNow()
                 if (!lens.maximizedView.frames.includes(clicked))
                     lens.maximizedView.switchTo(clicked)
             }
