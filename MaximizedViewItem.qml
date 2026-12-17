@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Shapes
 import QtQuick.Effects
 
@@ -603,6 +604,208 @@ Item {
         }
     }
 
+    // A colour button on the tab: a tool drawn like FormatIcon's paths (`path`), with a dot of the colour it gives
+    // (`swatch`) beside it. A transparent swatch means none: an empty ring with a red line through it.
+    component ColorIcon: Item {
+        id: colorIcon
+        property string path
+        property color swatch
+        signal clicked()
+        width: 34
+        opacity: colorTap.pressed ? 0.5 : 1
+
+        Shape {
+            x: 1
+            anchors.verticalCenter: parent.verticalCenter
+            width: 16
+            height: 16
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: "#1d1d1f"
+                strokeWidth: 1.5
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathSvg { path: colorIcon.path }
+            }
+        }
+        Rectangle {
+            x: 20
+            anchors.verticalCenter: parent.verticalCenter
+            width: 13
+            height: 13
+            radius: width / 2
+            color: colorIcon.swatch
+            // So white and pale colours still show; the ring for none
+            border.width: colorIcon.swatch.a === 0 ? 1.5 : 1
+            border.color: colorIcon.swatch.a === 0 ? "#86868b" : Qt.rgba(0, 0, 0, 0.15)
+            Shape {
+                visible: colorIcon.swatch.a === 0
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: "#e0483e"
+                    strokeWidth: 1.5
+                    capStyle: ShapePath.RoundCap
+                    PathSvg { path: "M 3 10 L 10 3" }
+                }
+            }
+        }
+
+        TapHandler {
+            id: colorTap
+            onTapped: colorIcon.clicked()
+        }
+    }
+
+    // The colours each colour button offers in colorPopup: for the text black, grey and bright ones; for the highlight
+    // pale ones. And the last one picked with each, shown too (before the wheel) when it isn't one of these.
+    readonly property list<color> textColors: ["#1d1d1f", "#6e6e73", "#4b4fd8", "#3d7fd9", "#3f9a64", "#e2a63a", "#d96a3a", "#cc3f4e"]
+    readonly property list<color> highlightColors: ["#fdf0b0", "#f8d6b4", "#f6c9d0", "#e4d6f8", "#d3e1fb", "#d1eedf", "#e9eaee", "#2e2f33"]
+    property color lastTextColor: "transparent"
+    property color lastHighlightColor: "transparent"
+
+    // Gives the selected text in this editor a colour, or a highlight in it; a transparent one is none: the editor's
+    // own colour, or no highlight. Applies to the editor's selection, which it keeps while the picker has focus
+    // (TextFieldItem's persistentSelection).
+    function applyColor(editor, highlight, color) {
+        if (highlight)
+            TextFormatter.setHighlight(editor.textDocument, editor.selectionStart, editor.selectionEnd, color)
+        else
+            editor.cursorSelection.color = color.a === 0 ? editor.color : color
+        if (color.a !== 0 && highlight)
+            lastHighlightColor = color
+        else if (color.a !== 0)
+            lastTextColor = color
+        editor.revision++
+        editor.forceActiveFocus()
+    }
+
+    // What a colour button opens, under it (open() it with `parent` set to the button): its colours (after none,
+    // for the highlight), the last one picked if it isn't one of them, and a colour wheel that opens the system's colour picker. The one the text has now is ringed.
+    Popup {
+        id: colorPopup
+        property TextArea editor
+        property bool highlight
+        property color current
+        x: (parent.width - width) / 2
+        y: parent.height + 6
+        padding: 14
+        background: Rectangle {
+            color: "#f5f6f8"
+            radius: 22
+            border.color: Qt.rgba(0, 0, 0, 0.06)
+            layer.enabled: true
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                shadowColor: Qt.rgba(0, 0, 0, 0.18)
+                shadowBlur: 0.6
+                shadowVerticalOffset: 3
+            }
+        }
+
+        contentItem: Grid {
+            columns: 5
+            spacing: 14
+            Repeater {
+                // Transparent for none (only the highlight's), its colours, the last one picked, then the wheel
+                model: {
+                    const colors = colorPopup.highlight ? [Qt.color("transparent"), ...view.highlightColors] : [...view.textColors]
+                    const last = colorPopup.highlight ? view.lastHighlightColor : view.lastTextColor
+                    if (last.a !== 0 && !colors.some(c => Qt.colorEqual(c, last)))
+                        colors.push(last)
+                    return [...colors, "wheel"]
+                }
+                Item {
+                    id: cell
+                    required property var modelData
+                    required property int index
+                    readonly property bool wheel: modelData === "wheel"
+                    readonly property bool none: colorPopup.highlight && index === 0
+                    readonly property bool chosen: !wheel && (none ? colorPopup.current.a === 0
+                                                                   : Qt.colorEqual(modelData, colorPopup.current))
+                    width: 40
+                    height: 40
+                    opacity: cellTap.pressed ? 0.6 : 1
+
+                    // The ring round the chosen one
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: width / 2
+                        color: "transparent"
+                        border.width: 3.5
+                        border.color: "#4f52d9"
+                        visible: cell.chosen
+                    }
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: cell.chosen ? 30 : 36
+                        height: width
+                        radius: width / 2
+                        color: cell.none ? "white" : cell.wheel ? "transparent" : cell.modelData
+                        border.width: cell.wheel ? 0 : 1
+                        border.color: Qt.rgba(0, 0, 0, 0.1)
+                        // None: a red line across
+                        Rectangle {
+                            visible: cell.none
+                            anchors.centerIn: parent
+                            width: 2.5
+                            height: parent.width * 0.78
+                            radius: width / 2
+                            rotation: 45
+                            color: "#e0483e"
+                        }
+                        // The wheel: the colours going round
+                        Shape {
+                            visible: cell.wheel
+                            anchors.fill: parent
+                            preferredRendererType: Shape.CurveRenderer
+                            ShapePath {
+                                strokeColor: "transparent"
+                                fillGradient: ConicalGradient {
+                                    centerX: 18; centerY: 18
+                                    GradientStop { position: 0.0; color: "#e74c3c" }
+                                    GradientStop { position: 0.17; color: "#f1c40f" }
+                                    GradientStop { position: 0.33; color: "#2ecc71" }
+                                    GradientStop { position: 0.5; color: "#1abc9c" }
+                                    GradientStop { position: 0.67; color: "#3498db" }
+                                    GradientStop { position: 0.83; color: "#9b59b6" }
+                                    GradientStop { position: 1.0; color: "#e74c3c" }
+                                }
+                                PathAngleArc { centerX: 18; centerY: 18; radiusX: 18; radiusY: 18; sweepAngle: 360 }
+                            }
+                        }
+                    }
+
+                    TapHandler {
+                        id: cellTap
+                        onTapped: {
+                            colorPopup.close()
+                            if (cell.wheel) {
+                                colorDialog.editor = colorPopup.editor
+                                colorDialog.highlight = colorPopup.highlight
+                                colorDialog.selectedColor = colorPopup.current.a === 0 ? "yellow" : colorPopup.current
+                                colorDialog.open()
+                            } else {
+                                view.applyColor(colorPopup.editor, colorPopup.highlight, cell.modelData)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The system's colour picker, from colorPopup's wheel. The highlight one shows opacity too: picking a fully
+    // see-through colour takes the highlight off.
+    ColorDialog {
+        id: colorDialog
+        property TextArea editor
+        property bool highlight
+        options: highlight ? ColorDialog.ShowAlphaChannel : 0
+        onAccepted: view.applyColor(editor, highlight, selectedColor)
+    }
+
     // The font and size lists on the tab: no box, no hovering of their own (it'd take it from the glass under them),
     // never taking focus so the text keeps its selection. As tall as the other buttons, so the colour that goes
     // to the hovered one is the same height on each.
@@ -894,6 +1097,47 @@ Item {
                 checked: navigation.listKind === "checkboxes"
                 path: "M 4 2 L 12 2 A 2 2 0 0 1 14 4 L 14 12 A 2 2 0 0 1 12 14 L 4 14 A 2 2 0 0 1 2 12 L 2 4 A 2 2 0 0 1 4 2 Z M 5 8.2 L 7.2 10.5 L 11 5.8"
                 onClicked: TextFormatter.toggleCheckboxes(navigation.editor.textDocument, navigation.editor.selectionStart, navigation.editor.selectionEnd)
+            }
+            ExpandedNavigationContainerItem.Gap { visible: navigation.note !== null; property bool secondRow: true }
+            // The text's colour: a pen
+            ColorIcon {
+                id: textColorButton
+                property bool secondRow: true
+                visible: navigation.note !== null
+                height: name.height
+                path: "M 2.5 13.5 L 3.2 10.6 L 10.8 3 A 1.6 1.6 0 0 1 13 5.2 L 5.4 12.8 Z M 9.4 4.4 L 11.6 6.6"
+                swatch: navigation.editor?.cursorSelection.color ?? "#1d1d1f"
+                onClicked: {
+                    colorPopup.parent = textColorButton
+                    colorPopup.editor = navigation.editor
+                    colorPopup.highlight = false
+                    // The editor's own colour counts as the black
+                    colorPopup.current = Qt.colorEqual(swatch, navigation.editor.color) ? "#1d1d1f" : swatch
+                    colorPopup.open()
+                }
+            }
+            // Its highlight: a paintbrush. Again whenever the text changes or the cursor moves, like listKind.
+            ColorIcon {
+                id: highlightButton
+                property bool secondRow: true
+                visible: navigation.note !== null
+                height: name.height
+                path: "M 14 2 L 8.8 7.2 M 7 6.2 L 9.8 9 M 7 6.2 C 4.6 6.6 4.6 9 4.2 10.4 C 3.9 11.8 3.2 12.8 2 13.8 C 5.6 14.2 9.2 13 9.8 9"
+                swatch: {
+                    const editor = navigation.editor
+                    if (!editor)
+                        return "transparent"
+                    editor.revision
+                    editor.cursorPosition
+                    return TextFormatter.highlight(editor.textDocument, editor.selectionStart, editor.selectionEnd)
+                }
+                onClicked: {
+                    colorPopup.parent = highlightButton
+                    colorPopup.editor = navigation.editor
+                    colorPopup.highlight = true
+                    colorPopup.current = swatch
+                    colorPopup.open()
+                }
             }
         }
     }

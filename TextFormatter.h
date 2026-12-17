@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QObject>
 #include <QQuickTextDocument>
 #include <QtQml/qqmlregistration.h>
@@ -22,6 +23,11 @@ public:
     // Makes the bullets, numbers and checkboxes on the lines the same font and size as the text they start with.
     // Done when the lines become a list; call it again when their text's font or size changes.
     Q_INVOKABLE void matchMarkers(QQuickTextDocument *document, int start, int end);
+    // The highlight behind the text from start to end (the colour of its first character), or transparent for none.
+    // QML's TextSelection has the text's colour but not this.
+    Q_INVOKABLE QColor highlight(QQuickTextDocument *document, int start, int end);
+    // Highlights the text from start to end in this colour; a fully transparent one takes the highlight off
+    Q_INVOKABLE void setHighlight(QQuickTextDocument *document, int start, int end, const QColor &color);
 
     // The lines with a checkbox, for drawing our own box over Qt's (TextFieldItem), in the document's coordinates:
     // for each, where it starts (`start`), whether it's ticked (`checked`), the rectangle Qt's box is drawn in
