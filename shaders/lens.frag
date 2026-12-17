@@ -203,28 +203,33 @@ void main() {
 
     // The light, from the top left. N: which way the ball's surface faces here (out from its middle); facing: how much
     // that is toward the light (1), or away from it (-1). Then the prototype's light, in its order.
+    // The large sphere keeps its light at its rim, so what's in it is clear and bright nearly all the way out: how far out
+    // each pixel counts as being (rimward) stays low until close to the rim. It slides there as the ball grows (big).
+    float rimward = mix(r, pow(min(r, 1.0), 5.0), big);
     vec2 N = p / max(length(p), 1e-4);
     vec2 L = normalize(vec2(-0.55, -0.83));
     float facing = dot(N, L), near = max(facing, 0.0), far = max(-facing, 0.0);
     // What its rim reflects: the room around it, soft, a little brighter on the side toward the light
     vec3 sky = vec3(0.5, 0.54, 0.6) + 0.12 * facing;
     // How much it reflects: more and more toward the rim, where it's seen at a glancing angle
-    float reflects = pow(1.0 - z, 2.2);
-    // Through clear glass: a breath of cool tint, darker toward the rim
-    vec3 lightCol = col * vec3(0.925, 0.94, 0.96) * (1.0 - vec3(0.34, 0.3, 0.25) * pow(r, 4.0));
+    float reflects = pow(1.0 - sqrt(max(0.0, 1.0 - rimward * rimward)), 2.2);
+    // Through clear glass: a breath of cool tint, fainter on the large sphere, darker toward the rim
+    vec3 tint = mix(vec3(0.925, 0.94, 0.96), vec3(0.97, 0.975, 0.985), big);
+    vec3 lightCol = col * tint * (1.0 - vec3(0.34, 0.3, 0.25) * pow(rimward, 4.0));
     // Its body is thicker away from the light: a little shade there near the rim, never on the rim itself
-    lightCol *= 1.0 - 0.16 * smoothstep(0.45, 0.92, r) * smoothstep(0.4, -1.0, facing);
+    lightCol *= 1.0 - 0.16 * smoothstep(0.45, 0.92, rimward) * smoothstep(0.4, -1.0, facing);
     // The rim clears: it carries the light round, more on the lit side
     lightCol = mix(lightCol, sky * 1.12, reflects * mix(0.42, 0.62, near));
     // The caustic: the light it has gathered, a soft crescent just inside the rim, opposite the light
-    lightCol += (sky * 0.7 + 0.06) * 0.55 * exp(-pow((r - 0.87) / 0.1, 2.0)) * pow(far, 2.0);
-    // The glint, right on the rim toward the light: a thin bright line about 1.7 pixels in
+    lightCol += (sky * 0.7 + 0.06) * 0.55 * exp(-pow((rimward - 0.87) / 0.1, 2.0)) * pow(far, 2.0);
+    // The glint, right on the rim toward the light: a thin bright line about 1.7 pixels in; on the large sphere about 3.7
+    // pixels in, and three times as wide
     float depth = max(inside, 0.0);
-    lightCol += vec3(1.0, 0.995, 0.98) * 0.85 * exp(-pow((depth - 1.7) / 1.25, 2.0)) * pow(near, 1.7);
+    lightCol += vec3(1.0, 0.995, 0.98) * 0.85 * exp(-pow((depth - 1.7 - 2.0 * big) / (1.25 + 2.5 * big), 2.0)) * pow(near, 1.7);
     // ... its fainter answer all round, strongest on the far side
     lightCol += vec3(1.0) * 0.34 * exp(-pow((depth - 1.5) / 1.1, 2.0)) * (0.22 + pow(far, 2.5));
-    // ... and a soft highlight a few pixels in, toward the light
-    lightCol += vec3(1.0) * 0.16 * exp(-pow((depth - 5.5) / 3.2, 2.0)) * pow(near, 2.2);
+    // ... and a soft highlight a few pixels in, toward the light; on the large sphere a wide sheen about 25 pixels in
+    lightCol += vec3(1.0) * 0.16 * exp(-pow((depth - 5.5 - 20.0 * big) / (3.2 + 16.0 * big), 2.0)) * pow(near, 2.2);
     col = mix(col, lightCol, lit);
     // Half a shade of noise either way, so the smooth shades show no steps
     col += (noise(gl_FragCoord.xy) - 0.5) / 255.0;

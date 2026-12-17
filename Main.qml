@@ -37,6 +37,7 @@ ApplicationWindow {
             components: componentList
             // The maximized ones, shown in their places meanwhile (and so in the lens's picture of it)
             maximizedFrames: maximizedView.frames
+            lensScale: lens.camScale
             // Gets no clicks, drags, pinches or wheel turns while a component is maximized
             enabled: maximizedView.frames.length === 0
             onComponentClicked: (frame) => maximizedView.show(frame)
