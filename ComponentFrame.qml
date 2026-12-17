@@ -27,6 +27,16 @@ Rectangle {
     required property string componentId
     // The name typed for it, when it was on its own and its title was edited. Empty for none.
     required property string customName
+    // The id of the component it's fanned behind, when it was dragged onto one (Workspace.qml arrangeFans()), and
+    // where it is in that fan. Fanned, it's drawn inside that one, behind it, peeking out of one side, and its glow
+    // and shadow are hidden.
+    required property string stackedOn
+    required property int stackOrder
+    readonly property bool fanned: stackedOn !== ""
+    // Its place among the others fanned behind the same one: the later ones over the earlier ones
+    property real fanZ: -1
+    // True for a moment while it's moved in or out of a fan: it goes straight to its new place, without gliding
+    property bool jumping: false
     // What the item inside calls itself, for items that know it, like a web page's title. Empty for the others.
     readonly property string title: content.item !== null && "title" in content.item ? content.item.title : ""
     // The item inside, like a WebViewItem, once it's loaded; null before
@@ -161,16 +171,16 @@ Rectangle {
     border.width: 0
     // In front of the others while it, or something in it, is dragged, or while it's held still to be dragged
     // alone (solo)
-    z: dragging || solo || (content.item?.dragging ?? false) ? 1 : 0
+    z: fanned ? fanZ : dragging || solo || (content.item?.dragging ?? false) ? 1 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
     // A maximized one is moved by MaximizedViewItem's own animations instead.
     // Nor while it glides (glideBy()), which moves it itself.
-    Behavior on x { enabled: !frame.maximized && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on y { enabled: !frame.maximized && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on width { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on height { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on x { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on y { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on width { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on height { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
     // ---- How it moves as it's pressed, snapped and let go (LiftKeyframes.js; SnapManager.qml says when) ----------
 
@@ -506,7 +516,7 @@ Rectangle {
         radius: frame.radius
         color: "black"
         opacity: Math.max(0, Math.min(1, frame.look.shadowAlpha))
-        visible: frame.shadowLayer !== null && !frame.maximized && opacity > 0
+        visible: frame.shadowLayer !== null && !frame.maximized && !frame.fanned && opacity > 0
         transform: [
             Rotation { origin.x: frame.swingOrigin.x; origin.y: frame.swingOrigin.y; angle: frame.swingShown },
             Translate { x: frame.look.shadowX; y: frame.look.shadowY },
@@ -610,7 +620,7 @@ Rectangle {
         y: frame.y - room
         width: frame.width + room * 2
         height: frame.height + room * 2
-        visible: frame.glowLayer !== null && !frame.maximized
+        visible: frame.glowLayer !== null && !frame.maximized && !frame.fanned
         onVisibleChanged: if (visible) glowFadeIn.restart()
         Component.onCompleted: glowFadeIn.restart()
         property real fadeIn: 1

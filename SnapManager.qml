@@ -32,8 +32,11 @@ QtObject {
     property point grabOffset
     // How far they've been moved from where they started
     property point moved
-    // The component the dragged one will join in a grid if let go now, or null (Workspace.qml mergeTargetFor())
+    // The component the dragged one will be fanned behind if let go now, or null (Workspace.qml mergeTargetFor())
     property ComponentFrame mergeTarget: null
+    // The one the dragged one was fanned behind before this drag pulled it out, or null. Let go over others, it goes
+    // back into that one's fan.
+    property ComponentFrame pulledFrom: null
     // The snap now: { member: which of dragGroup is snapped, edge: its side that is ("left", "right", "top",
     // "bottom"), target: the component it's snapped to, x, y: where member goes (null for a way that's free) }, or null
     property var snap: null
@@ -144,9 +147,11 @@ QtObject {
 
     function dragStarted(frame) {
         const components = workspace.components
+        // A fanned one is pulled out of its fan, and dragged on its own
+        pulledFrom = frame.fanned ? workspace.pullOut(frame) : null
         components.startChange()
         workspace.boundsAtDragStart = components.bounds
-        dragGroup = frame.solo ? [frame] : workspace.groupOf(frame)
+        dragGroup = frame.solo || pulledFrom !== null ? [frame] : workspace.groupOf(frame)
         dragStarts = dragGroup.map(f => Qt.rect(f.area.x, f.area.y, f.area.width, f.area.height))
         const p = frame.parent.mapFromItem(null, frame.dragPressPoint.x, frame.dragPressPoint.y)
         grabOffset = Qt.point(p.x - frame.area.x, p.y - frame.area.y)
@@ -238,8 +243,8 @@ QtObject {
                  x: across ? best.x : corner, y: across ? corner : best.y }
     }
 
-    // Let go: dropped on a component it can merge with, they become one grid. Dropped over others, it goes back to
-    // where it was picked up.
+    // Let go: dropped on another component, it's fanned behind that one. Dropped over others, it goes back to where it
+    // was picked up: into its fan again, if it was pulled out of one.
     function dropped(frame) {
         if (movingFrame !== frame)
             return
@@ -248,7 +253,7 @@ QtObject {
             const target = mergeTarget
             mergeTarget = null
             snap = null
-            workspace.merge(frame, target)
+            workspace.fan(frame, target)
         } else {
             const g = workspace.components.componentGap
             const others = workspace.frames().filter(f => !group.includes(f))
@@ -257,12 +262,17 @@ QtObject {
                 if (snap !== null)
                     snap.member.unsnap()
                 snap = null
-                for (const f of group)
-                    f.glideBy(moved.x, moved.y)
-                workspace.components.moveComponents(group.map(f => f.index), 0, 0)
+                if (pulledFrom !== null) {
+                    workspace.fan(frame, pulledFrom)
+                } else {
+                    for (const f of group)
+                        f.glideBy(moved.x, moved.y)
+                    workspace.components.moveComponents(group.map(f => f.index), 0, 0)
+                }
             }
         }
         dragGroup = []
+        pulledFrom = null
         movingFrame = null
         // The groups may have changed: their names follow them
         Qt.callLater(workspace.syncGroupNames)

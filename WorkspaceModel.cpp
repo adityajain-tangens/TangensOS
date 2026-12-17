@@ -30,6 +30,8 @@ QVariant WorkspaceModel::data(const QModelIndex &index, int role) const
     case ScrollRole: return m_scrolls.at(index.row());
     case IdRole: return m_ids.at(index.row());
     case NameRole: return m_names.at(index.row());
+    case StackedOnRole: return m_stackedOn.at(index.row());
+    case StackOrderRole: return m_stackOrders.at(index.row());
     }
     return {};
 }
@@ -38,19 +40,21 @@ QVariant WorkspaceModel::data(const QModelIndex &index, int role) const
 QHash<int, QByteArray> WorkspaceModel::roleNames() const
 {
     return { { AreaRole, "area" }, { ItemRole, "item" }, { FileRole, "file" }, { TextRole, "text" }, { ScrollRole, "scroll" },
-             { IdRole, "componentId" }, { NameRole, "customName" } };
+             { IdRole, "componentId" }, { NameRole, "customName" },
+             { StackedOnRole, "stackedOn" }, { StackOrderRole, "stackOrder" } };
 }
 
 bool WorkspaceModel::addComponent(const QString &item, const QString &file, int x, int y, const QString &text,
                                   const QVariant &scroll)
 {
     const QPoint spot(x, y);
-    for (const QRect &other : m_components) {
+    const QList<QRect> taken = laidOut();
+    for (const QRect &other : taken) {
         if (other.contains(spot))
             return false;
     }
 
-    const QRect component = nearestFreeSpot(QRect(x, y, newWidth, newHeight), m_components);
+    const QRect component = nearestFreeSpot(QRect(x, y, newWidth, newHeight), taken);
 
     const int at = m_components.size();
     beginInsertRows({}, at, at);
@@ -62,6 +66,8 @@ bool WorkspaceModel::addComponent(const QString &item, const QString &file, int 
     m_scrolls.append(scroll);
     m_ids.append(newId());
     m_names.append(QString());
+    m_stackedOn.append(QString());
+    m_stackOrders.append(0);
     endInsertRows();
     emit boundsChanged();
     return true;
@@ -120,8 +126,76 @@ void WorkspaceModel::setGroupNames(const QVariantList &names)
     emit groupNamesChanged();
 }
 
+void WorkspaceModel::setStackedOn(int component, const QString &host, int x, int y)
+{
+    const QString id = m_ids.at(component);
+    if (host.isEmpty()) {
+        m_components[component].moveTo(x, y);
+        m_stackedOn[component] = QString();
+        m_atStart[component] = m_components.at(component);
+    } else {
+        // After the others in the fan: its own fanned ones (in their order), then it
+        int next = 0;
+        for (int i = 0; i < m_ids.size(); ++i)
+            if (m_stackedOn.at(i) == host)
+                next = qMax(next, m_stackOrders.at(i) + 1);
+        for (int i = 0; i < m_ids.size(); ++i)
+            if (m_stackedOn.at(i) == id) {
+                m_stackedOn[i] = host;
+                m_stackOrders[i] += next;
+            }
+        int last = next;
+        for (int i = 0; i < m_ids.size(); ++i)
+            if (m_stackedOn.at(i) == host)
+                last = qMax(last, m_stackOrders.at(i) + 1);
+        m_stackedOn[component] = host;
+        m_stackOrders[component] = last;
+    }
+    emit dataChanged(index(0), index(m_components.size() - 1), { AreaRole, StackedOnRole, StackOrderRole });
+    emit boundsChanged();
+}
+
+void WorkspaceModel::bringToFront(int component)
+{
+    const QString hostId = m_stackedOn.at(component);
+    const int host = m_ids.indexOf(hostId);
+    if (host < 0)
+        return;
+    const QString id = m_ids.at(component);
+    m_components[component] = m_components.at(host);
+    m_atStart[component] = m_components.at(component);
+    for (int i = 0; i < m_ids.size(); ++i)
+        if (m_stackedOn.at(i) == hostId)
+            m_stackedOn[i] = id;
+    m_stackedOn[host] = id;
+    m_stackOrders[host] = m_stackOrders.at(component);
+    m_stackedOn[component] = QString();
+    emit dataChanged(index(0), index(m_components.size() - 1), { AreaRole, StackedOnRole, StackOrderRole });
+    emit boundsChanged();
+}
+
+QList<QRect> WorkspaceModel::laidOut() const
+{
+    QList<QRect> out;
+    for (int i = 0; i < m_components.size(); ++i)
+        if (m_stackedOn.at(i).isEmpty())
+            out.append(m_components.at(i));
+    return out;
+}
+
 void WorkspaceModel::removeComponent(int component)
 {
+    // The ones fanned behind it are let out, each at the nearest free spot to where it was
+    const QString id = m_ids.at(component);
+    const QPoint at = m_components.at(component).topLeft();
+    for (int i = 0; i < m_ids.size(); ++i)
+        if (m_stackedOn.at(i) == id) {
+            m_stackedOn[i] = QString();
+            m_components[i] = nearestFreeSpot(QRect(at, m_components.at(i).size()), laidOut());
+            m_atStart[i] = m_components.at(i);
+            emit dataChanged(index(i), index(i), { AreaRole, StackedOnRole });
+        }
+
     beginRemoveRows({}, component, component);
     m_components.removeAt(component);
     m_items.removeAt(component);
@@ -130,6 +204,9 @@ void WorkspaceModel::removeComponent(int component)
     m_scrolls.removeAt(component);
     m_ids.removeAt(component);
     m_names.removeAt(component);
+    m_stackedOn.removeAt(component);
+    m_stackOrders.removeAt(component);
+    m_atStart.removeAt(component);
     endRemoveRows();
     emit boundsChanged();
 }
@@ -192,7 +269,7 @@ void WorkspaceModel::place(const QHash<int, QRect> &moved)
     for (qsizetype p = 0; p < pushers.size() && p < limit; ++p) {
         const QRect pusher = result.at(pushers.at(p));
         for (int i = 0; i < result.size(); ++i) {
-            if (moved.contains(i) || i == pushers.at(p) || !tooClose(result.at(i), pusher))
+            if (moved.contains(i) || i == pushers.at(p) || !m_stackedOn.at(i).isEmpty() || !tooClose(result.at(i), pusher))
                 continue;
             const QRect r = result.at(i);
             // How far it has to go right, left, down or up to be one gap away; it goes the shortest of them
@@ -219,7 +296,7 @@ void WorkspaceModel::place(const QHash<int, QRect> &moved)
 QRect WorkspaceModel::bounds() const
 {
     QRect all;
-    for (const QRect &component : m_components)
+    for (const QRect &component : laidOut())
         all |= component;
     return all;
 }
