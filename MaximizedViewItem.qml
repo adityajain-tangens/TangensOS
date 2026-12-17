@@ -116,16 +116,18 @@ Item {
         const all = Array.from(aspects)
         if (roomSide >= 0)
             all.splice(roomSide, 0, roomAspect)
-        return all
+        return flipped ? all.reverse() : all
     }
     readonly property var slotKeeps: {
         const all = frames.map(f => f.isPicture)
         if (roomSide >= 0)
             all.splice(roomSide, 0, roomKeeps)
-        return all
+        return flipped ? all.reverse() : all
     }
-    // The slot of the shown one at this place in frames: after the room, one further along
+    // The slot of the shown one at this place in frames: after the room, one further along; flipped, the other one's
     function slotOf(i) {
+        if (flipped)
+            return 1 - i
         return roomSide >= 0 && i >= roomSide ? i + 1 : i
     }
     // Where each shown one goes, in the same order as frames
@@ -152,28 +154,77 @@ Item {
         }
         if (side === roomSide)
             return
+        slideAfter(() => {
+            if (side >= 0) {
+                roomAspect = frame.aspect
+                roomKeeps = frame.isPicture
+                roomFrame = frame
+            }
+            roomSide = side
+        })
+    }
+    // Changes the slots, by calling `change`, and slides each shown one from where it is to its new one
+    function slideAfter(change) {
         // Where each shown one is now, before the slots change. (Setting each to where it already is doesn't stop it
         // following its slot: it would jump to its new one as soon as they change.)
-        const starts = frames.map(f => Qt.rect(f.x, f.y, f.width, f.height))
-        if (side >= 0) {
-            roomAspect = frame.aspect
-            roomKeeps = frame.isPicture
-            roomFrame = frame
-        }
-        roomSide = side
+        const shown = Array.from(frames), starts = shown.map(f => Qt.rect(f.x, f.y, f.width, f.height))
+        change()
         // Each put back where it was (no longer following its slot), to glide from there to its new one
-        frames.forEach((shown, i) => {
-            shown.x = starts[i].x
-            shown.y = starts[i].y
-            shown.width = starts[i].width
-            shown.height = starts[i].height
+        shown.forEach((frame, i) => {
+            frame.x = starts[i].x
+            frame.y = starts[i].y
+            frame.width = starts[i].width
+            frame.height = starts[i].height
         })
         // A slide: each laid out once, for the slot it's going to, and only stretched on the way (ComponentFrame
         // heldLayout)
         const slots = frameSlots()
         glideTo(slots, true)
-        frames.forEach((shown, i) => shown.heldLayout = shown.layoutFor(slots[i].width, slots[i].height))
+        frames.forEach((frame, i) => frame.heldLayout = frame.layoutFor(slots[i].width, slots[i].height))
     }
+
+    // Swapping two side by side, like the prototype's (renderer.js dragSides()): one is carried by the row above it (its
+    // tab, or the empty part), in front of the other. Each time the pointer crosses the middle, the other slides to the
+    // half left free. Let go, the one carried slides into its half.
+    // The one carried (or carried last), true while it's in the hand, and where it was picked up
+    property ComponentFrame carriedFrame: null
+    property bool carrying: false
+    property point carriedFrom
+    // True while the two have traded halves but it's still in the hand. Their order in frames only changes once it's let
+    // go (letGo()): that makes their tabs anew, which would end the drag.
+    property bool flipped: false
+    // The one in front of the other: the one carried, until it has slid into its half
+    readonly property ComponentFrame frontFrame: carrying || glide.running ? carriedFrame : null
+    Binding {
+        target: view.frontFrame
+        property: "z"
+        value: 3
+        when: view.frontFrame !== null
+    }
+    function pickUp(frame) {
+        carriedFrame = frame
+        carriedFrom = Qt.point(frame.x, frame.y)
+        carrying = true
+    }
+    // Moved this far from where it was picked up, the pointer now at `pointerX`. Up and down, it only follows a quarter
+    // of the way, so it stays about level.
+    function carry(dx, dy, pointerX) {
+        carriedFrame.x = carriedFrom.x + dx
+        carriedFrame.y = carriedFrom.y + dy / 4
+        if ((pointerX < width / 2 ? 0 : 1) !== slotOf(frames.indexOf(carriedFrame)))
+            slideAfter(() => flipped = !flipped)
+    }
+    function letGo() {
+        slideAfter(() => {
+            carrying = false
+            if (flipped) {
+                frames = Array.from(frames).reverse()
+                aspects = Array.from(aspects).reverse()
+                flipped = false
+            }
+        })
+    }
+
     // The one room is made for (its name and colour, on its placeholder)
     property ComponentFrame roomFrame: null
     // The lens says the one it carried was let go, its picture at `from` in this view: with room made for it, it's
@@ -265,7 +316,7 @@ Item {
     // its thumbnail, or where it's drawn on the workspace when not given
     // Put beside one shown, `side` says where: 0 on its left, 1 on its right; not given, by their places on the workspace.
     function show(component, from, side) {
-        if (shrinking || switching)
+        if (shrinking || switching || carrying)
             return
         roomSide = -1
         from = from ?? workspace.areaIn(component, view)
@@ -461,6 +512,9 @@ Item {
     }
     onGlidedChanged: {
         frames.forEach((frame, i) => {
+            // In the hand, it follows the pointer instead (carry())
+            if (carrying && frame === carriedFrame)
+                return
             const from = glideStarts[i], to = glideEnds[i]
             frame.x = from.x + (to.x - from.x) * glided
             frame.y = from.y + (to.y - from.y) * glided
@@ -481,6 +535,9 @@ Item {
         easing.type: Easing.OutCubic
 
         onFinished: {
+            // Only the other one has slid to its half: the one in the hand does once it's let go
+            if (view.carrying)
+                return
             // Laid out for where they are now, as always
             for (const frame of view.frames)
                 frame.heldLayout = Qt.size(0, 0)
@@ -640,6 +697,30 @@ Item {
         popup.margins: 8
     }
 
+    // Two side by side: the whole row above each is what it's carried by, to swap them (pickUp()). Behind its tab, so clicks
+    // on the buttons there, and selecting in a field, work as usual.
+    Repeater {
+        model: view.frames
+        Item {
+            id: row
+            required property ComponentFrame modelData
+            z: modelData === view.frontFrame ? 2 : -1
+            x: modelData.x
+            y: modelData.y - view.closeSpace
+            width: modelData.width
+            height: view.closeSpace
+            DragHandler {
+                target: null
+                enabled: view.frames.length === 2 && view.arrived && !view.switching
+                // Let go a moment later, once this is done: it can make this row anew
+                onActiveChanged: active ? view.pickUp(row.modelData) : Qt.callLater(view.letGo)
+                onCentroidChanged: if (active) view.carry(centroid.scenePosition.x - centroid.scenePressPosition.x,
+                                                          centroid.scenePosition.y - centroid.scenePressPosition.y,
+                                                          centroid.scenePosition.x)
+            }
+        }
+    }
+
     // For each shown component: the glass tab behind it, over it and the space above it, its tab at the top
     // left, its top level with the X button's. Behind the components, in front of the click catcher below.
     // Shown once they've grown.
@@ -648,7 +729,7 @@ Item {
         ExpandedNavigationContainerItem {
             id: navigation
             required property ComponentFrame modelData
-            z: -1
+            z: modelData === view.frontFrame ? 2 : -1
             x: modelData.x
             y: modelData.y - view.closeSpace
             width: modelData.width
@@ -877,7 +958,7 @@ Item {
         Item {
             id: watcher
             // In front of the click catcher below, so its X button can be clicked
-            z: 1
+            z: modelData === view.frontFrame ? 4 : 1
             required property ComponentFrame modelData
             // Where it was when the current resize started
             property rect resizeStart
