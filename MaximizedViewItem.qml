@@ -67,10 +67,12 @@ Item {
         const place = MaximizedSize.area(width, height)
         if (aspects.length === 2) {
             const split = MaximizedSize.splitGap
-            const halfWidth = (place.width - split) / 2, halfHeight = place.height - closeSpace
+            // The left one takes leftShare of the width (splitShare), the right one the rest
+            const leftWidth = (place.width - split) * leftShare, halfHeight = place.height - closeSpace
             const top = place.y + closeSpace
             return aspects.map((aspect, i) => {
-                const x = place.x + i * (halfWidth + split)
+                const x = i === 0 ? place.x : place.x + leftWidth + split
+                const halfWidth = i === 0 ? leftWidth : place.width - split - leftWidth
                 if (!(keeps?.[i] ?? false))
                     return Qt.rect(Math.round(x), Math.round(top), Math.round(halfWidth), Math.round(halfHeight))
                 // A picture: as big as fits, keeping its shape, in the middle of its half
@@ -98,6 +100,19 @@ Item {
             }
         })
         return rects
+    }
+
+    // Two side by side: how much of the width the first in frames takes, 0..1. The handle between them changes it
+    // (splitHandle). Each new pair starts at halves (show()).
+    property real splitShare: 0.5
+    // ... and how much the one on the left takes: the first's, or while they've traded halves, the other's, each still at
+    // least 220 pixels wide if the window gets narrower. With one shown and room made beside it, halves.
+    readonly property real leftShare: frames.length !== 2 ? 0.5 : allowedShare(flipped ? 1 - splitShare : splitShare)
+    // The share that leaves each at least 220 pixels wide (the prototype's), closest to `share`
+    function allowedShare(share) {
+        const all = MaximizedSize.area(width, height).width - MaximizedSize.splitGap
+        const least = Math.min(0.5, 220 / Math.max(1, all))
+        return Math.min(1 - least, Math.max(least, share))
     }
 
     // Room for one more beside the one shown, while one is carried out of the lens over this view, like the prototype's
@@ -220,6 +235,8 @@ Item {
             if (flipped) {
                 frames = Array.from(frames).reverse()
                 aspects = Array.from(aspects).reverse()
+                // Each keeps its width
+                splitShare = 1 - splitShare
                 flipped = false
             }
         })
@@ -319,6 +336,7 @@ Item {
         if (shrinking || switching || carrying)
             return
         roomSide = -1
+        splitShare = 0.5
         from = from ?? workspace.areaIn(component, view)
         component.maximized = true
         component.parent = view
@@ -695,6 +713,47 @@ Item {
         popup.y: height
         popup.height: Math.min(popup.implicitContentHeight + popup.topPadding + popup.bottomPadding, 300)
         popup.margins: 8
+    }
+
+    // Two side by side: the gap between them, and a little of each one's inner edge, is a handle, like the prototype's
+    // (split-size.js, style.css .split-bar). Dragged left or right, the edge they share moves: one grows as the other
+    // shrinks. Over it, a small grey bar shows in the middle of the gap.
+    Item {
+        id: splitHandle
+        z: 2
+        visible: view.frames.length === 2 && view.arrived && !view.carrying && !view.switching && !view.shrinking
+        // The gap, and 8 pixels into each side
+        readonly property rect place: MaximizedSize.area(view.width, view.height)
+        width: MaximizedSize.splitGap + 2 * 8
+        height: place.height - view.closeSpace
+        x: place.x + (place.width - MaximizedSize.splitGap) * view.leftShare + MaximizedSize.splitGap / 2 - width / 2
+        y: place.y + view.closeSpace
+
+        HoverHandler {
+            id: splitHover
+            cursorShape: Qt.SplitHCursor
+        }
+        DragHandler {
+            id: splitDrag
+            target: null
+            cursorShape: Qt.SplitHCursor
+            // The share when the drag started; then it's that, moved by as far as the pointer has gone
+            property real startShare
+            onActiveChanged: if (active) startShare = view.splitShare
+            onActiveTranslationChanged: if (active) {
+                const all = splitHandle.place.width - MaximizedSize.splitGap
+                view.splitShare = view.allowedShare(startShare + activeTranslation.x / Math.max(1, all))
+            }
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            width: 4
+            height: 44
+            radius: 2
+            color: "#1d1d1f"
+            opacity: splitHover.hovered || splitDrag.active ? 0.25 : 0
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+        }
     }
 
     // Two side by side: the whole row above each is what it's carried by, to swap them (pickUp()). Behind its tab, so clicks
