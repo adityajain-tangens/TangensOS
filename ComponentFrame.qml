@@ -127,6 +127,10 @@ Rectangle {
     // Sent when it's right-clicked to ask the AI about what's inside, with where it was clicked in the window.
     // context has the selected text, the text around it and an image, each only if there is one.
     signal askAbout(var context, point scenePosition)
+    // Sent when the item inside wants a new web page next to it, like a WebViewItem's link Cmd+clicked
+    signal openBeside(var request)
+    // Sent when the item inside wants to be closed, like a WebViewItem's page closing itself
+    signal closeWanted()
 
     // Its corners, like the prototype's (config.js CANVAS RADIUS and RADIUS_PIC, FOCUS R; renderer.js radiusOf()).
     // On the workspace, in workspace pixels, so they zoom with everything: 32, or 10 for a picture, so little of it is
@@ -783,6 +787,8 @@ Rectangle {
                     if ("maximized" in item) item.maximized = Qt.binding(() => frame.maximized)
                     if ("shrink" in item) item.shrink = Qt.binding(() => frame.shrink)
                     if ("contentShown" in item) item.contentShown.connect(tabColorLater.restart)
+                    if ("openBeside" in item) item.openBeside.connect(frame.openBeside)
+                    if ("closeWanted" in item) item.closeWanted.connect(frame.closeWanted)
                     tabColorLater.restart()
                 }
             }

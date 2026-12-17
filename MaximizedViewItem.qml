@@ -326,6 +326,20 @@ Item {
         glideTo(frameSlots())
     }
 
+    // Stops showing one of several shown, which is about to be deleted; the others slide to fill its place
+    function drop(frame) {
+        const i = frames.indexOf(frame)
+        if (i < 0 || frames.length < 2 || shrinking || switching)
+            return false
+        frames = Array.from(frames).filter(f => f !== frame)
+        const left = Array.from(aspects)
+        left.splice(i, 1)
+        aspects = left
+        resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
+        glideTo(frameSlots(), true)
+        return true
+    }
+
     function hide() {
         if (frames.length === 0 || shrinking || switching)
             return

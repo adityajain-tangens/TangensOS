@@ -27,6 +27,24 @@ ApplicationWindow {
         enabled: maximizedView.frames.length === 0
         onComponentClicked: (frame) => maximizedView.show(frame)
         onAskAbout: (context, scenePosition) => askPopup.ask(context, scenePosition)
+        // A web page that closed itself, like a sign-in page once it's done: its component is deleted. If it's the only
+        // one maximized, they shrink back first, and it's deleted once it's back on the workspace.
+        onCloseWanted: (frame) => {
+            if (!frame.maximized || maximizedView.drop(frame))
+                workspace.remove(frame)
+            else {
+                closeAfterHide.frame = frame
+                maximizedView.hide()
+            }
+        }
+        // A link Cmd+clicked on a web page, or a pop-up it opens: a new web page next to that one, showing Chromium's
+        // new window, maximized too if that one is, like Cmd+T. It has to be opened in it right away (WebViewItem).
+        onOpenBeside: (frame, request) => {
+            const added = workspace.addBeside(frame, "WebViewItem")
+            request.openIn(added.loadedItem.page)
+            if (frame.maximized)
+                maximizedView.show(added)
+        }
     }
 
     // The UI on top of the workspace, which doesn't scroll or zoom with it (OverlayView.qml)
@@ -66,6 +84,20 @@ ApplicationWindow {
         sequence: StandardKey.AddTab
         enabled: maximizedView.frames.some(f => f.item === "WebViewItem")
         onActivated: maximizedView.show(workspace.addBeside(maximizedView.frames.find(f => f.item === "WebViewItem"), "WebViewItem"))
+    }
+
+    // The component to delete once the maximized ones are back on the workspace (Workspace's onCloseWanted)
+    Connections {
+        id: closeAfterHide
+        property ComponentFrame frame: null
+        target: maximizedView
+        enabled: frame !== null
+        function onFramesChanged() {
+            if (maximizedView.frames.length > 0)
+                return
+            workspace.remove(closeAfterHide.frame)
+            closeAfterHide.frame = null
+        }
     }
 
     // A card to ask the AI about something right-clicked, in front of everything (AskPopupItem.qml)

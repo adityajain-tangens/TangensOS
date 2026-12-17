@@ -25,6 +25,13 @@ Item {
     readonly property real pageZoom: Math.min(5, Math.max(0.25, shrink))
     // Sent each time a page has loaded, so its component's tab takes the page's colour (ComponentFrame)
     signal contentShown()
+    // Sent when a link or the page asks for a new tab or window, like Cmd+click, a link that opens in a new tab or a
+    // sign-in pop-up, so a new web page can open next to this one (Main.qml). The request has to be opened in that
+    // page (request.openIn()) before this returns, or Chromium drops the window it made for it. That window stays
+    // linked to this page, so a sign-in pop-up can send its answer back to it and close itself.
+    signal openBeside(var request)
+    // Sent when the page closes itself (window.close()), like a sign-in page once it's done, so its component goes
+    signal closeWanted()
     onTextChanged: if (text !== page.url.toString()) go(text)
 
     // How far the page is scrolled, in the page's own pixels. Until the page has been scrolled back to
@@ -135,6 +142,8 @@ Item {
         profile: WebProfile
         url: "https://www.google.com"
         onUrlChanged: web.text = url.toString()
+        onNewWindowRequested: (request) => web.openBeside(request)
+        onWindowCloseRequested: web.closeWanted()
         onLoadingChanged: (loading) => {
             if (loading.status === WebEngineView.LoadSucceededStatus)
                 web.contentShown()

@@ -22,6 +22,10 @@ Flickable {
     signal componentClicked(ComponentFrame frame)
     // Sent when a component is right-clicked on something to ask the AI about. Main.qml opens AskPopupItem.
     signal askAbout(var context, point scenePosition)
+    // Sent when a component wants a new web page next to it (ComponentFrame's openBeside). Main.qml adds it.
+    signal openBeside(ComponentFrame frame, var request)
+    // Sent when a component wants to be closed (ComponentFrame's closeWanted). Main.qml closes it.
+    signal closeWanted(ComponentFrame frame)
     // Moves the components as they're dragged, snaps them together, and lifts them as they're pressed
     SnapManager {
         id: snapper
@@ -591,11 +595,22 @@ Flickable {
 
     // Adds a component holding this item next to `frame`, on its right, and returns the new one's frame.
     // If another component is already right there, it goes past the right edge of all of them instead.
-    // It's the newest, so its frame is the last one.
+    // It's the newest, so its frame is the last one. Its item is already loaded (ComponentFrame loadedItem).
     function addBeside(frame, item) {
         if (!components.addComponent(item, "", frame.area.x + frame.area.width + 12, frame.area.y))
             components.addComponent(item, "", components.bounds.x + components.bounds.width + 12, frame.area.y)
         return frameRepeater.itemAt(frameRepeater.count - 1) as ComponentFrame
+    }
+
+    // Deletes a component
+    function remove(frame) {
+        for (let i = 0; i < frameRepeater.count; i++) {
+            if (frameRepeater.itemAt(i) !== frame)
+                continue
+            Qt.callLater(workspace.syncGroupNames)
+            components.removeComponent(i)
+            return
+        }
     }
 
     // Puts a component back on the workspace, after MaximizedViewItem showed it maximized
@@ -938,6 +953,8 @@ Flickable {
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
                     onClicked: workspace.componentClicked(frame)
                     onAskAbout: (context, scenePosition) => workspace.askAbout(context, scenePosition)
+                    onOpenBeside: (request) => workspace.openBeside(frame, request)
+                    onCloseWanted: workspace.closeWanted(frame)
                     onFileDraggedOut: (file, scenePosition) => workspace.takeOutOfGrid(frame, file, scenePosition)
                     // Reshaped while maximized, MaximizedViewItem reshapes it instead
                     onReshapeWanted: (aspect) => { if (!maximized) workspace.reshape(frame, aspect) }
