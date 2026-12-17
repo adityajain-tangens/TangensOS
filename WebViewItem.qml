@@ -1,11 +1,8 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
 import QtWebEngine
 
-// A web page with back, forward and reload buttons and an address field.
-// Works inside a component or anywhere else. Its own bar can be hidden (showBar) when they're shown elsewhere,
-// like on a maximized component's tab (MaximizedViewItem), which works the page through `page`.
+// A web page, filling the whole item. Works inside a component or anywhere else. Its back, forward and reload buttons and
+// its address field are on a maximized component's tab (MaximizedViewItem), which works the page through `page` and go().
 Item {
     id: web
 
@@ -14,8 +11,6 @@ Item {
     property string text
     // The page's own title, for the component's title on the workspace (Workspace.qml componentTitle())
     readonly property string title: page.title
-    // False to hide the bar across the top; the page then fills all of it
-    property bool showBar: true
     // The page, for buttons kept outside it
     property alias page: page
     // How much it's shrunk where it's shown (ComponentFrame's shrink): 1 when shown at the size it's laid out at.
@@ -81,7 +76,7 @@ Item {
         })()`, (found) => done(found ?? {}))
     }
 
-    // Opens what was typed: a web address (like apple.com or chrome://gpu), or a Google search for anything else
+    // Opens what was typed (in the address field on the tab): a web address (like apple.com or chrome://gpu), or a Google search for anything else
     function go(typed) {
         const text = typed.trim()
         if (text === "")
@@ -92,42 +87,12 @@ Item {
             page.url = "https://www.google.com/search?q=" + encodeURIComponent(text)
     }
 
-    // The bar across the top
-    RowLayout {
-        id: bar
-        visible: web.showBar
-        width: parent.width
-        spacing: 2
-
-        ToolButton {
-            text: "‹"
-            enabled: page.canGoBack
-            onClicked: page.goBack()
-        }
-        ToolButton {
-            text: "›"
-            enabled: page.canGoForward
-            onClicked: page.goForward()
-        }
-        ToolButton {
-            text: "↻"
-            onClicked: page.reload()
-        }
-        TextField {
-            Layout.fillWidth: true
-            text: page.url
-            selectByMouse: true
-            onAccepted: web.go(text)
-        }
-    }
-
-    // The page itself, filling the space below the bar
+    // The page itself
     // It's pageZoom times its space's size and grown back by as much, so it's painted at the size it's shown at.
     WebEngineView {
         id: page
-        y: web.showBar ? bar.height + 4 : 0
         width: web.width * web.pageZoom
-        height: (web.height - y) * web.pageZoom
+        height: web.height * web.pageZoom
         scale: 1 / web.pageZoom
         transformOrigin: Item.TopLeft
         zoomFactor: web.pageZoom

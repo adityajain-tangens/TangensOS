@@ -801,15 +801,9 @@ Item {
             visible: opacity > 0
 
             // Its web page, when it's a web view: then its back, forward and reload buttons and its address field are
-            // on the tab, each on its own so the tab's colour can go to each, and its own bar is hidden until it
-            // starts shrinking back. They don't react to hovering themselves: they'd take it from the glass under them.
+            // on the tab, each on its own so the tab's colour can go to each. They don't react to hovering themselves:
+            // they'd take it from the glass under them.
             readonly property Item web: modelData.item === "WebViewItem" ? modelData.loadedItem : null
-            Binding {
-                target: navigation.web
-                property: "showBar"
-                value: false
-                when: navigation.web !== null && !view.shrinking
-            }
 
             // Its text editor, when it's a note: then its formatting buttons are on the tab the same way (it has no
             // bar of its own)
