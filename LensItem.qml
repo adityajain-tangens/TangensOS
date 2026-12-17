@@ -278,8 +278,9 @@ Item {
     // What it sees now, grown this far (LensMath.viewAt()): from the small ball's view to the large sphere's camera
     readonly property var seen: LensMath.viewAt(grown, sphere, smallRadius, smallViewCenter, smallViewRadius,
                                                 { center: camCenter, scale: camScale })
-    // Room kept around it on every side for the shadow the glass will cast
-    readonly property real shadowRoom: 44
+    // Room kept around it on every side for the shadow it casts (shaders/lens.frag): the large sphere's reaches about 110
+    // pixels past it
+    readonly property real shadowRoom: 44 + 76 * sphere.big
     // Where the ball is in the window. The edge thumbnails (MaximizedComponentsViewItem) stay hidden while the
     // pointer is on it.
     readonly property rect area: Qt.rect(center.x - radius, center.y - radius, radius * 2, radius * 2)

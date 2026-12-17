@@ -127,10 +127,11 @@ void main() {
     // from one screen pixel to the next
     float edge = clamp(inside / max(fwidth(inside), 1e-4) + 0.5, 0.0, 1.0);
 
-    // Its shadow on the workspace, cast away from the light (down and to the right): dark where the ball meets it,
-    // fading out within a few pixels. The prototype's numbers.
-    float awayFromBall = length(p - vec2(3.4, 4.4)) - radius;
-    float shadow = 0.3 * smoothstep(6.5, -4.5, awayFromBall) * lit;
+    // Its shadow on what's behind it, cast away from the light (down and to the right). The small ball's is dark where the
+    // ball meets it, fading out within a few pixels; the large sphere's is cast farther, wide and soft, so it floats over
+    // everything. It slides between them as the ball grows (big). The prototype's numbers.
+    float awayFromBall = length(p - vec2(3.4, 4.4) * (1.0 + 9.0 * big)) - radius;
+    float shadow = mix(0.3, 0.26, big) * smoothstep(6.5 + 46.0 * big, -4.5 - 6.0 * big, awayFromBall) * lit;
     vec3 shadowColor = vec3(0.05, 0.07, 0.1);
     // Well outside the ball: only its shadow
     if (inside < -0.75) {
