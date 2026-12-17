@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 
 // The area that holds the components. They can go anywhere on it: it has no end in any direction,
 // and is dragged to scroll in every direction. There's always some empty space around the
@@ -877,13 +878,37 @@ Flickable {
 
             Repeater {
                 model: workspace.maximizedFrames
-                ComponentSnapshotItem {
+                Item {
+                    id: standIn
                     required property ComponentFrame modelData
-                    component: modelData
                     x: modelData.area.x
                     y: modelData.area.y
                     width: modelData.area.width
                     height: modelData.area.height
+
+                    // Maximized, its corners are smaller for its size than on the workspace: the picture is cut to the ones it
+                    // has there (ComponentFrame workspaceRadius), like its neighbours', and as the lens's glow follows
+                    ComponentSnapshotItem {
+                        id: standInPicture
+                        anchors.fill: parent
+                        component: standIn.modelData
+                        visible: false
+                    }
+                    Rectangle {
+                        id: standInShape
+                        anchors.fill: parent
+                        radius: standIn.modelData.workspaceRadius
+                        visible: false
+                        layer.enabled: true
+                    }
+                    MultiEffect {
+                        anchors.fill: parent
+                        source: standInPicture
+                        maskEnabled: true
+                        maskSource: standInShape
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1
+                    }
                 }
             }
         }
