@@ -85,7 +85,14 @@ Item {
         for (const item of allItems) {
             if (!item.visible || item.width <= 0 || item.height <= 0 || item.gap)
                 continue
-            const r = container.mapFromItem(item, 0, 0, item.width, item.height)
+            let r = container.mapFromItem(item, 0, 0, item.width, item.height)
+            // On the second row, only the part of it in sight; none of it, when it's scrolled out of sight
+            if (item.parent === secondItems) {
+                const left = Math.max(r.x, secondRow.x), right = Math.min(r.x + r.width, secondRow.x + secondRow.width)
+                if (right <= left)
+                    continue
+                r = Qt.rect(left, r.y, right - left, r.height)
+            }
             const dx = Math.max(r.x - point.x, 0, point.x - r.x - r.width)
             const dy = Math.max(r.y - point.y, 0, point.y - r.y - r.height)
             const distance = Math.hypot(dx, dy)
@@ -232,11 +239,39 @@ Item {
         y: (glass.tabHeight - height) / 2 + glass.moveY
         spacing: 8
     }
-    // The second row's items, under the tab, while wrapped
-    Row {
-        id: secondItems
-        x: glass.tabPadding + glass.moveX
+    // The second row's items, under the tab, while wrapped. Scrolled sideways (dragged, or with a trackpad or the mouse
+    // wheel) when they don't all fit in the component's width. It scrolls edge to edge, with the tab's padding before
+    // the first item and after the last, so neither hugs the edge.
+    Flickable {
+        id: secondRow
+        x: glass.moveX
         y: container.topSpace + (container.topSpace - height) / 2 + glass.moveY
-        spacing: items.spacing
+        width: container.width
+        height: secondItems.height
+        contentWidth: glass.tabPadding + secondItems.width + glass.tabPadding
+        contentHeight: height
+        flickableDirection: Flickable.HorizontalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentWidth > width
+        clip: true
+
+        Row {
+            id: secondItems
+            x: glass.tabPadding
+            spacing: items.spacing
+        }
+
+        // An ordinary mouse wheel turns up and down: that scrolls it sideways too
+        WheelHandler {
+            enabled: secondRow.interactive
+            orientation: Qt.Vertical
+            target: null
+            onWheel: (event) => {
+                if (event.angleDelta.x !== 0)
+                    return
+                secondRow.contentX = Math.max(0, Math.min(secondRow.contentWidth - secondRow.width,
+                                                          secondRow.contentX - event.angleDelta.y / 2))
+            }
+        }
     }
 }
