@@ -876,10 +876,12 @@ Item {
                 property: "oneRowTabWidth"
                 value: navigation.oneRowWidth
             }
-            // Hidden while they grow or shrink back; it stays on it while it slides (view.sliding)
+            // Hidden while they grow or shrink back; it stays on it while it slides (view.sliding). Only by opacity, never
+            // `visible`: hidden, its items would all count as hidden, and it'd lose how wide one row needs to be
+            // (oneRowWidth). Turned off meanwhile, so it takes no hovering or clicks.
             opacity: (!glide.running || view.sliding) && !view.shrinking ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 150 } }
-            visible: opacity > 0
+            enabled: opacity > 0
 
             // Its web page, when it's a web view: then its back, forward and reload buttons and its address field are
             // on the tab, each on its own so the tab's colour can go to each, and its own bar is hidden until it

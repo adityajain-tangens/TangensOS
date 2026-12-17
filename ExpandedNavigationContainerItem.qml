@@ -34,6 +34,8 @@ Item {
     readonly property real barsHeight: wrapped ? 2 * topSpace : topSpace
     // How wide the tab would be with every item on it (and the curve on its right where it meets the component); 0 when
     // none of them can go on a second row
+    // It goes by whether each item is visible, so keep this one visible: hide it with opacity instead. Hidden, every
+    // item in it counts as hidden, and this would drop to 0.
     readonly property real oneRowWidth: {
         let total = 0, count = 0, any = false
         for (const item of allItems) {
@@ -58,7 +60,8 @@ Item {
         allItems = Array.from(items.children)
         placeItems()
     }
-    onWrappedChanged: placeItems()
+    // Once whatever changed it has settled: moving items changes what oneRowWidth reads, which wrapped follows
+    onWrappedChanged: Qt.callLater(placeItems)
     // The tab's colour: one of the set colours (ComponentColors.qml). The component's own (ComponentFrame's
     // tabColor) where it's used, in MaximizedViewItem.
     property color barColor: ComponentColors.green
