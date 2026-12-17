@@ -130,14 +130,25 @@ Item {
 
     // The page itself, filling the space below the bar
     // It's pageZoom times its space's size and grown back by as much, so it's painted at the size it's shown at.
+    // While a page is full screen (like a YouTube video), it's moved into a window of its own, which macOS shows
+    // full screen in a space of its own, as browsers do, and fills it at its own size.
     WebEngineView {
         id: page
-        y: web.showBar ? bar.height + 4 : 0
-        width: web.width * web.pageZoom
-        height: (web.height - y) * web.pageZoom
-        scale: 1 / web.pageZoom
+        parent: isFullScreen ? fullScreenWindow.contentItem : web
+        y: isFullScreen ? 0 : web.showBar ? bar.height + 4 : 0
+        width: isFullScreen ? parent.width : web.width * web.pageZoom
+        height: isFullScreen ? parent.height : (web.height - y) * web.pageZoom
+        scale: isFullScreen ? 1 : 1 / web.pageZoom
         transformOrigin: Item.TopLeft
-        zoomFactor: web.pageZoom
+        zoomFactor: isFullScreen ? 1 : web.pageZoom
+        settings.fullScreenSupportEnabled: true
+        onFullScreenRequested: (request) => {
+            request.accept()
+            if (request.toggleOn)
+                fullScreenWindow.showFullScreen()
+            else
+                fullScreenWindow.close()
+        }
         // Remembers cookies and logins between launches (WebProfile.qml)
         profile: WebProfile
         url: "https://www.google.com"
@@ -151,6 +162,31 @@ Item {
                 return
             rescroll.left = 10
             rescroll.start()
+        }
+    }
+
+    // The window a full-screen page is shown in. Not tied to the app's window, so it gets a space of its own.
+    Window {
+        id: fullScreenWindow
+        transientParent: null
+        color: "black"
+        title: page.title
+        // Left another way, like the green button or swiping out of its space: the page leaves full screen too
+        property bool entered: false
+        onVisibilityChanged: {
+            if (visibility === Window.FullScreen)
+                entered = true
+            else if (entered && page.isFullScreen) {
+                entered = false
+                page.triggerWebAction(WebEngineView.ExitFullScreen)
+            }
+        }
+        onVisibleChanged: if (!visible) entered = false
+
+        // Esc leaves full screen, as in a browser
+        Shortcut {
+            sequence: "Esc"
+            onActivated: page.triggerWebAction(WebEngineView.ExitFullScreen)
         }
     }
 }
