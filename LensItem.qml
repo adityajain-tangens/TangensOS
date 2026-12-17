@@ -270,8 +270,8 @@ Item {
         onFinished: lens.grown = to
     }
 
-    // The glass as it is now, grown this far (LensMath.sphereAt()): its middle and radius in the window, and how much it
-    // bends like the large sphere (big)
+    // The glass as it is now, grown this far (LensMath.sphereAt()): its middle and radius in the window, how much it bends
+    // like the large sphere (big), and how much everything behind it is veiled (veil, Main.qml)
     readonly property var sphere: LensMath.sphereAt(grown, smallCenter, smallRadius, bigCenter, bigRadius)
     readonly property real radius: sphere.radius
     readonly property point center: sphere.center
@@ -511,11 +511,11 @@ Item {
             gesturePolicy: TapHandler.ReleaseWithinBounds
             onTapped: {
                 const clicked = lens.open ? lens.hoveredFrame : null
+                lens.closeNow()
                 if (clicked === null) {
                     lens.maximizedView.hide()
                     return
                 }
-                lens.closeNow()
                 if (!lens.maximizedView.frames.includes(clicked))
                     lens.maximizedView.switchTo(clicked)
             }

@@ -34,14 +34,17 @@ function mixSizes(a, b, share) {
 }
 
 // The glass grown this far: 0 the small ball, 1 the large sphere, anything between on the way from one to the other.
-// Its middle and radius, and how much it bends like the large sphere (`big`, the shader's): it's all the large sphere's
-// way once its radius is 55% of the way there, like the prototype's (lens/lens.js bigU).
+// Its middle and radius; how much it bends like the large sphere (`big`, the shader's), which is all the large sphere's
+// way once its radius is 55% of the way there; and how much everything behind it steps back (`veil`, shaders/veil.frag),
+// fully once its radius is 70% of the way there. Like the prototype's (lens/lens.js bigU, veilK).
 function sphereAt(grown, smallCenter, smallRadius, bigCenter, bigRadius) {
     const radius = mixSizes(smallRadius, bigRadius, grown)
+    const share = (radius - smallRadius) / (bigRadius - smallRadius)
     return {
         center: mixPoints(smallCenter, bigCenter, grown),
         radius: radius,
-        big: smooth((radius - smallRadius) / (bigRadius - smallRadius) / 0.55)
+        big: smooth(share / 0.55),
+        veil: smooth(share / 0.7)
     }
 }
 
