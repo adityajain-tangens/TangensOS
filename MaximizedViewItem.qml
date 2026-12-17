@@ -38,6 +38,9 @@ Item {
     // True from when the first one has finished growing until they start shrinking back. Showing more of them
     // meanwhile doesn't change it. The lens (LensItem.qml) is there while it's true.
     property bool arrived: false
+    // Where the placeholder for one carried out of the lens is drawn, in front of the veil over everything else (Main.qml).
+    // It fills the window like this does, so a place here is the same place there.
+    required property Item clearLayer
     // A place near the window's edges where the pointer doesn't bring the edge thumbnails out: the lens
     property rect quietArea
 
@@ -206,7 +209,9 @@ Item {
     // side as room is made there (about a quarter of a second, the prototype's 260 ms), and out where it was as the
     // room goes. It fills its slot, but never reaches past the one shown, which is gliding aside (or back): so it grows
     // in from the edge as that one makes room, and narrows as it takes the room back, like the prototype's.
+    // It's drawn in front of the veil (clearLayer), so it's clear while everything round it is blurred.
     Repeater {
+        parent: view.clearLayer
         model: 2
         Item {
             id: placeholder

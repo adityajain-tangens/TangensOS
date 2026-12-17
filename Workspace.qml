@@ -17,6 +17,9 @@ Flickable {
     // The components shown maximized (MaximizedViewItem), which have left the workspace meanwhile. A live picture of
     // each stands in its place (standInLayer), for the lens's picture of the workspace, so it has no gap there.
     property list<ComponentFrame> maximizedFrames
+    // How many window pixels one of its pixels takes in the lens's large sphere (LensItem.qml camScale), for what's the same
+    // size there however far it's zoomed: the marks on those pictures
+    property real lensScale: 1
     // Sent when a component is clicked, without dragging it. Main.qml shows it maximized
     // (MaximizedViewItem), which takes it off the workspace until it hands it back with takeBack().
     signal componentClicked(ComponentFrame frame)
@@ -1011,13 +1014,82 @@ Flickable {
 
             Repeater {
                 model: workspace.maximizedFrames
-                ComponentSnapshotItem {
+                Item {
+                    id: standIn
                     required property ComponentFrame modelData
-                    component: modelData
                     x: modelData.area.x
                     y: modelData.area.y
                     width: modelData.area.width
                     height: modelData.area.height
+                    // How many workspace pixels one window pixel takes in the lens
+                    readonly property real windowPixel: 1 / workspace.lensScale
+
+                    // Marked as one you're on, like the prototype's: always glowing in its group's colour, what's in it
+                    // blurred and greyed, its icon and name over it (shaders/mark.frag). Its corners are the ones it has on
+                    // the workspace, like its neighbours', and as the lens's glow follows.
+                    ComponentSnapshotItem {
+                        id: standInPicture
+                        anchors.fill: parent
+                        component: standIn.modelData
+                        visible: false
+                    }
+                    // Each property here reaches the shader as the value with the same name
+                    ShaderEffect {
+                        anchors.fill: parent
+                        // Room for the glow: it's gone about 45 window pixels out
+                        anchors.margins: -45 * standIn.windowPixel
+                        fragmentShader: "qrc:/shaders/mark.frag.qsb"
+                        property var source: standInPicture
+                        property size itemSize: Qt.size(width, height)
+                        property size boxSize: Qt.size(standIn.width, standIn.height)
+                        property real corner: standIn.modelData.workspaceRadius
+                        property real windowPixel: standIn.windowPixel
+                        property real pictureScale: standIn.modelData.width * Screen.devicePixelRatio / Math.max(1, standIn.width)
+                        property color card: standIn.modelData.color
+                        property color glowColor: standIn.modelData.glowColor
+                        property var label: standInLabel
+                        property size labelSize: Qt.size(standInLabel.width, standInLabel.height)
+                        property real labelShown: standInLabel.shown ? 1 : 0
+                    }
+                    // Its icon, and its name under it: laid out in window pixels, so they're the same size however far the
+                    // lens is zoomed. Only a picture of their shape, for the shader, which puts it in the middle and picks
+                    // its colour. Seen too small, the name is left out, then the icon.
+                    Item {
+                        id: standInLabel
+                        // The component's size in the lens, in window pixels
+                        readonly property real seenWidth: standIn.width / standIn.windowPixel
+                        readonly property real seenHeight: standIn.height / standIn.windowPixel
+                        readonly property bool shown: seenWidth >= 34 && seenHeight >= 30
+                        readonly property bool named: seenWidth >= 60 && seenHeight >= 66 && standInName.text !== ""
+                        // Room round them for the soft edge the shader puts round their shape
+                        readonly property real margin: 5
+                        width: (named ? Math.max(standInIcon.width, standInName.width) : standInIcon.width) + 2 * margin
+                        height: standInIcon.height + (named ? 8 + standInName.height : 0) + 2 * margin
+                        visible: false
+                        layer.enabled: true
+
+                        ComponentIcon {
+                            id: standInIcon
+                            item: standIn.modelData.item
+                            width: 30
+                            height: 30
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: standInLabel.margin
+                        }
+                        Text {
+                            id: standInName
+                            visible: standInLabel.named
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.top: standInIcon.bottom
+                            anchors.topMargin: 8
+                            // Cut short when there's no room
+                            width: Math.min(implicitWidth, 0.86 * standInLabel.seenWidth)
+                            text: workspace.componentTitle(standIn.modelData)
+                            elide: Text.ElideRight
+                            font.pixelSize: 16
+                            font.bold: true
+                        }
+                    }
                 }
             }
         }
