@@ -88,7 +88,7 @@ Rectangle {
     // Sent while a corner is dragged: which corner, and how far the pointer has moved on screen since it was pressed
     signal resizeStarted()
     signal resizeMoved(bool atLeft, bool atTop, point moved)
-    // Sent to delete it. Nothing in the frame sends it now that the top bar is gone; Workspace.qml handles it.
+    // Sent to delete it, by the X button shown while it's hovered (hoverBar); Workspace.qml handles it.
     signal closeClicked()
     // Sent when it's clicked anywhere else, without dragging
     signal clicked()
@@ -172,8 +172,8 @@ Rectangle {
     color: "#f5f7f9"
     border.width: 0
     // In front of the others while it, or something in it, is dragged, or while it's held still to be dragged
-    // alone (solo)
-    z: fanned ? fanZ : dragging || solo || (content.item?.dragging ?? false) ? 1 : 0
+    // alone (solo). Hovered, it's in front too, so its tab isn't hidden behind the one above it.
+    z: fanned ? fanZ : dragging || solo || (content.item?.dragging ?? false) ? 1 : barShown ? 0.5 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
@@ -563,7 +563,7 @@ Rectangle {
     // (Hovered in the lens's large sphere, the lens draws its glow itself: LensItem.qml hoveredFrame.)
     property bool hoverAllowed: true
     property bool hoverBlocked: false
-    readonly property bool hovered: hoverDetector.hovered && hoverAllowed && !hoverBlocked && !maximized
+    readonly property bool hovered: (hoverDetector.hovered || barHovered) && hoverAllowed && !hoverBlocked && !maximized
     // How hovered its glow is: 0 not at all, 1 fully. Eased like the prototype's (config.js LIGHT): waking over
     // 0.4 seconds, a soft start then a long gentle settle; settling back over 0.47 seconds, easing in, landing softly.
     property real hoverAmount: 0
@@ -602,6 +602,83 @@ Rectangle {
     HoverHandler {
         id: hoverDetector
         onHoveredChanged: if (!hovered) frame.hoverBlocked = false
+    }
+
+    // Hovered on the workspace, the tab it has when maximized shows above it, with only its title on it, and an X button
+    // at the right that deletes it. Clicking the tab maximizes it, like clicking the component.
+    // Its title, the way the workspace calls it (Workspace.qml fills it in)
+    property string shownTitle
+    readonly property bool barShown: hovered && !fanned && !resizing
+    // True while the pointer is in the space above it where they are, so they stay as it goes to them
+    property bool barHovered: false
+    // How tall that space is, in screen pixels: the tab's height. Smaller than when maximized (MaximizedSize closeSpace).
+    readonly property real barSpace: 30
+    Loader {
+        id: hoverBar
+        // Behind the component, which covers the tab's bottom, and in front of the ones fanned behind it
+        z: -0.5
+        // Laid out in screen pixels, so it's the same size at both zoom levels
+        scale: 1 / frame.workspaceZoom
+        transformOrigin: Item.TopLeft
+        y: -frame.barSpace * scale
+        width: frame.width / scale
+        height: frame.height / scale + frame.barSpace
+        active: !frame.maximized && (frame.barShown || opacity > 0)
+        onActiveChanged: if (!active) frame.barHovered = false
+        opacity: frame.barShown ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+
+        sourceComponent: Item {
+            id: bar
+            readonly property bool hovered: space.hovered || tab.glass.pointerHovered || closeButton.pointerHovered
+            onHoveredChanged: frame.barHovered = hovered
+
+            // The whole space above it, so going from the tab to the X button doesn't hide them
+            Item {
+                width: bar.width
+                height: frame.barSpace
+                HoverHandler { id: space }
+            }
+
+            ExpandedNavigationContainerItem {
+                id: tab
+                // Laid out as tall as when maximized and shrunk as one, so its glass, corners and spacing shrink with it
+                scale: frame.barSpace / topSpace
+                transformOrigin: Item.TopLeft
+                width: bar.width / scale
+                height: bar.height / scale
+                topSpace: MaximizedSize.closeSpace
+                // How wide the title can be without reaching the X button. No tab without a title, or room for one.
+                readonly property real room: width - 2 * glass.tabPadding - topSpace
+                visible: frame.shownTitle !== "" && room > 24
+                barColor: frame.tabColor
+
+                Text {
+                    // Never 0, as it is at first while this loads: cut short to nothing, it'd stay blank once there's room
+                    width: Math.min(implicitWidth, Math.max(1, tab.room))
+                    text: frame.shownTitle
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    // About 13 on screen, as it's shrunk with the tab
+                    font.pixelSize: 21
+                    font.bold: true
+                    color: "#1d1d1f"
+                }
+            }
+            Connections {
+                target: tab.glass
+                function onClicked() { frame.clicked() }
+            }
+
+            GlassButton {
+                id: closeButton
+                orbSize: 25
+                anchors.right: parent.right
+                onClicked: frame.closeClicked()
+
+                CloseIcon {}
+            }
+        }
     }
 
     // Its glow: soft light on the surface round it, following its rounded corners, like the prototype's (surface/glow.js,

@@ -519,11 +519,12 @@ Flickable {
     topMargin: spaceTop * zoom
     contentWidth: spaceRight * zoom
     contentHeight: spaceBottom * zoom
-    // Start with the first components near the top-left, the empty space before them scrolled out of view
+    // Start with the first components near the top-left, the empty space before them scrolled out of view, except room
+    // for the tab shown above them while they're hovered (ComponentFrame hoverBar)
     // The saved components arrive a moment after start (SaveManager reads them in the background), so do it again then
     function showFirstComponents() {
         contentX = components.bounds.x - 16
-        contentY = components.bounds.y - 16
+        contentY = components.bounds.y - 46
     }
     Component.onCompleted: showFirstComponents()
     Connections {
@@ -809,6 +810,10 @@ Flickable {
                     color: "#5b5bd6"
                     clip: true
                     selectByMouse: true
+                    // Out of the way while the tab of a hovered component of its group reaches it (ComponentFrame hoverBar)
+                    opacity: !activeFocus && groupView.modelData.some(f => f.barShown
+                             && f.area.y - f.barSpace / workspace.zoom < y + height) ? 0 : 1
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
                     // It swings with its components, round the same point (ComponentFrame.qml swing)
                     readonly property ComponentFrame swingBy: groupView.modelData[0].swingBy
                     // Pressed, it lifts with them, from its bottom once the top side of the one under it lifts
@@ -987,6 +992,7 @@ Flickable {
                     shadowLayer: shadows
                     workspaceZoom: workspace.zoom
                     hoverAllowed: !workspace.hoverQuiet
+                    shownTitle: workspace.componentTitle(frame)
 
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
