@@ -7,7 +7,8 @@ import QtQuick.Controls
 // and is dragged to scroll in every direction. There's always some empty space around the
 // components on every side. Its layout doesn't depend on the window's size.
 // There are two zoom levels: full size, and half size. Pinching the trackpad or turning the mouse wheel goes from one to
-// the other around the pointer (see stepZoom()). Clicking a component at half size goes to full size the same way; at
+// the other around the pointer (see stepZoom()). Clicking a component at half size goes to full size the same way, and
+// clicking an empty spot at full size goes to half size; a right click there adds a component instead. At
 // full size, what's in the components can be used, and clicking a component's tab shows it maximized.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
@@ -762,17 +763,26 @@ Flickable {
             }
         }
 
-        // Clicking an empty spot adds a prompt there to start typing in
+        // Clicking an empty spot steps out to half size, around the pointer. Right-clicking one adds a prompt there to
+        // start typing in; the next click only leaves that.
         MouseArea {
             id: clickArea
             x: workspace.areaX
             y: workspace.areaY
             width: workspace.areaWidth
             height: workspace.areaHeight
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
             onClicked: (mouse) => {
                 const spot = clickArea.mapToItem(componentLayer, mouse.x, mouse.y)
                 if (componentLayer.childAt(spot.x, spot.y) !== null)
                     return
+                if (mouse.button === Qt.LeftButton) {
+                    if (promptLayer.children.some(prompt => prompt.textField?.activeFocus))
+                        clickArea.forceActiveFocus()
+                    else
+                        workspace.stepZoom(false, clickArea.mapToItem(workspace, mouse.x, mouse.y))
+                    return
+                }
                 const prompt = promptMaker.createObject(promptLayer, { x: spot.x, y: spot.y }) as EmptySpacePromptItem
                 // Put the line being typed on the spot that was clicked
                 prompt.y -= prompt.textField.height / 2
@@ -821,7 +831,7 @@ Flickable {
         }
 
         // Each group's title above it. No box around a group: like the prototype, its members' glows will show they
-        // belong together. Clicking a title edits it (in front of clickArea, so it doesn't add a prompt).
+        // belong together. Clicking a title edits it (in front of clickArea, so it doesn't zoom out).
         Repeater {
             model: workspace.groups
             Item {

@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// What appears where an empty spot of the workspace was clicked: a text field to type in,
+// What appears where an empty spot of the workspace was right-clicked: a text field to type in,
 // with a menu of things to do right below it while it's being typed in.
 // If the text field is left empty when you click away, it all goes away.
 Column {
