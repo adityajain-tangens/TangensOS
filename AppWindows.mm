@@ -127,6 +127,8 @@ void AppWindows::capture(int pid, int windowId)
 static AXUIElementRef findWindow(int pid, int windowId)
 {
     AXUIElementRef app = AXUIElementCreateApplication(pid);
+    // Don't hang for long when the app doesn't answer
+    AXUIElementSetMessagingTimeout(app, 1);
     CFArrayRef windows = nullptr;
     AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, (CFTypeRef *)&windows);
     CFRelease(app);
@@ -160,6 +162,58 @@ static AXUIElementRef findWindow(int pid, int windowId)
     return window;
 }
 
+// Moves and resizes a window. Returns whether it could be moved.
+static bool setWindowRect(AXUIElementRef window, const QRect &rect)
+{
+    CGPoint position = CGPointMake(rect.x(), rect.y());
+    CGSize size = CGSizeMake(rect.width(), rect.height());
+    AXValueRef positionValue = AXValueCreate((AXValueType)kAXValueTypeCGPoint, &position);
+    AXValueRef sizeValue = AXValueCreate((AXValueType)kAXValueTypeCGSize, &size);
+    // Moved again after resizing, as some apps shift a window that's resized near a screen's edge
+    AXUIElementSetAttributeValue(window, kAXPositionAttribute, positionValue);
+    AXUIElementSetAttributeValue(window, kAXSizeAttribute, sizeValue);
+    const bool placed = AXUIElementSetAttributeValue(window, kAXPositionAttribute, positionValue) == kAXErrorSuccess;
+    CFRelease(positionValue);
+    CFRelease(sizeValue);
+    return placed;
+}
+
+bool AppWindows::fitWindow(int pid, int windowId, const QRect &rect)
+{
+    if (!AXIsProcessTrusted())
+        return false;
+    AXUIElementRef window = findWindow(pid, windowId);
+    if (!window)
+        return false;
+    const bool placed = setWindowRect(window, rect);
+    CFRelease(window);
+    return placed;
+}
+
+QRect AppWindows::windowBounds(int windowId) const
+{
+    const void *ids[] = { (const void *)(uintptr_t)windowId };
+    CFArrayRef wanted = CFArrayCreate(nullptr, ids, 1, nullptr);
+    NSArray *infos = CFBridgingRelease(CGWindowListCreateDescriptionFromArray(wanted));
+    CFRelease(wanted);
+    if (infos.count == 0)
+        return {};
+    CGRect frame = CGRectZero;
+    CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)infos[0][(__bridge NSString *)kCGWindowBounds], &frame);
+    return QRect(qRound(frame.origin.x), qRound(frame.origin.y), qRound(frame.size.width), qRound(frame.size.height));
+}
+
+void AppWindows::raiseWindow(int pid, int windowId)
+{
+    if (!AXIsProcessTrusted())
+        return;
+    AXUIElementRef window = findWindow(pid, windowId);
+    if (!window)
+        return;
+    AXUIElementPerformAction(window, kAXRaiseAction);
+    CFRelease(window);
+}
+
 bool AppWindows::placeWindow(int pid, int windowId, const QRect &rect)
 {
     // Asks for the Accessibility permission the first time
@@ -171,17 +225,7 @@ bool AppWindows::placeWindow(int pid, int windowId, const QRect &rect)
     if (!window)
         return false;
 
-    CGPoint position = CGPointMake(rect.x(), rect.y());
-    CGSize size = CGSizeMake(rect.width(), rect.height());
-    AXValueRef positionValue = AXValueCreate((AXValueType)kAXValueTypeCGPoint, &position);
-    AXValueRef sizeValue = AXValueCreate((AXValueType)kAXValueTypeCGSize, &size);
-    // Moved again after resizing, as some apps shift a window that's resized near a screen's edge
-    AXUIElementSetAttributeValue(window, kAXPositionAttribute, positionValue);
-    AXUIElementSetAttributeValue(window, kAXSizeAttribute, sizeValue);
-    const bool placed = AXUIElementSetAttributeValue(window, kAXPositionAttribute, positionValue) == kAXErrorSuccess;
-    CFRelease(positionValue);
-    CFRelease(sizeValue);
-
+    const bool placed = setWindowRect(window, rect);
     AXUIElementPerformAction(window, kAXRaiseAction);
     [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] activateWithOptions:0];
     CFRelease(window);

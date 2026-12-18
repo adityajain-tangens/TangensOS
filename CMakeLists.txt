@@ -89,6 +89,7 @@ qt_add_qml_module(appTangens
         GlassToolFile.h
         GlassToolFile.cpp
         MousePosition.h
+        ScrollKeeper.h
         ContentColor.h
 )
 

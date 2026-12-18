@@ -49,6 +49,7 @@ ApplicationWindow {
             lensScale: lens.camScale
             // Gets no clicks, drags, pinches or wheel turns while a component is maximized
             enabled: maximizedView.frames.length === 0
+            popupOpen: askPopup.visible
             onComponentClicked: (frame) => maximizedView.show(frame)
             onAskAbout: (context, scenePosition) => askPopup.ask(context, scenePosition)
             // A web page that closed itself, like a sign-in page once it's done: its component is deleted. If it's the only

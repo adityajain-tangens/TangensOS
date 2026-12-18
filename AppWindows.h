@@ -36,6 +36,18 @@ public:
     // Empty without the Accessibility permission, or if there's no such window.
     Q_INVOKABLE QRect windowRect(int pid, int windowId) const;
 
+    // Moves and resizes that window to `rect`, in screen points, without bringing it to the front. The app may end up
+    // another size (see windowBounds()). Never asks for the Accessibility permission: without it, this does nothing.
+    // Returns whether the window could be told to.
+    Q_INVOKABLE bool fitWindow(int pid, int windowId, const QRect &rect);
+
+    // Where the window with this id is, in screen points; empty if it's gone. Asks macOS rather than the app, so it
+    // needs no permission and never waits for an app that's busy.
+    Q_INVOKABLE QRect windowBounds(int windowId) const;
+
+    // Brings that window to the front without making its app the active one, so typing stays where it was
+    Q_INVOKABLE void raiseWindow(int pid, int windowId);
+
     // Puts `window`, one of ours, right behind that same window, unless another app's window is between them.
     Q_INVOKABLE void keepBehind(QWindow *window, int pid, int windowId) const;
 

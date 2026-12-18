@@ -8,7 +8,7 @@ import QtQuick.Controls
 // components on every side. Its layout doesn't depend on the window's size.
 // There are two zoom levels: full size, and half size. Pinching the trackpad or turning the mouse wheel goes from one to
 // the other around the pointer (see stepZoom()). Clicking a component at half size goes to full size the same way; at
-// full size, it shows it maximized.
+// full size, what's in the components can be used, and clicking a component's tab shows it maximized.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
     id: workspace
@@ -52,6 +52,42 @@ Flickable {
     // before the first components only grows: if it shrank, the view would snap over and the
     // components would slide out from under the pointer.
     property rect boundsAtDragStart
+
+    // True while what's in the components can be used: at full size, with none maximized
+    readonly property bool usable: enabled && zoom === 1 && !fitGlide.running
+    // True while apps' windows can't be in front of their components (AppSnapshotItem): something is moving, or a popup of
+    // ours is open (popupOpen, Main.qml fills it in)
+    property bool popupOpen: false
+    property bool resizing: false
+    readonly property bool appsAway: movingFrame !== null || moving || scrollKeeper.active || resizing || popupOpen
+    // Not dragged by a press on what's in a component, like selecting text
+    property bool contentPressed: false
+    interactive: !contentPressed
+
+    // A scroll that's moving the workspace keeps moving it, whatever comes under the pointer
+    ScrollKeeper {
+        id: scrollKeeper
+        flickable: workspace
+    }
+
+    // The component under the pointer while they can be used, looked up a few times a second (ComponentFrame pointed).
+    // It stays the same one while the pointer goes over its tab, though that's in front of the one above.
+    property ComponentFrame pointedFrame: null
+    onUsableChanged: if (!usable) pointedFrame = null
+    Timer {
+        interval: 100
+        repeat: true
+        running: workspace.usable
+        onTriggered: {
+            const at = MousePosition.position()
+            const p = workspace.mapFromGlobal(at.x, at.y)
+            const under = (frame) => frame.reaches(frame.mapFromItem(workspace, p.x, p.y))
+            if (!workspace.contains(p))
+                workspace.pointedFrame = null
+            else if (workspace.pointedFrame === null || !under(workspace.pointedFrame))
+                workspace.pointedFrame = workspace.frames().find(under) ?? null
+        }
+    }
 
     // How big everything is drawn: 1 is full size, 0.5 half size, as if seen from farther back.
     // It rests at one of these two, and glides between them (see fitRect()). Only showing a component maximized
@@ -485,7 +521,8 @@ Flickable {
     onZoomSpotInWindowChanged: applySpot()
 
     // Pinching the trackpad: apart steps in, together steps out, around the fingers, after a small pinch (10%).
-    // Turning back steps the other way after a small pinch again.
+    // Turning back steps the other way after a small pinch again. At full size, what's in the component under the fingers
+    // may keep the pinch to itself, like a web page.
     PinchHandler {
         target: null
         // Not the mouse: the first click after a pinch would wake it, with a scale that makes no sense
@@ -994,6 +1031,11 @@ Flickable {
                     workspaceZoom: workspace.zoom
                     hoverAllowed: !workspace.hoverQuiet
                     shownTitle: workspace.componentTitle(frame)
+                    usable: workspace.usable && !fanned
+                    appsAway: workspace.appsAway
+                    pointed: workspace.pointedFrame === frame
+                    onContentPressedChanged: workspace.contentPressed = contentPressed
+                    onResizingChanged: workspace.resizing = resizing
 
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
