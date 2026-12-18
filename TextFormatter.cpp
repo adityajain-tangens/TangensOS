@@ -160,6 +160,25 @@ QVariantList TextFormatter::checkboxes(QQuickTextDocument *document)
     return lines;
 }
 
+QColor TextFormatter::highlight(QQuickTextDocument *document, int start, int end)
+{
+    // The format of the character before the cursor: the first one selected, or the one before the cursor
+    QTextCursor cursor(document->textDocument());
+    cursor.setPosition(start < end ? start + 1 : start);
+    const QBrush background = cursor.charFormat().background();
+    return background.style() == Qt::NoBrush ? QColor(Qt::transparent) : background.color();
+}
+
+void TextFormatter::setHighlight(QQuickTextDocument *document, int start, int end, const QColor &color)
+{
+    QTextCursor cursor(document->textDocument());
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    QTextCharFormat words;
+    words.setBackground(color.alpha() == 0 ? QBrush() : QBrush(color));
+    cursor.mergeCharFormat(words);
+}
+
 void TextFormatter::flipCheckbox(QQuickTextDocument *document, int position)
 {
     QTextCursor cursor(document->textDocument());

@@ -149,6 +149,11 @@ QJsonObject SaveManager::toJson() const
         }
         if (!model.m_names.at(i).isEmpty())
             component["name"] = model.m_names.at(i);
+        // Fanned behind another (WorkspaceModel setStackedOn())
+        if (!model.m_stackedOn.at(i).isEmpty()) {
+            component["stackedOn"] = model.m_stackedOn.at(i);
+            component["stackOrder"] = model.m_stackOrders.at(i);
+        }
         components.append(component);
     }
     // The names typed for groups (WorkspaceModel.h groupNames)
@@ -190,9 +195,13 @@ void SaveManager::fromJson(const QJsonObject &json)
     model.m_scrolls.clear();
     model.m_ids.clear();
     model.m_names.clear();
+    model.m_stackedOn.clear();
+    model.m_stackOrders.clear();
     for (const QJsonValue &value : json["components"].toArray()) {
         const QJsonObject component = value.toObject();
         model.m_names.append(component["name"].toString());
+        model.m_stackedOn.append(component["stackedOn"].toString());
+        model.m_stackOrders.append(component["stackOrder"].toInt());
         // Saved before components had ids: a new one
         const QString id = component["id"].toString();
         model.m_ids.append(id.isEmpty() ? WorkspaceModel::newId() : id);

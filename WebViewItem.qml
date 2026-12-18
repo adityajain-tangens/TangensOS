@@ -18,6 +18,13 @@ Item {
     property real shrink: 1
     // Sent each time a page has loaded, so its component's tab takes the page's colour (ComponentFrame)
     signal contentShown()
+    // Sent when a link or the page asks for a new tab or window, like Cmd+click, a link that opens in a new tab or a
+    // sign-in pop-up, so a new web page can open next to this one (Main.qml). The request has to be opened in that
+    // page (request.openIn()) before this returns, or Chromium drops the window it made for it. That window stays
+    // linked to this page, so a sign-in pop-up can send its answer back to it and close itself.
+    signal openBeside(var request)
+    // Sent when the page closes itself (window.close()), like a sign-in page once it's done, so its component goes
+    signal closeWanted()
     onTextChanged: if (text !== page.url.toString()) go(text)
 
     // How far the page is scrolled, in the page's own pixels. Until the page has been scrolled back to
@@ -87,19 +94,32 @@ Item {
     // or grown as a picture. So moving it, growing or shrinking it, or zooming the workspace never asks the page to draw
     // itself again: it would only catch up a moment later, and jump. Only a new size it's laid out at does (a new shape,
     // like dragging the edge between two side by side): then it reflows, like a browser window being resized.
+    // While a page is full screen (like a YouTube video), it's moved into a window of its own, which macOS shows
+    // full screen in a space of its own, as browsers do, and fills it.
     WebEngineView {
         id: page
+        parent: isFullScreen ? fullScreenWindow.contentItem : web
         anchors.fill: parent
         // Shown at under three quarters of its size, it's drawn into a picture that keeps smaller and smaller copies of
         // itself (mipmaps), and shown from the one closest in size: smooth, rather than its text breaking up. Only then, as
-        // it takes a little more work each time the page changes.
-        layer.enabled: web.shrink < 0.75
+        // it takes a little more work each time the page changes. Never while it's full screen.
+        layer.enabled: !isFullScreen && web.shrink < 0.75
         layer.mipmap: true
         layer.smooth: true
+        settings.fullScreenSupportEnabled: true
+        onFullScreenRequested: (request) => {
+            request.accept()
+            if (request.toggleOn)
+                fullScreenWindow.showFullScreen()
+            else
+                fullScreenWindow.close()
+        }
         // Remembers cookies and logins between launches (WebProfile.qml)
         profile: WebProfile
         url: "https://www.google.com"
         onUrlChanged: web.text = url.toString()
+        onNewWindowRequested: (request) => web.openBeside(request)
+        onWindowCloseRequested: web.closeWanted()
         onLoadingChanged: (loading) => {
             if (loading.status === WebEngineView.LoadSucceededStatus)
                 web.contentShown()
@@ -107,6 +127,31 @@ Item {
                 return
             rescroll.left = 10
             rescroll.start()
+        }
+    }
+
+    // The window a full-screen page is shown in. Not tied to the app's window, so it gets a space of its own.
+    Window {
+        id: fullScreenWindow
+        transientParent: null
+        color: "black"
+        title: page.title
+        // Left another way, like the green button or swiping out of its space: the page leaves full screen too
+        property bool entered: false
+        onVisibilityChanged: {
+            if (visibility === Window.FullScreen)
+                entered = true
+            else if (entered && page.isFullScreen) {
+                entered = false
+                page.triggerWebAction(WebEngineView.ExitFullScreen)
+            }
+        }
+        onVisibleChanged: if (!visible) entered = false
+
+        // Esc leaves full screen, as in a browser
+        Shortcut {
+            sequence: "Esc"
+            onActivated: page.triggerWebAction(WebEngineView.ExitFullScreen)
         }
     }
 }

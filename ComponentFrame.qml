@@ -27,6 +27,16 @@ Rectangle {
     required property string componentId
     // The name typed for it, when it was on its own and its title was edited. Empty for none.
     required property string customName
+    // The id of the component it's fanned behind, when it was dragged onto one (Workspace.qml arrangeFans()), and
+    // where it is in that fan. Fanned, it's drawn inside that one, behind it, peeking out of one side, and its glow
+    // and shadow are hidden.
+    required property string stackedOn
+    required property int stackOrder
+    readonly property bool fanned: stackedOn !== ""
+    // Its place among the others fanned behind the same one: the later ones over the earlier ones
+    property real fanZ: -1
+    // True for a moment while it's moved in or out of a fan: it goes straight to its new place, without gliding
+    property bool jumping: false
     // What the item inside calls itself, for items that know it, like a web page's title. Empty for the others.
     readonly property string title: content.item !== null && "title" in content.item ? content.item.title : ""
     // The item inside, like a WebViewItem, once it's loaded; null before
@@ -36,6 +46,10 @@ Rectangle {
     // VideoItem being paused or a WebViewItem loading a page.
     // White until it's been looked at, or when there's hardly any colour in it.
     property color tabColor: ComponentColors.white
+    // How wide its tab's items need when maximized to all fit on one row, its X button aside
+    // (ExpandedNavigationContainerItem oneRowWidth); 0 when none of them can go on a second row. Narrower, the ones
+    // marked secondRow go on a second row under the tab, and it's moved down to make room (MaximizedViewItem).
+    property real oneRowTabWidth: 0
     function updateTabColor() {
         if (content.item === null || content.width <= 0 || content.height <= 0)
             return
@@ -123,6 +137,10 @@ Rectangle {
     // Sent when it's right-clicked to ask the AI about what's inside, with where it was clicked in the window.
     // context has the selected text, the text around it and an image, each only if there is one.
     signal askAbout(var context, point scenePosition)
+    // Sent when the item inside wants a new web page next to it, like a WebViewItem's link Cmd+clicked
+    signal openBeside(var request)
+    // Sent when the item inside wants to be closed, like a WebViewItem's page closing itself
+    signal closeWanted()
 
     // Its corners, like the prototype's (config.js CANVAS RADIUS and RADIUS_PIC, FOCUS R; renderer.js radiusOf()).
     // On the workspace, in workspace pixels, so they zoom with everything: 32, or 10 for a picture, so little of it is
@@ -153,16 +171,16 @@ Rectangle {
     border.width: 0
     // In front of the others while it, or something in it, is dragged, or while it's held still to be dragged
     // alone (solo)
-    z: dragging || solo || (content.item?.dragging ?? false) ? 1 : 0
+    z: fanned ? fanZ : dragging || solo || (content.item?.dragging ?? false) ? 1 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
     // A maximized one is moved by MaximizedViewItem's own animations instead.
     // Nor while it glides (glideBy()), which moves it itself.
-    Behavior on x { enabled: !frame.maximized && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on y { enabled: !frame.maximized && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on width { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on height { enabled: !frame.maximized && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on x { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on y { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on width { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on height { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
     // ---- How it moves as it's pressed, snapped and let go (LiftKeyframes.js; SnapManager.qml says when) ----------
 
@@ -498,7 +516,7 @@ Rectangle {
         radius: frame.radius
         color: "black"
         opacity: Math.max(0, Math.min(1, frame.look.shadowAlpha))
-        visible: frame.shadowLayer !== null && !frame.maximized && opacity > 0
+        visible: frame.shadowLayer !== null && !frame.maximized && !frame.fanned && opacity > 0
         transform: [
             Rotation { origin.x: frame.swingOrigin.x; origin.y: frame.swingOrigin.y; angle: frame.swingShown },
             Translate { x: frame.look.shadowX; y: frame.look.shadowY },
@@ -602,7 +620,7 @@ Rectangle {
         y: frame.y - room
         width: frame.width + room * 2
         height: frame.height + room * 2
-        visible: frame.glowLayer !== null && !frame.maximized
+        visible: frame.glowLayer !== null && !frame.maximized && !frame.fanned
         onVisibleChanged: if (visible) glowFadeIn.restart()
         Component.onCompleted: glowFadeIn.restart()
         property real fadeIn: 1
@@ -776,8 +794,11 @@ Rectangle {
                     if ("shaped" in item) item.shaped.connect(frame.reshapeWanted)
                     if ("screenAreaWanted" in item) item.screenAreaWanted.connect(frame.areaFor)
                     if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized)
+                    if ("maximized" in item) item.maximized = Qt.binding(() => frame.maximized)
                     if ("shrink" in item) item.shrink = Qt.binding(() => frame.shrink)
                     if ("contentShown" in item) item.contentShown.connect(tabColorLater.restart)
+                    if ("openBeside" in item) item.openBeside.connect(frame.openBeside)
+                    if ("closeWanted" in item) item.closeWanted.connect(frame.closeWanted)
                     tabColorLater.restart()
                 }
             }
@@ -792,18 +813,24 @@ Rectangle {
 
             // A right click asks the AI about what's inside. Items that have something to ask about give it with
             // askContext(), like TextFieldItem, for the spot that was clicked in them.
-            // In front of what's inside, so a note or web page doesn't open its own menu instead.
-            MouseArea {
+            // In front of what's inside, so a note or web page doesn't open its own menu instead: it takes the press
+            // for itself (WithinBounds). A TapHandler rather than a MouseArea, which would set an arrow cursor over
+            // everything inside, hiding a note's text cursor or a web page's own.
+            Item {
                 id: rightClick
                 anchors.fill: parent
-                acceptedButtons: Qt.RightButton
-                onPressed: (mouse) => {
-                    const scenePosition = mapToItem(null, mouse.x, mouse.y)
-                    if (content.item !== null && "askContext" in content.item)
-                        content.item.askContext(content.item.mapFromItem(rightClick, mouse.x, mouse.y), (found) => {
-                            if (found.around || found.image)
-                                frame.askAbout(found, scenePosition)
-                        })
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    gesturePolicy: TapHandler.WithinBounds
+                    onPressedChanged: if (pressed) {
+                        const at = point.position
+                        const scenePosition = rightClick.mapToItem(null, at.x, at.y)
+                        if (content.item !== null && "askContext" in content.item)
+                            content.item.askContext(content.item.mapFromItem(rightClick, at.x, at.y), (found) => {
+                                if (found.around || found.image)
+                                    frame.askAbout(found, scenePosition)
+                            })
+                    }
                 }
             }
         }

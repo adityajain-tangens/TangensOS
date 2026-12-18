@@ -24,7 +24,7 @@ class WorkspaceModel : public QAbstractListModel
     Q_PROPERTY(QVariantList groupNames READ groupNames WRITE setGroupNames NOTIFY groupNamesChanged)
 
 public:
-    enum Role { AreaRole = Qt::UserRole, ItemRole, FileRole, TextRole, ScrollRole, IdRole, NameRole };
+    enum Role { AreaRole = Qt::UserRole, ItemRole, FileRole, TextRole, ScrollRole, IdRole, NameRole, StackedOnRole, StackOrderRole };
 
     explicit WorkspaceModel(QObject *parent = nullptr);
 
@@ -60,6 +60,15 @@ public:
     Q_INVOKABLE void setScroll(int component, const QVariant &scroll);
     // Called from QML when a component on its own has its title edited: its own name. Empty for none.
     Q_INVOKABLE void setName(int component, const QString &name);
+
+    // Called from QML when a component is dragged onto another: it's fanned behind that one (host, by its id), after
+    // the others already there, and any fanned behind it go with it. Empty: pulled out of the fan again, its top-left
+    // corner at (x, y), as it's dragged out (it goes back if let go over others, SnapManager.qml).
+    // Fanned, it takes no space on the workspace.
+    Q_INVOKABLE void setStackedOn(int component, const QString &host, int x = 0, int y = 0);
+    // Called from QML when a fanned component is clicked: it takes the place of the one it's fanned behind, which
+    // takes its place in the fan, with the others
+    Q_INVOKABLE void bringToFront(int component);
 
     QVariantList groupNames() const { return m_groupNames; }
     void setGroupNames(const QVariantList &names);
@@ -111,5 +120,11 @@ private:
     static QString newId();
     // The name typed for each component, in the same order. Empty for none.
     QList<QString> m_names;
+    // The id of the component each one is fanned behind, in the same order. Empty for none.
+    QList<QString> m_stackedOn;
+    // Where each fanned one is in its fan: higher ones were added later
+    QList<int> m_stackOrders;
+    // The places of the components not fanned behind another, the ones that take space on the workspace
+    QList<QRect> laidOut() const;
     QVariantList m_groupNames;
 };

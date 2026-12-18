@@ -25,6 +25,10 @@ Flickable {
     signal componentClicked(ComponentFrame frame)
     // Sent when a component is right-clicked on something to ask the AI about. Main.qml opens AskPopupItem.
     signal askAbout(var context, point scenePosition)
+    // Sent when a component wants a new web page next to it (ComponentFrame's openBeside). Main.qml adds it.
+    signal openBeside(ComponentFrame frame, var request)
+    // Sent when a component wants to be closed (ComponentFrame's closeWanted). Main.qml closes it.
+    signal closeWanted(ComponentFrame frame)
     // Moves the components as they're dragged, snaps them together, and lifts them as they're pressed
     SnapManager {
         id: snapper
@@ -34,11 +38,11 @@ Flickable {
     readonly property ComponentFrame movingFrame: snapper.movingFrame
     // The components moving with it: its whole group (groupOf()), or just it when it was held still first (solo)
     readonly property var dragGroup: snapper.dragGroup
-    // The component the dragged one will join in a grid if let go now, or null
+    // The component the dragged one will be fanned behind if let go now, or null
     readonly property ComponentFrame mergeTarget: snapper.mergeTarget
 
-    // The items that can go in a grid, and so can be merged by dragging one onto another
-    readonly property var mergeable: ["ImageItem", "VideoItem", "PDFItem", "GridItem"]
+    // The most components that can be fanned behind one
+    readonly property int maxFanned: 10
 
     // The empty space kept past the components on the left and right, and on the top and bottom
     readonly property real spareWidth: 961
@@ -77,20 +81,145 @@ Flickable {
     readonly property real areaWidth: Math.max(width / zoom, spaceLeft + spaceRight)
     readonly property real areaHeight: Math.max(height / zoom, spaceTop + spaceBottom)
 
-    // The other image, video, PDF or grid component under the pointer while this one is dragged, or null.
-    // Only when it's dragged on its own: a whole group moving over one never merges.
+    // The other component under the pointer while this one is dragged, which it'll be fanned behind if let go now, or
+    // null. Only when it's dragged on its own: a whole group moving over one never goes in. Nor when that one's fan
+    // would then hold more than maxFanned, counting the ones fanned behind this one, which go with it.
     function mergeTargetFor(frame) {
-        if (dragGroup.length !== 1 || !mergeable.includes(frame.item))
+        if (dragGroup.length !== 1)
             return null
-        for (const child of componentLayer.children) {
-            const other = child as ComponentFrame
-            if (other === null || other === frame || !mergeable.includes(other.item))
+        for (const other of frames()) {
+            if (other === frame || !other.contains(other.mapFromItem(null, frame.dragPoint.x, frame.dragPoint.y)))
                 continue
-            const spot = other.mapFromItem(null, frame.dragPoint.x, frame.dragPoint.y)
-            if (other.contains(spot))
-                return other
+            return fannedBehind(other).length + 1 + fannedBehind(frame).length <= maxFanned ? other : null
         }
         return null
+    }
+
+    // Every component, the maximized and fanned ones too
+    function allFrames() {
+        const out = []
+        for (let i = 0; i < frameRepeater.count; i++)
+            if (frameRepeater.itemAt(i) !== null)
+                out.push(frameRepeater.itemAt(i) as ComponentFrame)
+        return out
+    }
+
+    // The ones fanned behind this one, the first added first
+    function fannedBehind(host) {
+        return allFrames().filter(f => f.stackedOn === host.componentId).sort((a, b) => a.stackOrder - b.stackOrder)
+    }
+
+    // Puts a component in the fan behind another: it, and the ones fanned behind it
+    function fan(frame, target) {
+        components.setStackedOn(frame.index, target.componentId)
+        arrangeFans()
+    }
+
+    // Takes a fanned component out of its fan as it starts being dragged: back to its own size, the spot it was pressed
+    // on staying under the pointer. Returns the one it was fanned behind, to go back to if it's let go over others.
+    function pullOut(frame) {
+        const host = frame.parent as ComponentFrame
+        const p = frame.mapFromItem(null, frame.dragPressPoint.x, frame.dragPressPoint.y)
+        const at = componentLayer.mapFromItem(null, frame.dragPressPoint.x, frame.dragPressPoint.y)
+        components.setStackedOn(frame.index, "", Math.round(at.x - p.x / frame.width * frame.area.width),
+                                Math.round(at.y - p.y / frame.height * frame.area.height))
+        arrangeFans()
+        return host
+    }
+
+    // A fanned component clicked: it comes to the front, in the place of the one it was behind, which joins the fan
+    function bringToFront(frame) {
+        components.bringToFront(frame.index)
+        arrangeFans()
+    }
+
+    // The side of this one its fan peeks out of: the top, unless another component is snapped there; then the left,
+    // the right or the bottom, the first that's free. The top when none is.
+    function fanSideOf(host) {
+        const taken = []
+        for (const group of groups)
+            for (const other of group) {
+                if (other === host || !touching(host.area, other.area))
+                    continue
+                const a = host.area, b = other.area
+                taken.push(gapX(a, b) >= gapY(a, b) ? (b.x < a.x ? "left" : "right") : (b.y < a.y ? "top" : "bottom"))
+            }
+        return ["top", "left", "right", "bottom"].find(side => !taken.includes(side)) ?? "top"
+    }
+
+    // Where a fanned component goes, in the one it's behind: smaller than it, keeping its own shape, spread along the
+    // side it peeks out of so the fan reaches across 3/4 of that side, each turned a little more than the one before,
+    // like cards fanned out in a hand
+    function fanPlace(frame) {
+        const host = frame.parent as ComponentFrame
+        if (host === null)
+            return { x: 0, y: 0, width: 1, height: 1, angle: 0, z: -1 }
+        const all = fannedBehind(host)
+        const i = Math.max(0, all.indexOf(frame))
+        const t = all.length > 1 ? i / (all.length - 1) : 0.5
+        const w = host.width, h = host.height
+        const side = fanSideOf(host)
+        const across = side === "top" || side === "bottom"
+        // The side's length, and how much of it the fan reaches across
+        const length = across ? w : h, span = length * 0.75
+        // Each card's size: its own shape, fitted in half the side's length along it and 60% of the component the
+        // other way. Smaller the more there are, so each one still shows at least a third of itself past the one
+        // after it: n cards are 1 + (n - 1) / 3 cards long across the fan.
+        const most = Math.min(length * 0.5, span / (1 + (all.length - 1) / 3))
+        const sizeOf = (f) => {
+            const aspect = f.area.width / Math.max(1, f.area.height)
+            const boxW = across ? most : w * 0.6
+            const boxH = across ? h * 0.6 : most
+            const width = Math.min(boxW, boxH * aspect)
+            return { width: width, height: width / aspect }
+        }
+        const size = sizeOf(frame)
+        const alongOf = (s) => across ? s.width : s.height
+        // The first card's near edge at the start of the fan, the last one's far edge at its end, the middles of
+        // the ones between spread evenly. One on its own sits in the middle.
+        const first = alongOf(sizeOf(all[0] ?? frame)), last = alongOf(sizeOf(all[all.length - 1] ?? frame))
+        const from = (length - span) / 2 + first / 2, to = (length + span) / 2 - last / 2
+        const middle = all.length > 1 ? from + (to - from) * t : length / 2
+        // How far it peeks out (never more than half of it), and how far it's turned (degrees)
+        const peek = Math.min((across ? h : w) * 0.14, (across ? size.height : size.width) / 2)
+        const angle = 4 - 12 * t
+        const place = { width: size.width, height: size.height, z: -1 + i * 0.01 }
+        switch (side) {
+        case "left": return Object.assign(place, { x: -peek, y: middle - size.height / 2, angle: -angle })
+        case "right": return Object.assign(place, { x: w + peek - size.width, y: middle - size.height / 2, angle: angle })
+        case "bottom": return Object.assign(place, { x: middle - size.width / 2, y: h + peek - size.height, angle: -angle })
+        default: return Object.assign(place, { x: middle - size.width / 2, y: -peek, angle: angle })
+        }
+    }
+
+    // Puts each fanned component inside the one it's behind, drawn behind it (fanPlace()), and each one that's no longer
+    // fanned back on the workspace. Called whenever which are fanned changes.
+    function arrangeFans() {
+        const all = allFrames()
+        for (const frame of all) {
+            if (frame.maximized)
+                continue
+            const host = frame.fanned ? all.find(f => f.componentId === frame.stackedOn) ?? null : null
+            const to = host ?? componentLayer
+            if (frame.parent === to)
+                continue
+            frame.jumping = true
+            frame.parent = to
+            if (host !== null) {
+                frame.x = Qt.binding(() => workspace.fanPlace(frame).x)
+                frame.y = Qt.binding(() => workspace.fanPlace(frame).y)
+                frame.width = Qt.binding(() => workspace.fanPlace(frame).width)
+                frame.height = Qt.binding(() => workspace.fanPlace(frame).height)
+                frame.rotation = Qt.binding(() => workspace.fanPlace(frame).angle)
+                frame.fanZ = Qt.binding(() => workspace.fanPlace(frame).z)
+                frame.visible = Qt.binding(() => !host.maximized)
+            } else {
+                followArea(frame)
+                frame.rotation = 0
+                frame.visible = true
+            }
+            frame.jumping = false
+        }
     }
 
     // How far each file in a component has played or is scrolled, by its URL, like a GridItem keeps them
@@ -101,15 +230,6 @@ Flickable {
         if (frame.scroll !== undefined)
             scrolls[frame.file] = frame.scroll
         return scrolls
-    }
-
-    // Puts the files of both components in one grid, in place of the target, and removes the dragged one.
-    // Videos and PDFs keep their positions. Those are set first, so the grid's files start from them.
-    function merge(frame, target) {
-        const files = target.file.split("\n").concat(frame.file.split("\n"))
-        components.setScroll(target.index, Object.assign({}, scrollsOf(target), scrollsOf(frame)))
-        components.replaceItem(target.index, "GridItem", files.join("\n"))
-        components.removeComponent(frame.index)
     }
 
     // While a corner is dragged: move that corner as far as the pointer has moved, at full size.
@@ -147,8 +267,11 @@ Flickable {
 
     // A group is a component and everything joined to it (touching()), and everything joined to those, and so on.
     // This component and every component in its group: among those on the workspace, or those given (`all`)
+    // A fanned one is in no group: it's on its own.
     function groupOf(frame, all = frames()) {
         const group = [frame]
+        if (frame.fanned)
+            return group
         // The list grows while it's walked, so the ones joined to newly added ones are found too
         for (let i = 0; i < group.length; ++i)
             for (const other of all)
@@ -594,11 +717,22 @@ Flickable {
 
     // Adds a component holding this item next to `frame`, on its right, and returns the new one's frame.
     // If another component is already right there, it goes past the right edge of all of them instead.
-    // It's the newest, so its frame is the last one.
+    // It's the newest, so its frame is the last one. Its item is already loaded (ComponentFrame loadedItem).
     function addBeside(frame, item) {
         if (!components.addComponent(item, "", frame.area.x + frame.area.width + 12, frame.area.y))
             components.addComponent(item, "", components.bounds.x + components.bounds.width + 12, frame.area.y)
         return frameRepeater.itemAt(frameRepeater.count - 1) as ComponentFrame
+    }
+
+    // Deletes a component
+    function remove(frame) {
+        for (let i = 0; i < frameRepeater.count; i++) {
+            if (frameRepeater.itemAt(i) !== frame)
+                continue
+            Qt.callLater(workspace.syncGroupNames)
+            components.removeComponent(i)
+            return
+        }
     }
 
     // Puts a component back on the workspace, after MaximizedViewItem showed it maximized
@@ -1008,8 +1142,14 @@ Flickable {
                     }
                     onTextEdited: (text) => workspace.components.setText(index, text)
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
-                    onClicked: workspace.componentClicked(frame)
+                    // A fanned one comes to the front instead
+                    onClicked: frame.fanned ? workspace.bringToFront(frame) : workspace.componentClicked(frame)
+                    // Into its fan, or out of it (arrangeFans()), once the model has changed
+                    onStackedOnChanged: Qt.callLater(workspace.arrangeFans)
+                    Component.onCompleted: if (fanned) Qt.callLater(workspace.arrangeFans)
                     onAskAbout: (context, scenePosition) => workspace.askAbout(context, scenePosition)
+                    onOpenBeside: (request) => workspace.openBeside(frame, request)
+                    onCloseWanted: workspace.closeWanted(frame)
                     onFileDraggedOut: (file, scenePosition) => workspace.takeOutOfGrid(frame, file, scenePosition)
                     // Reshaped while maximized, MaximizedViewItem reshapes it instead
                     onReshapeWanted: (aspect) => { if (!maximized) workspace.reshape(frame, aspect) }
