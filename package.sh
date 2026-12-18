@@ -46,7 +46,7 @@ rm -f $app/Contents/PlugIns/sqldrivers/libqsql{mimer,odbc,psql}.dylib $app/Conte
 
 # Sign everything inside with the hardened runtime notarization needs, then the web page helper again with the
 # entitlements Qt gave it (it runs JavaScript), then the app around them with its
-# own (Tangens.entitlements), without which the hardened runtime blocks the camera and microphone
+# own (Tangens.entitlements), without which the hardened runtime blocks the camera, microphone and location
 codesign --force --deep --options runtime --timestamp --sign $identity $app
 codesign -d --entitlements $out/webengine.entitlements --xml \
     $qt/lib/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app

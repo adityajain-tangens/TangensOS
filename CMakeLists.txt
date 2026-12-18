@@ -47,6 +47,7 @@ qt_add_qml_module(appTangens
         PDFItem.qml
         WebViewItem.qml
         PermissionPrompt.qml
+        ScreenSharePicker.qml
         EmptySpacePromptItem.qml
         ButtonsMenuItem.qml
         DropZoneItem.qml
@@ -81,6 +82,8 @@ qt_add_qml_module(appTangens
         TextFormatter.cpp
         AppWindows.h
         AppWindows.mm
+        WebNotifications.h
+        WebNotifications.mm
         AIClient.h
         AIClient.cpp
         GlassToolFile.h
@@ -100,10 +103,10 @@ qt_add_shaders(appTangens "glass_orb_shaders"
 target_compile_definitions(appTangens PRIVATE
     SOURCE_FOLDER="${CMAKE_CURRENT_SOURCE_DIR}")
 
-# AppWindows.mm lists the open apps and takes pictures of their windows
-set_source_files_properties(AppWindows.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+# AppWindows.mm lists the open apps and takes pictures of their windows, WebNotifications.mm shows web pages' notifications
+set_source_files_properties(AppWindows.mm WebNotifications.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 
-# Info.plist.in is Qt's own, plus why Tangens uses the camera and microphone
+# Info.plist.in is Qt's own, plus why Tangens uses the camera, microphone and location
 set_target_properties(appTangens PROPERTIES
     MACOSX_BUNDLE TRUE
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
@@ -113,6 +116,7 @@ set_target_properties(appTangens PROPERTIES
 target_link_libraries(appTangens
     PRIVATE Qt6::Quick Qt6::Multimedia Qt6::PdfQuick Qt6::WebEngineQuick
     "-framework AppKit" "-framework ApplicationServices" "-framework ScreenCaptureKit"
+    "-framework UserNotifications"
 )
 
 # Signs the app after every build with the same certificate (an "Apple Development" one, from Xcode), so macOS sees

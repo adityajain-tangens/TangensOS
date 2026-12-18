@@ -3,24 +3,25 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtWebEngine
 
-// Asks whether a site can use the camera or microphone, in a bar across the top of its page (WebViewItem).
-// Allow is remembered for that site (WebProfile), so it isn't asked again. Block only counts this once.
-// This is apart from macOS's own prompt, which asks only once, for all of Tangens.
+// Asks whether a site can use the camera, microphone or location, or send notifications, in a bar across the top
+// of its page (WebViewItem). Allow is remembered for that site, so it isn't asked again: by WebProfile for the camera
+// and microphone, by Qt for the others. Block only counts this once.
+// This is apart from macOS's own prompts, which ask only once, for all of Tangens.
 Pane {
     id: prompt
 
-    // The requests waiting for an answer, like { permission, site, devices }. The first one is shown.
+    // The requests waiting for an answer, like { permission, site, wants, devices }. The first one is shown.
     property var requests: []
     readonly property var current: requests[0] ?? null
 
     // Answers a page's request if the site was allowed before, and shows the prompt if not.
-    // Requests for anything but the camera and microphone, like notifications, are left unanswered.
+    // Requests for anything not in kindOf(), like reading the clipboard, are left unanswered.
     function ask(permission) {
-        const devices = devicesFor(permission.permissionType)
-        if (devices.length === 0)
+        const kind = kindOf(permission.permissionType)
+        if (!kind)
             return
-        requests = [...requests, { permission: permission, site: permission.origin.toString(), devices: devices }]
-        grantAllowed()
+        requests = [...requests, { permission: permission, site: permission.origin.toString(), wants: kind.wants, devices: kind.devices }]
+        grant(isAllowed)
     }
 
     // Forgets the requests, once the page that made them is gone
@@ -28,27 +29,38 @@ Pane {
         requests = []
     }
 
-    function devicesFor(type) {
-        if (type === WebEnginePermission.PermissionType.MediaAudioVideoCapture)
-            return ["camera", "microphone"]
-        if (type === WebEnginePermission.PermissionType.MediaVideoCapture)
-            return ["camera"]
-        if (type === WebEnginePermission.PermissionType.MediaAudioCapture)
-            return ["microphone"]
-        return []
+    // What the site wants, as the prompt says it, and the devices WebProfile has to remember, if any
+    function kindOf(type) {
+        const types = WebEnginePermission.PermissionType
+        if (type === types.MediaAudioVideoCapture)
+            return { wants: "use your camera and microphone", devices: ["camera", "microphone"] }
+        if (type === types.MediaVideoCapture)
+            return { wants: "use your camera", devices: ["camera"] }
+        if (type === types.MediaAudioCapture)
+            return { wants: "use your microphone", devices: ["microphone"] }
+        if (type === types.Geolocation)
+            return { wants: "know your location", devices: [] }
+        if (type === types.Notifications)
+            return { wants: "send you notifications", devices: [] }
+        return null
     }
 
-    // Grants the waiting requests that are allowed, and keeps the others waiting
-    function grantAllowed() {
-        const isAllowed = r => WebProfile.isAllowed(r.site, r.devices)
-        const allowed = requests.filter(isAllowed)
-        requests = requests.filter(r => !isAllowed(r))
-        allowed.forEach(r => r.permission.grant())
+    function isAllowed(request) {
+        return request.devices.length > 0 && WebProfile.isAllowed(request.site, request.devices)
+    }
+
+    // Grants the waiting requests that match, and keeps the others waiting
+    function grant(matches) {
+        const granted = requests.filter(matches)
+        requests = requests.filter(r => !matches(r))
+        granted.forEach(r => r.permission.grant())
     }
 
     function allow() {
-        WebProfile.allow(current.site, current.devices)
-        grantAllowed()
+        const allowed = current
+        if (allowed.devices.length > 0)
+            WebProfile.allow(allowed.site, allowed.devices)
+        grant(r => isAllowed(r) || r.site === allowed.site && r.wants === allowed.wants)
     }
 
     function block() {
@@ -82,7 +94,7 @@ Pane {
         }
         Text {
             Layout.fillWidth: true
-            text: prompt.current ? "wants to use your " + prompt.current.devices.join(" and ") : ""
+            text: prompt.current ? "wants to " + prompt.current.wants : ""
             wrapMode: Text.Wrap
         }
         Button {

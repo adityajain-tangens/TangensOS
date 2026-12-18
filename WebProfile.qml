@@ -16,6 +16,9 @@ WebEngineProfile {
     // Dropping that word leaves a plain Chrome user agent, still with the Chrome version Qt really runs.
     Component.onCompleted: httpUserAgent = httpUserAgent.replace(/ QtWebEngine\/\S+/, "")
 
+    // A page sent a notification: macOS shows it
+    onPresentNotification: (notification) => WebNotifications.show(notification)
+
     // The sites allowed to use the camera and microphone, kept here because Qt doesn't remember those two. As JSON:
     //     { "https://meet.google.com/": ["camera", "microphone"] }
     // To make Tangens ask again for a site, take it out of this file while Tangens is closed.

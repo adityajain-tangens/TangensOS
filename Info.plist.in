@@ -38,6 +38,11 @@
 	<string>Websites you allow in Tangens can use the camera, like for video calls.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Websites you allow in Tangens can use the microphone, like for calls.</string>
+	<!-- Qt looks for the first one, macOS for the second -->
+	<key>NSLocationUsageDescription</key>
+	<string>Websites you allow in Tangens can use your location, like for maps.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Websites you allow in Tangens can use your location, like for maps.</string>
 
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>

@@ -156,11 +156,20 @@ Item {
         onNewWindowRequested: (request) => web.openBeside(request)
         onWindowCloseRequested: web.closeWanted()
         // Qt shows no prompt of its own: until this is answered, the page just waits
-        onPermissionRequested: (permission) => permissionPrompt.ask(permission)
+        onPermissionRequested: (permission) => {
+            if (!screenSharePicker.confirm(permission))
+                permissionPrompt.ask(permission)
+        }
+        // Only on for the moment after something is picked: while it's on, a page that names a screen itself gets to
+        // capture it without anyone being asked
+        settings.screenCaptureEnabled: screenSharePicker.picked
+        onDesktopMediaRequested: (request) => screenSharePicker.ask(request)
         onLoadingChanged: (loading) => {
             // The page that asked is gone
-            if (loading.status === WebEngineView.LoadStartedStatus)
+            if (loading.status === WebEngineView.LoadStartedStatus) {
                 permissionPrompt.clear()
+                screenSharePicker.cancel()
+            }
             if (loading.status === WebEngineView.LoadSucceededStatus)
                 web.contentShown()
             if (loading.status !== WebEngineView.LoadSucceededStatus || web.pendingScroll === null)
@@ -170,12 +179,22 @@ Item {
         }
     }
 
-    // Asks whether the page can use the camera or microphone, across the top of the page, full screen or not
+    // Asks whether the page can use things like the camera, across the top of the page, full screen or not
     PermissionPrompt {
         id: permissionPrompt
         parent: page.parent
         y: page.y
         width: parent.width
+    }
+
+    // Picks what to share when the page wants to share the screen, below that prompt if both are shown
+    ScreenSharePicker {
+        id: screenSharePicker
+        parent: page.parent
+        y: page.y + (permissionPrompt.visible ? permissionPrompt.height : 0)
+        width: parent.width
+        height: Math.min(implicitHeight, parent.height - y)
+        site: page.url.toString()
     }
 
     // The window a full-screen page is shown in. Not tied to the app's window, so it gets a space of its own.
