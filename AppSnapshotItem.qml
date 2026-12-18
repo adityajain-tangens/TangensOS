@@ -2,8 +2,8 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 
-// First, a grid of the apps open on this Mac to choose from. Once one is chosen, a picture of
-// its window fills the whole item instead (AppWindows.mm takes it).
+// First, a grid of the windows open on this Mac to choose from, each with its app's icon. Once one is
+// chosen, a picture of it fills the whole item instead (AppWindows.mm takes it).
 // While maximized, the app's real window is put right over it, the same size, so the app can be used
 // as if it were the component. It's put there once the component stops moving or changing size.
 // After that, moving or resizing the app's window moves or resizes the component to match.
@@ -12,11 +12,11 @@ import QtQuick
 Item {
     id: snapshot
 
-    // True once an app has been chosen
+    // True once a window has been chosen
     property bool chosen: false
-    // The chosen app
+    // The app it belongs to
     property int pid: 0
-    // The id of its window in the picture, once there is one
+    // Its id
     property int windowId: 0
     // The app's name, to make the saved window easy to tell apart
     property string appName
@@ -60,8 +60,6 @@ Item {
         onCaptured: (image, windowId) => {
             picture.source = image
             snapshot.restoring = false
-            if (windowId === snapshot.windowId)
-                return
             snapshot.windowId = windowId
             snapshot.text = JSON.stringify({ pid: snapshot.pid, id: windowId, app: snapshot.appName })
         }
@@ -79,7 +77,7 @@ Item {
         }
     }
 
-    // Choosing an app
+    // Choosing a window
     Column {
         id: titles
         visible: !snapshot.chosen
@@ -88,13 +86,13 @@ Item {
         spacing: 2
 
         Text {
-            text: "Choose an app"
+            text: "Choose a window"
             color: "#333"
             font.pixelSize: 18
             font.bold: true
         }
         Text {
-            text: "Apps currently open"
+            text: "Windows currently open"
             color: "#888"
             font.pixelSize: 12
         }
@@ -108,7 +106,7 @@ Item {
         clip: true
         cellWidth: 88
         cellHeight: 88
-        model: apps.openApps()
+        model: apps.openWindows()
 
         delegate: Item {
             id: app
@@ -117,7 +115,8 @@ Item {
             height: 88
 
             Column {
-                anchors.centerIn: parent
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 2
                 spacing: 4
 
                 Image {
@@ -129,8 +128,10 @@ Item {
                 Text {
                     width: 80
                     horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
                     elide: Text.ElideRight
-                    text: app.modelData.name
+                    text: app.modelData.title
                     color: "#333"
                     font.pixelSize: 12
                 }
@@ -140,14 +141,15 @@ Item {
                 onTapped: {
                     snapshot.chosen = true
                     snapshot.pid = app.modelData.pid
-                    snapshot.appName = app.modelData.name
-                    apps.capture(app.modelData.pid)
+                    snapshot.windowId = app.modelData.windowId
+                    snapshot.appName = app.modelData.app
+                    apps.capture(snapshot.pid, snapshot.windowId)
                 }
             }
         }
     }
 
-    // The chosen app's window
+    // The chosen window
     Image {
         id: picture
         visible: snapshot.chosen
@@ -180,8 +182,8 @@ Item {
             const same = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
             if (placed) {
                 // Clicking Tangens brings it to the front: the app's window stays over it
-                apps.keepBehind(snapshot.Window.window, snapshot.pid)
-                const window = apps.windowRect(snapshot.pid)
+                apps.keepBehind(snapshot.Window.window, snapshot.pid, snapshot.windowId)
+                const window = apps.windowRect(snapshot.pid, snapshot.windowId)
                 if (window.width > 0 && !same(window, now)) {
                     // The window was moved or resized: the item follows, and the window stays put
                     last = window
@@ -195,7 +197,7 @@ Item {
             } else if (!placed) {
                 // Only tried once per spot: without the permission, macOS would keep asking
                 placed = true
-                apps.placeWindow(snapshot.pid, now)
+                apps.placeWindow(snapshot.pid, snapshot.windowId, now)
             }
         }
     }

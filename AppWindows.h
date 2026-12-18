@@ -16,26 +16,28 @@ class AppWindows : public QObject
 public:
     explicit AppWindows(QObject *parent = nullptr);
 
-    // The apps open right now, other than this one, each as { pid, name, icon }.
-    // The icon is a PNG image, as a data: URL an Image can show.
-    Q_INVOKABLE QVariantList openApps() const;
+    // The windows of the apps open right now, other than this one, each as { pid, windowId, app, title, icon }.
+    // The title is the app's name if the window has none, or without the Screen Recording permission.
+    // Apps with no window open are left out.
+    // The icon is the app's, a PNG image as a data: URL an Image can show.
+    Q_INVOKABLE QVariantList openWindows() const;
 
     // Takes a picture of the window with this id, if it's one of the app with this pid, or else of the
     // app's biggest window. Sends captured() with it as a data: URL, and the id of the window it shows
     // (which stays the same as long as the window is open), or failed() with why it couldn't.
     Q_INVOKABLE void capture(int pid, int windowId = 0);
 
-    // Moves and resizes the biggest window of the app with this pid to `rect`, in screen points,
-    // and brings it to the front. Needs the Accessibility permission: the first time, macOS asks
+    // Moves and resizes the window with this id, of the app with this pid, to `rect`, in screen points,
+    // and brings it to the front. With windowId 0, it's the app's biggest window. Needs the Accessibility permission: the first time, macOS asks
     // for it and this does nothing. Returns whether it worked.
-    Q_INVOKABLE bool placeWindow(int pid, const QRect &rect);
+    Q_INVOKABLE bool placeWindow(int pid, int windowId, const QRect &rect);
 
-    // Where the biggest window of the app with this pid is, in screen points.
-    // Empty without the Accessibility permission, or if it has no window.
-    Q_INVOKABLE QRect windowRect(int pid) const;
+    // Where that same window is, in screen points.
+    // Empty without the Accessibility permission, or if there's no such window.
+    Q_INVOKABLE QRect windowRect(int pid, int windowId) const;
 
-    // Puts `window`, one of ours, right behind the window of the app with this pid, if that's the one just behind it.
-    Q_INVOKABLE void keepBehind(QWindow *window, int pid) const;
+    // Puts `window`, one of ours, right behind that same window, unless another app's window is between them.
+    Q_INVOKABLE void keepBehind(QWindow *window, int pid, int windowId) const;
 
     // Hides the Dock while Tangens is the active app. macOS shows it again for other apps.
     Q_INVOKABLE void hideDock() const;

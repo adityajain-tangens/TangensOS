@@ -7,6 +7,10 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
+// The id of an Accessibility window, the same one CGWindowList and ScreenCaptureKit use.
+// Not in Apple's headers, but there's no public way to tell which window an AXUIElement is.
+extern "C" AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *id);
+
 // A CGImage as a PNG data: URL
 static QString pngDataUrl(CGImageRef image)
 {
@@ -17,23 +21,47 @@ static QString pngDataUrl(CGImageRef image)
 
 AppWindows::AppWindows(QObject *parent) : QObject(parent) {}
 
-QVariantList AppWindows::openApps() const
+QVariantList AppWindows::openWindows() const
 {
-    QVariantList apps;
+    // Each app's windows, by pid, front to back. Small ones (palettes, tooltips) don't count, as in capture().
+    // Windows off screen can be on another desktop, but the ones without a title are only apps' hidden helpers.
+    QHash<int, QList<QPair<int, QString>>> windows;
+    NSArray *infos = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *info in infos) {
+        CGRect frame = CGRectZero;
+        CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(__bridge NSString *)kCGWindowBounds], &frame);
+        const QString title = QString::fromNSString(info[(__bridge NSString *)kCGWindowName]);
+        if ([info[(__bridge NSString *)kCGWindowLayer] intValue] != 0 || [info[(__bridge NSString *)kCGWindowAlpha] doubleValue] == 0
+            || frame.size.width < 200 || frame.size.height < 120
+            || (title.isEmpty() && ![info[(__bridge NSString *)kCGWindowIsOnscreen] boolValue]))
+            continue;
+        windows[[info[(__bridge NSString *)kCGWindowOwnerPID] intValue]].append(
+            { [info[(__bridge NSString *)kCGWindowNumber] intValue], title });
+    }
+
+    QVariantList list;
     const pid_t self = NSProcessInfo.processInfo.processIdentifier;
     for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
-        // Only apps with a Dock icon, not background helpers
-        if (app.activationPolicy != NSApplicationActivationPolicyRegular || app.processIdentifier == self)
+        // Only apps with a Dock icon, not background helpers, and with a window open
+        if (app.activationPolicy != NSApplicationActivationPolicyRegular || app.processIdentifier == self
+            || !windows.contains(app.processIdentifier))
             continue;
         NSRect size = NSMakeRect(0, 0, 128, 128);
         CGImageRef icon = [app.icon CGImageForProposedRect:&size context:nil hints:nil];
-        apps.append(QVariantMap{
-            { "pid", app.processIdentifier },
-            { "name", QString::fromNSString(app.localizedName) },
-            { "icon", icon ? pngDataUrl(icon) : QString() },
-        });
+        const QString iconUrl = icon ? pngDataUrl(icon) : QString();
+        const QString name = QString::fromNSString(app.localizedName);
+        for (const auto &[id, title] : windows.value(app.processIdentifier)) {
+            list.append(QVariantMap{
+                { "pid", app.processIdentifier },
+                { "windowId", id },
+                { "app", name },
+                { "title", title.isEmpty() ? name : title },
+                { "icon", iconUrl },
+            });
+        }
     }
-    return apps;
+    return list;
 }
 
 void AppWindows::capture(int pid, int windowId)
@@ -94,9 +122,9 @@ void AppWindows::capture(int pid, int windowId)
     }];
 }
 
-// The biggest window of the app with this pid, like the one capture() takes a picture of, or null.
-// The caller releases it.
-static AXUIElementRef biggestWindow(int pid)
+// The window with this id, of the app with this pid, or with windowId 0 the app's biggest one,
+// like the one capture() takes a picture of. Null if there isn't one. The caller releases it.
+static AXUIElementRef findWindow(int pid, int windowId)
 {
     AXUIElementRef app = AXUIElementCreateApplication(pid);
     CFArrayRef windows = nullptr;
@@ -109,6 +137,12 @@ static AXUIElementRef biggestWindow(int pid)
     double biggest = 0;
     for (CFIndex i = 0; i < CFArrayGetCount(windows); ++i) {
         AXUIElementRef w = (AXUIElementRef)CFArrayGetValueAtIndex(windows, i);
+        if (windowId != 0) {
+            CGWindowID id = 0;
+            if (_AXUIElementGetWindow(w, &id) == kAXErrorSuccess && id == (CGWindowID)windowId)
+                window = w;
+            continue;
+        }
         AXValueRef value = nullptr;
         CGSize size = CGSizeZero;
         if (AXUIElementCopyAttributeValue(w, kAXSizeAttribute, (CFTypeRef *)&value) == kAXErrorSuccess) {
@@ -126,14 +160,14 @@ static AXUIElementRef biggestWindow(int pid)
     return window;
 }
 
-bool AppWindows::placeWindow(int pid, const QRect &rect)
+bool AppWindows::placeWindow(int pid, int windowId, const QRect &rect)
 {
     // Asks for the Accessibility permission the first time
     NSDictionary *options = @{ (__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES };
     if (!AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options))
         return false;
 
-    AXUIElementRef window = biggestWindow(pid);
+    AXUIElementRef window = findWindow(pid, windowId);
     if (!window)
         return false;
 
@@ -154,11 +188,11 @@ bool AppWindows::placeWindow(int pid, const QRect &rect)
     return placed;
 }
 
-QRect AppWindows::windowRect(int pid) const
+QRect AppWindows::windowRect(int pid, int windowId) const
 {
     if (!AXIsProcessTrusted())
         return {};
-    AXUIElementRef window = biggestWindow(pid);
+    AXUIElementRef window = findWindow(pid, windowId);
     if (!window)
         return {};
 
@@ -177,10 +211,11 @@ QRect AppWindows::windowRect(int pid) const
     return QRect(qRound(position.x), qRound(position.y), qRound(size.width), qRound(size.height));
 }
 
-void AppWindows::keepBehind(QWindow *window, int pid) const
+void AppWindows::keepBehind(QWindow *window, int pid, int windowId) const
 {
     NSWindow *ours = ((__bridge NSView *)reinterpret_cast<void *>(window->winId())).window;
-    // The first ordinary window behind ours. Another app's is never uncovered: then ours stays where it is.
+    // Looks for it behind ours, past the app's other windows (like a dialog of its own).
+    // Another app's window is never uncovered: then ours stays where it is.
     NSArray *behind = CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenBelowWindow, (CGWindowID)ours.windowNumber));
     for (NSDictionary *info in behind) {
@@ -188,14 +223,10 @@ void AppWindows::keepBehind(QWindow *window, int pid) const
             continue;
         if ([info[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid)
             return;
-        // Already behind one of the app's windows: its others stay behind ours
-        NSArray *above = CFBridgingRelease(CGWindowListCopyWindowInfo(
-            kCGWindowListOptionOnScreenAboveWindow, (CGWindowID)ours.windowNumber));
-        for (NSDictionary *other in above) {
-            if ([other[(__bridge NSString *)kCGWindowOwnerPID] intValue] == pid && [other[(__bridge NSString *)kCGWindowLayer] intValue] == 0)
-                return;
-        }
-        [ours orderWindow:NSWindowBelow relativeTo:[info[(__bridge NSString *)kCGWindowNumber] integerValue]];
+        const int id = [info[(__bridge NSString *)kCGWindowNumber] intValue];
+        if (id != windowId)
+            continue;
+        [ours orderWindow:NSWindowBelow relativeTo:id];
         return;
     }
 }
