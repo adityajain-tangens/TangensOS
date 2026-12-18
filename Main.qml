@@ -109,6 +109,21 @@ ApplicationWindow {
         onActivated: maximizedView.show(workspace.addBeside(maximizedView.frames.find(f => f.item === "WebViewItem"), "WebViewItem"))
     }
 
+    // TEMPORARY, until there's a real way to delete components: Delete, or Cmd+Backspace on keyboards without it, deletes
+    // the maximized component, once it's back on the workspace. With several maximized, the focused one, or else the first.
+    // Not while typing: the keys are the text's then. Only text items have readOnly.
+    Shortcut {
+        sequences: ["Delete", "Ctrl+Backspace"] // Ctrl is Cmd on a Mac
+        autoRepeat: false
+        enabled: maximizedView.frames.length > 0 && !maximizedView.switching && activeFocusItem?.readOnly !== false
+        onActivated: {
+            let item = activeFocusItem
+            while (item && !maximizedView.frames.includes(item))
+                item = item.parent
+            workspace.closeWanted(item ?? maximizedView.frames[0])
+        }
+    }
+
     // The component to delete once the maximized ones are back on the workspace (Workspace's onCloseWanted)
     Connections {
         id: closeAfterHide
