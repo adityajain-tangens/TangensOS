@@ -45,8 +45,7 @@ void AppWindows::capture(int pid, int windowId)
     };
 
     // Asks for the Screen Recording permission the first time, and fails until it's given.
-    // Windows off screen count too: Tangens is full screen, on a desktop of its own, so every other app's
-    // windows are on another desktop.
+    // Windows off screen count too: they can be on another desktop.
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:NO
         completionHandler:^(SCShareableContent *content, NSError *error) {
         if (error) {
@@ -176,4 +175,38 @@ QRect AppWindows::windowRect(int pid) const
     }
     CFRelease(window);
     return QRect(qRound(position.x), qRound(position.y), qRound(size.width), qRound(size.height));
+}
+
+void AppWindows::keepBehind(QWindow *window, int pid) const
+{
+    NSWindow *ours = ((__bridge NSView *)reinterpret_cast<void *>(window->winId())).window;
+    // The first ordinary window behind ours. Another app's is never uncovered: then ours stays where it is.
+    NSArray *behind = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenBelowWindow, (CGWindowID)ours.windowNumber));
+    for (NSDictionary *info in behind) {
+        if ([info[(__bridge NSString *)kCGWindowLayer] intValue] != 0 || [info[(__bridge NSString *)kCGWindowAlpha] doubleValue] == 0)
+            continue;
+        if ([info[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid)
+            return;
+        // Already behind one of the app's windows: its others stay behind ours
+        NSArray *above = CFBridgingRelease(CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenAboveWindow, (CGWindowID)ours.windowNumber));
+        for (NSDictionary *other in above) {
+            if ([other[(__bridge NSString *)kCGWindowOwnerPID] intValue] == pid && [other[(__bridge NSString *)kCGWindowLayer] intValue] == 0)
+                return;
+        }
+        [ours orderWindow:NSWindowBelow relativeTo:[info[(__bridge NSString *)kCGWindowNumber] integerValue]];
+        return;
+    }
+}
+
+void AppWindows::hideDock() const
+{
+    NSApp.presentationOptions = NSApplicationPresentationHideDock;
+}
+
+int AppWindows::menuBarHeight() const
+{
+    NSScreen *screen = NSScreen.screens.firstObject;
+    return qRound(NSMaxY(screen.frame) - NSMaxY(screen.visibleFrame));
 }

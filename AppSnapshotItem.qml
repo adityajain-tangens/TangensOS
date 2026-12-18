@@ -26,6 +26,10 @@ Item {
     property bool restoring: false
     // True while the component is maximized. ComponentFrame fills it in.
     property bool interactive: false
+    // True once it starts going back to the workspace: Tangens comes back in front of the app's window.
+    // ComponentFrame fills it in.
+    property bool leaving: false
+    onLeavingChanged: if (leaving) snapshot.Window.window.raise()
     // Shrunk back: a new picture, showing the app as it was left
     onInteractiveChanged: if (!interactive && pid !== 0) apps.capture(pid, windowId)
 
@@ -160,7 +164,7 @@ Item {
         id: follow
         interval: 100
         repeat: true
-        running: snapshot.interactive && snapshot.pid !== 0
+        running: snapshot.interactive && !snapshot.leaving && snapshot.pid !== 0
         // Where it was at the last check, in screen points
         property rect last
         // True once the window is over it there
@@ -175,6 +179,8 @@ Item {
                                 Math.round(bottomRight.x - topLeft.x), Math.round(bottomRight.y - topLeft.y))
             const same = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
             if (placed) {
+                // Clicking Tangens brings it to the front: the app's window stays over it
+                apps.keepBehind(snapshot.Window.window, snapshot.pid)
                 const window = apps.windowRect(snapshot.pid)
                 if (window.width > 0 && !same(window, now)) {
                     // The window was moved or resized: the item follows, and the window stays put

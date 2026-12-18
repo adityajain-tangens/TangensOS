@@ -2,13 +2,22 @@ import QtQuick
 import QtQuick.Controls
 import "LiftKeyframes.js" as LiftKeyframes
 
-// The app's only window. It always fills the whole screen.
+// The app's only window. It always fills the whole screen below the menu bar, but without macOS's own full screen: that has
+// a desktop of its own, where other apps' windows can't come, so using one (AppSnapshotItem.qml) would switch to another desktop.
 ApplicationWindow {
+    x: Screen.virtualX
+    y: Screen.virtualY + menuBarHeight
     width: Screen.width
-    height: Screen.height
+    height: Screen.height - menuBarHeight
+    readonly property int menuBarHeight: appWindows.menuBarHeight()
     visible: true
-    visibility: Window.FullScreen
+    flags: Qt.Window | Qt.FramelessWindowHint
     title: "Tangens"
+    Component.onCompleted: appWindows.hideDock()
+
+    AppWindows {
+        id: appWindows
+    }
 
     // The components on the workspace and where they sit on it (WorkspaceModel.cpp)
     WorkspaceModel {

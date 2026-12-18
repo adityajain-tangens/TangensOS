@@ -336,6 +336,7 @@ Item {
         const i = frames.indexOf(frame)
         if (i < 0 || frames.length < 2 || shrinking || switching)
             return false
+        frame.leaving = true
         frames = Array.from(frames).filter(f => f !== frame)
         const left = Array.from(aspects)
         left.splice(i, 1)
@@ -351,6 +352,8 @@ Item {
         roomSide = -1
         shrinking = true
         arrived = false
+        for (const frame of frames)
+            frame.leaving = true
         for (const frame of resizedFrames)
             workspace.reshape(frame, frame.aspect)
         // The workspace flies back out to its view from before, and each one shrinks to where it's drawn there
@@ -392,6 +395,8 @@ Item {
             workspace.reshape(frame, frame.aspect)
         resizedFrames = []
         leaving = Array.from(frames)
+        for (const frame of leaving)
+            frame.leaving = true
         // Where it'll be shown, on its own, and how big each of its workspace pixels will be there (its corners)
         const to = layoutOf([component.aspect])[0]
         component.grownScale = Math.sqrt(to.width * to.height / Math.max(1, component.area.width * component.area.height))

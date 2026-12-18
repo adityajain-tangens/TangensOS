@@ -66,6 +66,8 @@ Rectangle {
     // True while it's shown big in MaximizedViewItem: what's inside can be used,
     // and it can't be dragged or deleted
     property bool maximized: false
+    // True from when it starts going back to the workspace, until it's there and no longer maximized
+    property bool leaving: false
 
     // True once it's been held still for a moment: the drag that follows moves just it, not its whole group.
     // Back to false when it's let go.
@@ -240,7 +242,10 @@ Rectangle {
         duration = LiftKeyframes.durationOf("letGo")
         time = duration
     }
-    onMaximizedChanged: rest()
+    onMaximizedChanged: {
+        leaving = false
+        rest()
+    }
     // Lying flat in its own place quickly (0.1 s, easing out), from how it looks and where it's moved to now
     function settle() {
         const from = Object.assign({}, look), shift = liftShift
@@ -794,6 +799,7 @@ Rectangle {
                     if ("shaped" in item) item.shaped.connect(frame.reshapeWanted)
                     if ("screenAreaWanted" in item) item.screenAreaWanted.connect(frame.areaFor)
                     if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized)
+                    if ("leaving" in item) item.leaving = Qt.binding(() => frame.leaving)
                     if ("maximized" in item) item.maximized = Qt.binding(() => frame.maximized)
                     if ("shrink" in item) item.shrink = Qt.binding(() => frame.shrink)
                     if ("contentShown" in item) item.contentShown.connect(tabColorLater.restart)

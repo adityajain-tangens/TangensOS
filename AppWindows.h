@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QRect>
 #include <QVariantList>
+#include <QWindow>
 #include <QtQml/qqmlregistration.h>
 
 // The apps open on this Mac, and pictures of their windows (macOS only, see AppWindows.mm).
@@ -32,6 +33,15 @@ public:
     // Where the biggest window of the app with this pid is, in screen points.
     // Empty without the Accessibility permission, or if it has no window.
     Q_INVOKABLE QRect windowRect(int pid) const;
+
+    // Puts `window`, one of ours, right behind the window of the app with this pid, if that's the one just behind it.
+    Q_INVOKABLE void keepBehind(QWindow *window, int pid) const;
+
+    // Hides the Dock while Tangens is the active app. macOS shows it again for other apps.
+    Q_INVOKABLE void hideDock() const;
+
+    // How tall the menu bar is on the main screen, in screen points
+    Q_INVOKABLE int menuBarHeight() const;
 
 signals:
     void captured(const QString &image, int windowId);
