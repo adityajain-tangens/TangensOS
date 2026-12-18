@@ -13,11 +13,9 @@ Item {
     readonly property string title: page.title
     // The page, for buttons kept outside it
     property alias page: page
-    // How much it's shrunk where it's shown (ComponentFrame's shrink): 1 when shown at the size it's laid out at.
-    // The page is painted at the size it's shown at and zoomed out by this much instead of painted full size and
-    // shrunk as a picture, which would blur it. Web pages can only zoom between 0.25 and 5.
+    // How much it's shrunk where it's shown (ComponentFrame's shrink): 1 when shown at the size it's laid out at. Shown much
+    // smaller, as on the workspace, the page is smoothed (layer below), so its small text doesn't break up.
     property real shrink: 1
-    readonly property real pageZoom: Math.min(5, Math.max(0.25, shrink))
     // Sent each time a page has loaded, so its component's tab takes the page's colour (ComponentFrame)
     signal contentShown()
     onTextChanged: if (text !== page.url.toString()) go(text)
@@ -51,10 +49,8 @@ Item {
     // the page's title, address and all the text that can be seen on it, and the image at that point, if there is one.
     // Leaves out menus, footers and sidebars, where promotions and link lists usually are, and hidden text.
     function askContext(point, done) {
-        // In the page's own pixels, which are zoomed by pageZoom
+        // In the page's own pixels
         const at = page.mapFromItem(web, point)
-        at.x /= page.zoomFactor
-        at.y /= page.zoomFactor
         page.runJavaScript(`(() => {
             const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
             const range = document.createRange()
@@ -87,15 +83,19 @@ Item {
             page.url = "https://www.google.com/search?q=" + encodeURIComponent(text)
     }
 
-    // The page itself
-    // It's pageZoom times its space's size and grown back by as much, so it's painted at the size it's shown at.
+    // The page itself, at the size it's laid out at (ComponentFrame), never zoomed: shown smaller or bigger, it's shrunk
+    // or grown as a picture. So moving it, growing or shrinking it, or zooming the workspace never asks the page to draw
+    // itself again: it would only catch up a moment later, and jump. Only a new size it's laid out at does (a new shape,
+    // like dragging the edge between two side by side): then it reflows, like a browser window being resized.
     WebEngineView {
         id: page
-        width: web.width * web.pageZoom
-        height: web.height * web.pageZoom
-        scale: 1 / web.pageZoom
-        transformOrigin: Item.TopLeft
-        zoomFactor: web.pageZoom
+        anchors.fill: parent
+        // Shown at under three quarters of its size, it's drawn into a picture that keeps smaller and smaller copies of
+        // itself (mipmaps), and shown from the one closest in size: smooth, rather than its text breaking up. Only then, as
+        // it takes a little more work each time the page changes.
+        layer.enabled: web.shrink < 0.75
+        layer.mipmap: true
+        layer.smooth: true
         // Remembers cookies and logins between launches (WebProfile.qml)
         profile: WebProfile
         url: "https://www.google.com"
