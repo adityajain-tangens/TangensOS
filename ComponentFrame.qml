@@ -6,7 +6,8 @@ import "LiftKeyframes.js" as LiftKeyframes
 // The frame every component sits in. Drag it from anywhere to move it, or a corner to resize it.
 // What sits inside is a ComponentItem, named in the model (see WorkspaceModel.cpp). It's only shown:
 // it's turned off, so clicks, typing and the scroll wheel never reach it, and a web page can't be used.
-// Clicking it sends clicked(), and MaximizedViewItem shows it maximized, where it can be used.
+// Clicking it sends clicked(), and MaximizedViewItem shows it maximized, where it can be used (zoomed out, it zooms in
+// first: Workspace.qml).
 // Everything in it (its margins, what's inside) is laid out at the size it has when maximized on its own,
 // whatever size it's shown at, and shrunk as one to fit (shrink). So it looks the same everywhere, just smaller, and
 // maximizing it or zooming lays nothing out again: only how much it's shrunk changes. Like the prototype.
@@ -90,8 +91,8 @@ Rectangle {
     signal resizeMoved(bool atLeft, bool atTop, point moved)
     // Sent to delete it, by the X button shown while it's hovered (hoverBar); Workspace.qml handles it.
     signal closeClicked()
-    // Sent when it's clicked anywhere else, without dragging
-    signal clicked()
+    // Sent when it's clicked anywhere else, without dragging, with where in the window
+    signal clicked(point scenePosition)
     // Sent when a file is dragged out of the item inside and let go, like from a GridItem
     signal fileDraggedOut(string file, point scenePosition)
     // Sent when the item inside wants another shape, like AppSnapshotItem for its picture: the shape
@@ -827,9 +828,9 @@ Rectangle {
             // Let go without dragging: no longer solo. Checked a moment later, as a drag starting also
             // ends the press here, and then the drag is what ends it (Workspace.qml).
             onPressedChanged: if (!pressed) Qt.callLater(() => { if (!frame.dragging) frame.solo = false })
-            onTapped: {
+            onTapped: (eventPoint) => {
                 frame.forceActiveFocus()
-                frame.clicked()
+                frame.clicked(eventPoint.scenePosition)
             }
         }
     }

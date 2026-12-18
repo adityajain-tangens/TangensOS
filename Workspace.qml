@@ -7,7 +7,8 @@ import QtQuick.Controls
 // and is dragged to scroll in every direction. There's always some empty space around the
 // components on every side. Its layout doesn't depend on the window's size.
 // There are two zoom levels: full size, and half size. Pinching the trackpad or turning the mouse wheel goes from one to
-// the other around the pointer (see stepZoom()). Only clicking a component shows it maximized.
+// the other around the pointer (see stepZoom()). Clicking a component at half size goes to full size the same way; at
+// full size, it shows it maximized.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
     id: workspace
@@ -19,7 +20,7 @@ Flickable {
     // How many window pixels one of its pixels takes in the lens's large sphere (LensItem.qml camScale), for what's the same
     // size there however far it's zoomed: the marks on those pictures
     property real lensScale: 1
-    // Sent when a component is clicked, without dragging it. Main.qml shows it maximized
+    // Sent when a component is clicked at full size, without dragging it. Main.qml shows it maximized
     // (MaximizedViewItem), which takes it off the workspace until it hands it back with takeBack().
     signal componentClicked(ComponentFrame frame)
     // Sent when a component is right-clicked on something to ask the AI about. Main.qml opens AskPopupItem.
@@ -1021,9 +1022,11 @@ Flickable {
                     }
                     onTextEdited: (text) => workspace.components.setText(index, text)
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
-                    // A fanned one comes to the front instead
-                    onClicked: {
-                        if (frame.fanned)
+                    // Zoomed out, it zooms in around the pointer, like pinching there. A fanned one comes to the front instead.
+                    onClicked: (scenePosition) => {
+                        if (workspace.zoom < 1)
+                            workspace.stepZoom(true, workspace.mapFromItem(null, scenePosition.x, scenePosition.y))
+                        else if (frame.fanned)
                             workspace.bringToFront(frame)
                         // Not while gliding to a zoom level: going back out would return to a zoom between the two
                         else if (!fitGlide.running)
