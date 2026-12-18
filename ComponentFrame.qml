@@ -563,7 +563,10 @@ Rectangle {
     // (Hovered in the lens's large sphere, the lens draws its glow itself: LensItem.qml hoveredFrame.)
     property bool hoverAllowed: true
     property bool hoverBlocked: false
-    readonly property bool hovered: (hoverDetector.hovered || barHovered) && hoverAllowed && !hoverBlocked && !maximized
+    // The pointer is on it, or in the space above it where its tab is (hoverBar)
+    readonly property bool pointerOver: hoverDetector.hovered || barHovered
+    onPointerOverChanged: if (!pointerOver) hoverBlocked = false
+    readonly property bool hovered: pointerOver && hoverAllowed && !hoverBlocked && !maximized
     // How hovered its glow is: 0 not at all, 1 fully. Eased like the prototype's (config.js LIGHT): waking over
     // 0.4 seconds, a soft start then a long gentle settle; settling back over 0.47 seconds, easing in, landing softly.
     property real hoverAmount: 0
@@ -601,14 +604,14 @@ Rectangle {
     // Only notices the pointer: clicks, drags and hovering still reach everything in it
     HoverHandler {
         id: hoverDetector
-        onHoveredChanged: if (!hovered) frame.hoverBlocked = false
     }
 
     // Hovered on the workspace, the tab it has when maximized shows above it, with only its title on it, and an X button
-    // at the right that deletes it. Clicking the tab maximizes it, like clicking the component.
+    // at the right that deletes it. The tab can be dragged and clicked like the component itself (holdArea). They stay
+    // while it's dragged, and once it's let go, as long as the pointer is still on it.
     // Its title, the way the workspace calls it (Workspace.qml fills it in)
     property string shownTitle
-    readonly property bool barShown: hovered && !fanned && !resizing
+    readonly property bool barShown: (dragging || pointerOver && hoverAllowed) && !maximized && !fanned && !resizing
     // True while the pointer is in the space above it where they are, so they stay as it goes to them
     property bool barHovered: false
     // How tall that space is, in screen pixels: the tab's height. Smaller than when maximized (MaximizedSize closeSpace).
@@ -632,6 +635,8 @@ Rectangle {
             id: bar
             readonly property bool hovered: space.hovered || tab.glass.pointerHovered || closeButton.pointerHovered
             onHoveredChanged: frame.barHovered = hovered
+            // How wide the glass tab is, in screen pixels; 0 when there's none
+            readonly property real tabWidth: tab.visible ? tab.glass.tabWidth * tab.scale : 0
 
             // The whole space above it, so going from the tab to the X button doesn't hide them
             Item {
@@ -648,6 +653,7 @@ Rectangle {
                 width: bar.width / scale
                 height: bar.height / scale
                 topSpace: MaximizedSize.closeSpace
+                highlightHovered: false
                 // How wide the title can be without reaching the X button. No tab without a title, or room for one.
                 readonly property real room: width - 2 * glass.tabPadding - topSpace
                 visible: frame.shownTitle !== "" && room > 24
@@ -664,10 +670,6 @@ Rectangle {
                     font.bold: true
                     color: "#1d1d1f"
                 }
-            }
-            Connections {
-                target: tab.glass
-                function onClicked() { frame.clicked() }
             }
 
             GlassButton {
@@ -764,7 +766,7 @@ Rectangle {
     onDraggingChanged: {
         if (dragging) {
             forceActiveFocus()
-            swingPivot = grab.centroid.pressPosition
+            swingPivot = holdArea.inFrame(grab.centroid.pressPosition)
             swingLast = Qt.point(x, y)
             swingVx = 0
             swingVy = 0
@@ -773,9 +775,24 @@ Rectangle {
         }
     }
 
-    // Hold anywhere on the frame to drag it. Behind what's inside, so in a GridItem a press on a file drags the file.
+    // Hold anywhere on the frame, or on its glass tab (hoverBar), to drag it. Behind what's inside, so in a GridItem a
+    // press on a file drags the file.
     Item {
+        id: holdArea
+        // As big as the frame and the space above it where the tab is: Qt only looks for presses inside an item
+        readonly property real above: -hoverBar.y
         anchors.fill: parent
+        anchors.topMargin: -above
+        // Where presses count: the frame, and the tab above it, but not the empty space beside the tab
+        containmentMask: QtObject {
+            function contains(point: point): bool {
+                const right = point.y >= holdArea.above ? frame.width
+                            : frame.barShown ? (hoverBar.item?.tabWidth ?? 0) * hoverBar.scale : 0
+                return point.x >= 0 && point.x < right && point.y >= 0 && point.y <= holdArea.height
+            }
+        }
+        // A point in it, in the frame's coordinates
+        function inFrame(p) { return Qt.point(p.x, p.y - above) }
 
         // It doesn't move it: SnapManager.qml does, following the pointer, snapping it to the others
         DragHandler {
@@ -791,8 +808,8 @@ Rectangle {
             acceptedButtons: Qt.LeftButton
             onActiveChanged: {
                 if (active) {
-                    const p = point.pressPosition
-                    const atCorner = (p.x < 10 || p.x > frame.width - 10) && (p.y < 10 || p.y > frame.height - 10)
+                    const p = holdArea.inFrame(point.pressPosition)
+                    const atCorner = (p.x < 10 || p.x > frame.width - 10) && (Math.abs(p.y) < 10 || p.y > frame.height - 10)
                     if (!atCorner)
                         frame.pointerPressed(p)
                 } else {
