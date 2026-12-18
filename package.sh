@@ -45,13 +45,14 @@ $qt/bin/macdeployqt $app -qmldir=$src
 rm -f $app/Contents/PlugIns/sqldrivers/libqsql{mimer,odbc,psql}.dylib $app/Contents/PlugIns/position/libqtposition_nmea.dylib
 
 # Sign everything inside with the hardened runtime notarization needs, then the web page helper again with the
-# entitlements Qt gave it (it runs JavaScript), then the app around them
+# entitlements Qt gave it (it runs JavaScript), then the app around them with its
+# own (Tangens.entitlements), without which the hardened runtime blocks the camera and microphone
 codesign --force --deep --options runtime --timestamp --sign $identity $app
 codesign -d --entitlements $out/webengine.entitlements --xml \
     $qt/lib/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app
 codesign --force --options runtime --timestamp --entitlements $out/webengine.entitlements --sign $identity \
     $app/Contents/Frameworks/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app
-codesign --force --options runtime --timestamp --sign $identity $app
+codesign --force --options runtime --timestamp --entitlements $src/Tangens.entitlements --sign $identity $app
 codesign --verify --deep --strict $app
 
 ditto -c -k --keepParent $app $out/Tangens.zip

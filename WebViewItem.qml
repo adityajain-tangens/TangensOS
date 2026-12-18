@@ -155,7 +155,12 @@ Item {
         onUrlChanged: web.text = url.toString()
         onNewWindowRequested: (request) => web.openBeside(request)
         onWindowCloseRequested: web.closeWanted()
+        // Qt shows no prompt of its own: until this is answered, the page just waits
+        onPermissionRequested: (permission) => permissionPrompt.ask(permission)
         onLoadingChanged: (loading) => {
+            // The page that asked is gone
+            if (loading.status === WebEngineView.LoadStartedStatus)
+                permissionPrompt.clear()
             if (loading.status === WebEngineView.LoadSucceededStatus)
                 web.contentShown()
             if (loading.status !== WebEngineView.LoadSucceededStatus || web.pendingScroll === null)
@@ -163,6 +168,14 @@ Item {
             rescroll.left = 10
             rescroll.start()
         }
+    }
+
+    // Asks whether the page can use the camera or microphone, across the top of the page, full screen or not
+    PermissionPrompt {
+        id: permissionPrompt
+        parent: page.parent
+        y: page.y
+        width: parent.width
     }
 
     // The window a full-screen page is shown in. Not tied to the app's window, so it gets a space of its own.

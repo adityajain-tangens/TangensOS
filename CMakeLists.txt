@@ -46,6 +46,7 @@ qt_add_qml_module(appTangens
         VideoItem.qml
         PDFItem.qml
         WebViewItem.qml
+        PermissionPrompt.qml
         EmptySpacePromptItem.qml
         ButtonsMenuItem.qml
         DropZoneItem.qml
@@ -102,8 +103,10 @@ target_compile_definitions(appTangens PRIVATE
 # AppWindows.mm lists the open apps and takes pictures of their windows
 set_source_files_properties(AppWindows.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 
+# Info.plist.in is Qt's own, plus why Tangens uses the camera and microphone
 set_target_properties(appTangens PROPERTIES
     MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
     WIN32_EXECUTABLE TRUE
 )
 
