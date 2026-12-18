@@ -6,9 +6,8 @@ import QtQuick.Controls
 // The area that holds the components. They can go anywhere on it: it has no end in any direction,
 // and is dragged to scroll in every direction. There's always some empty space around the
 // components on every side. Its layout doesn't depend on the window's size.
-// Pinching the trackpad or turning the mouse wheel zooms one step in or out around the pointer (see stepZoom()):
-// from the whole space, to everything, down through the groups nearest the pointer, to one component of a group.
-// One step in past that shows it maximized.
+// There are two zoom levels: full size, and half size. Pinching the trackpad or turning the mouse wheel goes from one to
+// the other around the pointer (see stepZoom()). Only clicking a component shows it maximized.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
     id: workspace
@@ -54,8 +53,10 @@ Flickable {
     property rect boundsAtDragStart
 
     // How big everything is drawn: 1 is full size, 0.5 half size, as if seen from farther back.
-    // It glides from one level to the next (see fitRect()).
+    // It rests at one of these two, and glides between them (see fitRect()). Only showing a component maximized
+    // (MaximizedViewItem) takes it elsewhere meanwhile.
     property real zoom: 1
+    readonly property real zoomedOut: 0.5
     // While zooming: the spot that stays put on screen, in the workspace at full size and in the window
     property point zoomSpot
     property point zoomSpotInWindow
@@ -236,12 +237,6 @@ Flickable {
     // The opposite corner stays where it is.
     function followResize(frame, atLeft, atTop, moved) {
         components.resizeComponent(frame.index, atLeft, atTop, Math.round(moved.x / zoom), Math.round(moved.y / zoom))
-    }
-
-    // How far apart two rectangles are: the larger of the space between them across and up and down,
-    // or 0 when they touch or overlap
-    function gap(a, b) {
-        return Math.max(0, gapX(a, b), gapY(a, b))
     }
 
     // The space between two rectangles across, and up and down. Below 0 when they overlap that way, by that much.
@@ -425,123 +420,20 @@ Flickable {
             components.groupNames = names
     }
 
-    // The zoom that shows this rectangle edge to edge in the window, `margin` pixels in from each side, never above 2.5 times full size
-    function fitZoom(r, margin) {
-        return Math.min(2.5, Math.max(1, width - 2 * margin) / Math.max(1, r.width), Math.max(1, height - 2 * margin) / Math.max(1, r.height))
-    }
-
-    // The component under this point in the window, or the nearest one to it, or null when there are none
-    function frameNear(inWindow) {
-        const spot = Qt.rect((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom, 0, 0)
-        let best = null
-        for (const f of frames())
-            if (best === null || gap(f.area, spot) < gap(best.area, spot))
-                best = f
-        return best
-    }
-
-    // Zooming goes from one stop to the next, like the prototype's frames.js. The stops are worked out from the groups
-    // (allGroups()) and the spot under the fingers each time: the whole space, everything, then down a tree of the groups
-    // toward the fingers, then the one component of the group nearest them. One step in past that shows it maximized.
-
-    // The groups nested by distance: the two closest become one, again and again. When two clusters are about as far
-    // apart as the ones inside them, they become one level side by side instead of one inside the other (three groups in
-    // a triangle are one level of three). Each node: { r: the rectangle holding it, kids: what's inside, members: a group's }
-    function zoomTree() {
-        let list = allGroups().map(g => ({ r: g.map(f => f.area).reduce(unite), members: g, gap: 0 }))
-        while (list.length > 1) {
-            let best = null
-            for (let i = 0; i < list.length; ++i)
-                for (let j = i + 1; j < list.length; ++j) {
-                    const d = gap(list[i].r, list[j].r)
-                    if (best === null || d < best.d)
-                        best = { d: d, i: i, j: j }
-                }
-            const a = list[best.i], b = list[best.j]
-            const kids = []
-            for (const n of [a, b]) {
-                if (n.kids && n.gap * 1.7 + 60 >= best.d)
-                    kids.push(...n.kids)
-                else
-                    kids.push(n)
-            }
-            list = list.filter((_, k) => k !== best.i && k !== best.j)
-            list.push({ r: unite(a.r, b.r), kids: kids, gap: best.d })
-        }
-        return list.length > 0 ? list[0] : null
-    }
-
-    // The nodes from the top of the tree down toward the spot p (at full size). At each level, when p is between some of
-    // what's inside (about as near as the nearest one, but not all of them), those together come first. Then the nearest
-    // one, and so on down to a group, then its component nearest p.
-    function zoomPath(top, p) {
-        const spot = Qt.rect(p.x, p.y, 0, 0)
-        const out = []
-        let n = top
-        while (n) {
-            out.push(n)
-            if (!n.kids)
-                break
-            const near = n.kids.map(q => ({ q: q, d: gap(q.r, spot) })).sort((x, y) => x.d - y.d)
-            const close = near.filter(e => e.d <= near[0].d * 1.6 + Math.max(n.r.width, n.r.height) * 0.02)
-            if (near[0].d > 0 && close.length > 1 && close.length < near.length)
-                out.push({ r: close.map(e => e.q.r).reduce(unite) })
-            n = near[0].q
-        }
-        const group = out[out.length - 1].members
-        if (group && group.length > 1)
-            out.push({ r: group.reduce((x, y) => gap(y.area, spot) < gap(x.area, spot) ? y : x).area })
-        return out
-    }
-
-    // The stops around the spot p, farthest first: the whole space, then each node of zoomPath() fitted to the window.
-    // A node that isn't at least 18% closer than the stop before is left out, except the last one, which takes that
-    // stop's place, so zooming always ends at the closest one.
-    function zoomStops(p) {
-        const whole = Qt.rect(-spaceLeft, -spaceTop, spaceLeft + spaceRight, spaceTop + spaceBottom)
-        const stops = [{ r: whole, level: fitZoom(whole, 0) }]
-        const top = zoomTree()
-        if (top === null)
-            return stops
-        const nodes = zoomPath(top, p)
-        nodes.forEach((n, i) => {
-            const stop = { r: n.r, level: fitZoom(n.r, 60) }
-            if (stop.level >= stops[stops.length - 1].level * 1.18)
-                stops.push(stop)
-            else if (i === nodes.length - 1 && stops.length > 1)
-                stops[stops.length - 1] = stop
-        })
-        return stops
-    }
-
-    // One step in or out around the spot under the fingers (in window coordinates): to the next stop (zoomStops()).
-    // The view is at a stop when it's about as close and shows about the same place. When it's between stops, zooming in
-    // goes to the first one clearly closer (or about as close but elsewhere), zooming out to the nearest one clearly farther.
-    // Zooming in past the last stop shows the component nearest the fingers maximized, like clicking it.
-    // mayMaximize: false for the further steps of a pinch, so they stop at the last stop instead.
-    // jump: how many stops to go on at once (Infinity: as far as there are), for a fast pinch.
-    function stepZoom(inward, inWindow, mayMaximize = true, jump = 1) {
-        if (frames().length === 0)
-            return
+    // One step in or out around the spot under the fingers (in window coordinates): to full size, or to half size.
+    // Nothing when it's already there.
+    function stepZoom(inward, inWindow) {
         // Where the view is, or is gliding to
-        const level = fitGlide.running ? zoomGlide.to : zoom
-        const middle = fitGlide.running ? zoomSpot : Qt.point((contentX + width / 2) / zoom, (contentY + height / 2) / zoom)
-        const stops = zoomStops(Qt.point((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom))
-        // How far a stop's middle is from the view's, as a share of the window
-        const off = (s) => Math.hypot((s.r.x + s.r.width / 2 - middle.x) / width, (s.r.y + s.r.height / 2 - middle.y) / height)
-                           * Math.max(s.level, level)
-        const here = stops.findIndex(s => Math.abs(Math.log(s.level / level)) < 0.1 && off(s) < 0.12)
-        // The stops it could go to, nearest first
-        let ahead
-        if (inward)
-            ahead = here >= 0 ? stops.slice(here + 1) : stops.filter(s => s.level > level * 1.1 || (s.level > level * 0.86 && off(s) > 0.12))
-        else
-            ahead = (here >= 0 ? stops.slice(0, here) : stops.filter(s => s.level < level / 1.1)).reverse()
-        const next = ahead[Math.min(ahead.length, jump) - 1]
-        if (next !== undefined)
-            fitRect(next.r, next.level)
-        else if (inward && mayMaximize)
-            componentClicked(frameNear(inWindow))
+        const now = fitGlide.running ? zoomGlide.to : zoom
+        const level = inward ? 1 : zoomedOut
+        if (level === now)
+            return
+        // The spot stays under the fingers, except where that would show past the edges of the space
+        const spot = Qt.point((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom)
+        const scroll = (at, before, after, size) => Math.max(-before * level, Math.min(at, after * level - size))
+        const x = scroll(spot.x * level - inWindow.x, spaceLeft, spaceRight, width)
+        const y = scroll(spot.y * level - inWindow.y, spaceTop, spaceBottom, height)
+        fitRect(Qt.rect(spot.x, spot.y, 0, 0), level, Qt.point(spot.x * level - x, spot.y * level - y))
     }
 
     // Glides to this zoom level with this rectangle's (at full size) middle at `inWindow`: in the middle of the window
@@ -591,53 +483,34 @@ Flickable {
     onZoomChanged: applySpot()
     onZoomSpotInWindowChanged: applySpot()
 
-    // Pinching the trackpad: apart steps in, together steps out, around the fingers. The farther a pinch goes, the
-    // more steps: the first after a small pinch (10%), each further one in the same direction after a lot more (about
-    // 70% more than at the step before, like the prototype). Turning back steps the other way after a small pinch again.
-    // Only a pinch's first step can show a component maximized, so a long pinch stops at the closest stop instead.
-    // How fast it goes says how far each step goes, like the prototype: the fastest it has been so far in this
-    // direction, above 3.4 two stops at once, above 6.5 as far as there are (zoom per second, as a logarithm).
+    // Pinching the trackpad: apart steps in, together steps out, around the fingers, after a small pinch (10%).
+    // Turning back steps the other way after a small pinch again.
     PinchHandler {
         target: null
-        // How far the pinch was at its last step (1 before any), how many steps it has made, and which way the last went
+        // Not the mouse: the first click after a pinch would wake it, with a scale that makes no sense
+        acceptedDevices: PointerDevice.TouchPad | PointerDevice.TouchScreen
+        // How far the pinch was at its last step (1 before any), and which way that went: 1 in, -1 out, 0 before any
         property real stepScale: 1
-        property int steps: 0
-        property bool lastInward: true
-        // How fast it's going now (smoothed) and the fastest so far, and when and how far it was at the last change
-        property real speed: 0
-        property real fastest: 0
-        property real lastTime: 0
-        property real lastScale: 1
+        property int lastStep: 0
         onActiveChanged: {
             stepScale = 1
-            steps = 0
-            speed = 0
-            fastest = 0
-            lastTime = Date.now()
-            lastScale = 1
+            lastStep = 0
         }
         onActiveScaleChanged: {
-            const now = Date.now()
-            const current = Math.abs(Math.log(activeScale / lastScale)) / Math.max(8, Math.min(now - lastTime, 60)) * 1000
-            speed += (current - speed) * 0.35
-            fastest = Math.max(fastest, speed)
-            lastTime = now
-            lastScale = activeScale
-
             const moved = Math.log(activeScale / stepScale)
-            const inward = moved > 0
-            const need = steps > 0 && inward === lastInward ? 0.55 : 0.1
-            if (Math.abs(moved) < need)
+            const step = Math.sign(moved)
+            // Still going the same way: turning back counts from the farthest it went
+            if (step === lastStep) {
+                stepScale = activeScale
                 return
-            // Turned back: how fast it went the other way doesn't count
-            if (steps > 0 && inward !== lastInward)
-                fastest = speed
-            const jump = fastest > 6.5 ? Infinity : fastest > 3.4 ? 2 : 1
+            }
+            // Written this way round so a scale that makes no sense (NaN here) does nothing
+            if (!(Math.abs(moved) >= 0.1))
+                return
             const inWindow = workspace.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
-            workspace.stepZoom(inward, inWindow, steps === 0, jump)
+            workspace.stepZoom(step > 0, inWindow)
             stepScale = activeScale
-            lastInward = inward
-            ++steps
+            lastStep = step
         }
     }
 
@@ -867,7 +740,7 @@ Flickable {
                 prompt.textField.forceActiveFocus()
             }
             // Turning the mouse wheel, anywhere, as components pass it on: up steps in, down steps out, around the
-            // component under the pointer (stepZoom()). Turns while it's still gliding are ignored, so one flick
+            // pointer (stepZoom()). Turns while it's still gliding are ignored, so one flick
             // is one step. It no longer scrolls: drag the workspace for that.
             // Two fingers on the trackpad still drag the workspace: those come with a scroll phase (begin, update,
             // end), a mouse wheel doesn't. They're passed on to the Flickable, which scrolls by them.
@@ -1143,7 +1016,13 @@ Flickable {
                     onTextEdited: (text) => workspace.components.setText(index, text)
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
                     // A fanned one comes to the front instead
-                    onClicked: frame.fanned ? workspace.bringToFront(frame) : workspace.componentClicked(frame)
+                    onClicked: {
+                        if (frame.fanned)
+                            workspace.bringToFront(frame)
+                        // Not while gliding to a zoom level: going back out would return to a zoom between the two
+                        else if (!fitGlide.running)
+                            workspace.componentClicked(frame)
+                    }
                     // Into its fan, or out of it (arrangeFans()), once the model has changed
                     onStackedOnChanged: Qt.callLater(workspace.arrangeFans)
                     Component.onCompleted: if (fanned) Qt.callLater(workspace.arrangeFans)
