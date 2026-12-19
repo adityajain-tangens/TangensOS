@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
 
 // The area that holds the components. They can go anywhere on it: it has no end in any direction,
 // and is dragged to scroll in every direction. There's always some empty space around the
@@ -573,8 +572,6 @@ Flickable {
     flickableDirection: Flickable.HorizontalAndVerticalFlick
     boundsBehavior: Flickable.StopAtBounds
     clip: true
-    ScrollBar.vertical: ScrollBar {}
-    ScrollBar.horizontal: ScrollBar {}
 
     // A file dragged out of a grid and let go: if that's an empty spot, it becomes a component there
     // and leaves the grid. A grid left with one file becomes a component showing just that file.

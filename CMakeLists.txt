@@ -65,6 +65,7 @@ qt_add_qml_module(appTangens
         GlassButton.qml
         CloseIcon.qml
         MaximizeIcon.qml
+        UndoIcon.qml
         GlassContent.qml
         GlassTool.qml
         SnappingTool.qml

@@ -1,13 +1,14 @@
-pragma ComponentBehavior: Bound
-
 import QtQuick
-import QtQuick.Controls
 
 // The UI in front of everything, even MaximizedViewItem: it fills the window and is always usable.
 // Where it has nothing, clicks go through to what's underneath.
 Item {
     id: topMost
 
+    // Whether there's anything to undo and to redo: the button is disabled when there isn't. The app keeps no undo
+    // history yet, so they stay false; whatever keeps it sets them (Main.qml).
+    property bool canUndo: false
+    property bool canRedo: false
     signal undoClicked()
     signal redoClicked()
 
@@ -16,35 +17,19 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 20
-        spacing: 8
+        spacing: 10
 
-        Repeater {
-            model: ["↶", "↷"]
+        GlassButton {
+            disabled: !topMost.canUndo
+            onClicked: topMost.undoClicked()
 
-            AbstractButton {
-                id: button
-                required property string modelData
-                required property int index
+            UndoIcon {}
+        }
+        GlassButton {
+            disabled: !topMost.canRedo
+            onClicked: topMost.redoClicked()
 
-                width: 30
-                height: 30
-                // Clicking it leaves the focus where it was, like in a text field
-                focusPolicy: Qt.NoFocus
-                onClicked: index === 0 ? topMost.undoClicked() : topMost.redoClicked()
-
-                background: Rectangle {
-                    radius: 6
-                    color: button.down ? "#ebe9e4" : "white"
-                    border.color: "#dddad3"
-                }
-                contentItem: Text {
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    text: button.modelData
-                    color: "#333"
-                    font.pixelSize: 16
-                }
-            }
+            UndoIcon { redo: true }
         }
     }
 }
