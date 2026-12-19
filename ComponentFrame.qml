@@ -81,9 +81,9 @@ Rectangle {
     // True from when it starts going back to the workspace, until it's there and no longer maximized
     property bool leaving: false
 
-    // True once it's been held still for a moment: the drag that follows moves just it, not its whole group.
+    // True once it's been held still for a moment: the drag that follows moves its whole group, not just it.
     // Back to false when it's let go.
-    property bool solo: false
+    property bool withGroup: false
 
     // True while it's held: moving with the pointer as part of what's dragged (Workspace.qml fills it in), or being
     // resized by a corner. Then it follows the pointer exactly, without gliding.
@@ -189,8 +189,8 @@ Rectangle {
     color: "#f5f7f9"
     border.width: 0
     // In front of the others while it, or something in it, is dragged, or while it's held still to be dragged
-    // alone (solo). Hovered, it's in front too, so its tab isn't hidden behind the one above it.
-    z: fanned ? fanZ : dragging || solo || (content.item?.dragging ?? false) ? 1 : barShown ? 0.5 : 0
+    // with its group (withGroup). Hovered, it's in front too, so its tab isn't hidden behind the one above it.
+    z: fanned ? fanZ : dragging || withGroup || (content.item?.dragging ?? false) ? 1 : barShown ? 0.5 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
@@ -212,8 +212,7 @@ Rectangle {
     property var heldLook: LiftKeyframes.restLook()
     property var lookDiff: ({})
     // Every property now: how high its two sides are, its shadow and how its glow is changed
-    readonly property var look: settleAt < 1 ? settledLook(settleAt)
-                                             : LiftKeyframes.lookOf(timeline, time, heldLook, lookDiff, duration)
+    readonly property var look: LiftKeyframes.lookOf(timeline, time, heldLook, lookDiff, duration)
     NumberAnimation on time {
         id: timeAnimation
         running: false
@@ -227,8 +226,6 @@ Rectangle {
     // Plays a timeline from its start, carrying on from how it looks now
     function play(name) {
         let now = Object.assign({}, look)
-        settleAnimation.stop()
-        settleAt = 1
         // When which side is "near" changes (the touched one, or the snapped one), the same tilt, seen from there
         const along = Math.cos(liftTurnOf(name) - liftTurnOf(timeline))
         const middle = (now.liftNear + now.liftFar) / 2, tip = (now.liftNear - now.liftFar) / 2
@@ -250,8 +247,6 @@ Rectangle {
     function rest() {
         timeAnimation.stop()
         pressLater.stop()
-        settleAnimation.stop()
-        settleAt = 1
         stopRipple()
         heldLook = LiftKeyframes.restLook()
         lookDiff = {}
@@ -262,32 +257,6 @@ Rectangle {
     onMaximizedChanged: {
         leaving = false
         rest()
-    }
-    // Lying flat in its own place quickly (0.1 s, easing out), from how it looks and where it's moved to now
-    function settle() {
-        const from = Object.assign({}, look), shift = liftShift
-        rest()
-        settleFrom = from
-        settleShift = shift
-        settleAt = 0
-        settleAnimation.restart()
-    }
-    property real settleAt: 1
-    property var settleFrom: ({})
-    property point settleShift
-    NumberAnimation {
-        id: settleAnimation
-        target: frame
-        property: "settleAt"
-        to: 1
-        duration: 100
-        easing.type: Easing.OutCubic
-    }
-    function settledLook(p) {
-        const rest = LiftKeyframes.restLook(), out = {}
-        for (const key in rest)
-            out[key] = (settleFrom[key] ?? rest[key]) + (rest[key] - (settleFrom[key] ?? rest[key])) * p
-        return out
     }
 
     // Plays Press, lifting from the side at this angle (the way from that side into it), after this long (ms)
@@ -416,7 +385,7 @@ Rectangle {
     property int liftRound: -1
     readonly property point liftShift: {
         if (liftParent === null || liftParent.liftRound !== liftRound || liftRound < 0)
-            return Qt.point(settleShift.x * (1 - settleAt), settleShift.y * (1 - settleAt))
+            return Qt.point(0, 0)
         const out = liftParent.edgeOut(liftAxis.x, liftAxis.y) + edgeOut(-liftAxis.x, -liftAxis.y)
         return Qt.point(liftParent.liftShift.x + liftAxis.x * out, liftParent.liftShift.y + liftAxis.y * out)
     }
@@ -857,14 +826,14 @@ Rectangle {
         }
 
         // Taking the focus closes an empty "Start typing..." field (EmptySpacePromptItem).
-        // Held still for half a second: solo. That's not a click, so it doesn't maximize it.
+        // Held still for half a second: withGroup. That's not a click, so it doesn't maximize it.
         TapHandler {
             enabled: !frame.maximized
             longPressThreshold: 0.5
-            onLongPressed: frame.solo = true
-            // Let go without dragging: no longer solo. Checked a moment later, as a drag starting also
+            onLongPressed: frame.withGroup = true
+            // Let go without dragging: no longer withGroup. Checked a moment later, as a drag starting also
             // ends the press here, and then the drag is what ends it (Workspace.qml).
-            onPressedChanged: if (!pressed) Qt.callLater(() => { if (!frame.dragging) frame.solo = false })
+            onPressedChanged: if (!pressed) Qt.callLater(() => { if (!frame.dragging) frame.withGroup = false })
             onTapped: (eventPoint) => {
                 frame.forceActiveFocus()
                 frame.clicked(eventPoint.scenePosition)

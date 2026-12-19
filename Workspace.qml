@@ -36,7 +36,7 @@ Flickable {
     }
     // The component being dragged, or null when nothing is
     readonly property ComponentFrame movingFrame: snapper.movingFrame
-    // The components moving with it: its whole group (groupOf()), or just it when it was held still first (solo)
+    // The components moving with it: just it, or its whole group (groupOf()) when it was held still first (withGroup)
     readonly property var dragGroup: snapper.dragGroup
     // The component the dragged one will be fanned behind if let go now, or null
     readonly property ComponentFrame mergeTarget: snapper.mergeTarget
@@ -1059,7 +1059,7 @@ Flickable {
                     // Pressed, dragged and let go: SnapManager lifts it, moves it and snaps it
                     onPointerPressed: (position) => snapper.pressed(frame, position)
                     onPointerReleased: snapper.released()
-                    onSoloChanged: if (solo) snapper.soloed(frame)
+                    onWithGroupChanged: if (withGroup) snapper.groupHeld(frame)
                     onDraggingChanged: {
                         if (dragging) {
                             snapper.dragStarted(frame)
@@ -1070,7 +1070,7 @@ Flickable {
                                 f.swingLeader = frame
                             frame.swingGroup = snapper.dragGroup
                         } else {
-                            solo = false
+                            withGroup = false
                             snapper.dropped(frame)
                         }
                     }
