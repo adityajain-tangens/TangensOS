@@ -1072,6 +1072,8 @@ Flickable {
                         Qt.callLater(workspace.syncGroupNames)
                         workspace.components.removeComponent(index)
                     }
+                    // At either zoom level. Not while gliding to one, like onClicked.
+                    onMaximizeClicked: if (!fitGlide.running) workspace.componentClicked(frame)
                     onTextEdited: (text) => workspace.components.setText(index, text)
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
                     // Zoomed out, it zooms in around the pointer, like pinching there. A fanned one comes to the front instead.

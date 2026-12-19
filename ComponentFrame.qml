@@ -102,6 +102,8 @@ Rectangle {
     signal resizeMoved(bool atLeft, bool atTop, point moved)
     // Sent to delete it, by the X button shown while it's hovered (hoverBar); Workspace.qml handles it.
     signal closeClicked()
+    // Sent to show it maximized, by the button next to that one
+    signal maximizeClicked()
     // Sent when it's clicked anywhere else, without dragging, with where in the window
     signal clicked(point scenePosition)
     // Sent when a file is dragged out of the item inside and let go, like from a GridItem
@@ -656,11 +658,12 @@ Rectangle {
         sourceComponent: Item {
             id: bar
             readonly property bool hovered: space.hovered || tab.glass.pointerHovered || closeButton.pointerHovered
+                                             || maximizeButton.pointerHovered
             onHoveredChanged: frame.barHovered = hovered
             // How wide the glass tab is, in screen pixels; 0 when there's none
             readonly property real tabWidth: tab.visible ? tab.glass.tabWidth * tab.scale : 0
 
-            // The whole space above it, so going from the tab to the X button doesn't hide them
+            // The whole space above it, so going from the tab to the buttons doesn't hide them
             Item {
                 width: bar.width
                 height: frame.barSpace
@@ -676,8 +679,8 @@ Rectangle {
                 height: bar.height / scale
                 topSpace: MaximizedSize.closeSpace
                 highlightHovered: false
-                // How wide the title can be without reaching the X button. No tab without a title, or room for one.
-                readonly property real room: width - 2 * glass.tabPadding - topSpace
+                // How wide the title can be without reaching the buttons, 5 pixels clear of them. No tab without a title, or room for one.
+                readonly property real room: width - 2 * glass.tabPadding - (bar.width - maximizeButton.x + 5) / scale
                 visible: frame.shownTitle !== "" && room > 24
                 barColor: frame.tabColor
 
@@ -692,6 +695,16 @@ Rectangle {
                     font.bold: true
                     color: "#1d1d1f"
                 }
+            }
+
+            GlassButton {
+                id: maximizeButton
+                orbSize: 25
+                anchors.right: closeButton.left
+                anchors.rightMargin: 6
+                onClicked: frame.maximizeClicked()
+
+                MaximizeIcon {}
             }
 
             GlassButton {

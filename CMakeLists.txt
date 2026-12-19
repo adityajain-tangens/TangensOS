@@ -64,6 +64,7 @@ qt_add_qml_module(appTangens
         TopMostViewItem.qml
         GlassButton.qml
         CloseIcon.qml
+        MaximizeIcon.qml
         GlassContent.qml
         GlassTool.qml
         SnappingTool.qml
