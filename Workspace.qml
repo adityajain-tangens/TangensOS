@@ -459,7 +459,9 @@ Flickable {
 
     // One step in or out around the spot under the fingers (in window coordinates): to full size, or to half size.
     // Nothing when it's already there.
-    function stepZoom(inward, inWindow) {
+    // With a component (`frame`), all of it ends up in view, with its tab above it and 16 pixels around them, moved over
+    // no more than that takes. One too big for the window shows its top left.
+    function stepZoom(inward, inWindow, frame) {
         // Where the view is, or is gliding to
         const now = fitGlide.running ? zoomGlide.to : zoom
         const level = inward ? 1 : zoomedOut
@@ -468,8 +470,14 @@ Flickable {
         // The spot stays under the fingers, except where that would show past the edges of the space
         const spot = Qt.point((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom)
         const scroll = (at, before, after, size) => Math.max(-before * level, Math.min(at, after * level - size))
-        const x = scroll(spot.x * level - inWindow.x, spaceLeft, spaceRight, width)
-        const y = scroll(spot.y * level - inWindow.y, spaceTop, spaceBottom, height)
+        let x = scroll(spot.x * level - inWindow.x, spaceLeft, spaceRight, width)
+        let y = scroll(spot.y * level - inWindow.y, spaceTop, spaceBottom, height)
+        if (frame) {
+            const reveal = (at, start, end, size) => Math.min(start, Math.max(at, end - size))
+            const r = frame.area
+            x = reveal(x, r.x * level - 16, (r.x + r.width) * level + 16, width)
+            y = reveal(y, r.y * level - frame.barSpace - 16, (r.y + r.height) * level + 16, height)
+        }
         fitRect(Qt.rect(spot.x, spot.y, 0, 0), level, Qt.point(spot.x * level - x, spot.y * level - y))
     }
 
@@ -1073,10 +1081,10 @@ Flickable {
                     onMaximizeClicked: if (!fitGlide.running) workspace.componentClicked(frame)
                     onTextEdited: (text) => workspace.components.setText(index, text)
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
-                    // Zoomed out, it zooms in around the pointer, like pinching there. A fanned one comes to the front instead.
+                    // Zoomed out, it zooms in around the pointer, like pinching there, but with all of it in view. A fanned one comes to the front instead.
                     onClicked: (scenePosition) => {
                         if (workspace.zoom < 1)
-                            workspace.stepZoom(true, workspace.mapFromItem(null, scenePosition.x, scenePosition.y))
+                            workspace.stepZoom(true, workspace.mapFromItem(null, scenePosition.x, scenePosition.y), frame)
                         else if (frame.fanned)
                             workspace.bringToFront(frame)
                         // Not while gliding to a zoom level: going back out would return to a zoom between the two
