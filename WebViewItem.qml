@@ -27,6 +27,108 @@ Item {
     signal closeWanted()
     onTextChanged: if (text !== page.url.toString()) go(text)
 
+    // The size the page is laid out at: this item's size, but only once that has stopped changing for a tenth of a second
+    // (pageSizeLater). While this item is being resized (by a corner, the edge between two side by side, ...), it stays as
+    // it was, so the page keeps playing as it is: given a new size at every step, it would be laid out again each time,
+    // never catch up, and freeze until the resizing stopped. It's laid out once, when it does. The first size it's given
+    // at once.
+    property size pageSize: Qt.size(0, 0)
+    onWidthChanged: sizeChanged()
+    onHeightChanged: sizeChanged()
+    function sizeChanged() {
+        console.log("[resize-log]", Date.now() % 100000, "size", width.toFixed(1), height.toFixed(1), "cover", cover.visible, cover.opacity.toFixed(2))
+        if (pageSize.width <= 0 || pageSize.height <= 0) {
+            pageSize = Qt.size(width, height)
+            return
+        }
+        // Resized again: the live page is shown again, zoomed to fit (the picture over it would no longer fit)
+        uncover()
+        pageSizeLater.restart()
+    }
+    // Stopped: a picture of the page just as it looks now covers it (cover), and once that's taken, the page is given its
+    // new size under it (onFrameSwapped below)
+    Timer {
+        id: pageSizeLater
+        interval: 100
+        onTriggered: {
+            console.log("[resize-log]", Date.now() % 100000, "still: taking picture")
+            cover.width = page.width
+            cover.height = page.height
+            cover.scale = page.scale
+            cover.scheduleUpdate()
+            coverFade.stop()
+            cover.opacity = 1
+            cover.visible = true
+            web.framesToCover = 2
+        }
+    }
+    // How many more frames the window draws before the picture has been taken and shown: two, as the first may already
+    // have been on its way when it was asked for, without it. 0: none being taken.
+    property int framesToCover: 0
+    Connections {
+        target: web.Window.window
+        enabled: web.framesToCover > 0
+        function onFrameSwapped() {
+            if (--web.framesToCover > 0)
+                return
+            console.log("[resize-log]", Date.now() % 100000, "picture shown, page given", web.width.toFixed(1), web.height.toFixed(1))
+            web.pageSize = Qt.size(web.width, web.height)
+            uncoverAtLatest.restart()
+        }
+    }
+
+    // While the page is laid out again at its new size, the engine shows it out of place for a few frames, in the old size
+    // or a mix of both. A still picture of how it looked just before covers it meanwhile, so the page changes only once,
+    // from how it looked to its new layout. It's taken away when the page says it's laid out at the new size (its message
+    // below, onJavaScriptConsoleMessage), a quarter of a second later: its new drawing reaches the screen well after it says
+    // so, a tenth of a second or more on a heavy page like YouTube. Or after 0.7 seconds at the latest.
+    // It fades out then, so the change from how it looked to its new layout is soft (fadeCover()).
+    ShaderEffectSource {
+        id: cover
+        // Over the page
+        z: 1
+        sourceItem: page
+        live: false
+        visible: false
+        transformOrigin: Item.TopLeft
+    }
+    // Takes the picture away at once
+    function uncover() {
+        if (cover.visible) console.log("[resize-log]", Date.now() % 100000, "picture removed at once")
+        coverFade.stop()
+        cover.visible = false
+        framesToCover = 0
+        uncoverSoon.stop()
+        uncoverAtLatest.stop()
+    }
+    // ... or fading out, in a fifth of a second
+    function fadeCover() {
+        console.log("[resize-log]", Date.now() % 100000, "fade starts", uncoverAtLatest.running ? "(page said done)" : "(half-second limit)")
+        uncoverSoon.stop()
+        uncoverAtLatest.stop()
+        if (cover.visible && !coverFade.running)
+            coverFade.start()
+    }
+    NumberAnimation {
+        id: coverFade
+        target: cover
+        property: "opacity"
+        to: 0
+        duration: 200
+        easing.type: Easing.OutCubic
+        onFinished: cover.visible = false
+    }
+    Timer {
+        id: uncoverSoon
+        interval: 250
+        onTriggered: web.fadeCover()
+    }
+    Timer {
+        id: uncoverAtLatest
+        interval: 700
+        onTriggered: web.fadeCover()
+    }
+
     // How far the page is scrolled, in the page's own pixels. Until the page has been scrolled back to
     // where it was, that's where it was, so the saved spot isn't lost while the page loads.
     readonly property point scroll: pendingScroll !== null ? pendingScroll : page.scrollPosition
@@ -99,7 +201,15 @@ Item {
     WebEngineView {
         id: page
         parent: isFullScreen ? fullScreenWindow.contentItem : web
-        anchors.fill: parent
+        // At the size it's laid out at (pageSize), from the top left; full screen, its window's
+        width: isFullScreen ? parent.width : web.pageSize.width
+        height: isFullScreen ? parent.height : web.pageSize.height
+        // While this item's size is new but it's still laid out at the old one, it's zoomed evenly, from the top left, just
+        // enough to cover this item: nothing squashed and no gap, and what reaches past the right or bottom edge is cut off
+        // (the component cuts it to its own shape) until it's laid out at the new size
+        transformOrigin: Item.TopLeft
+        scale: isFullScreen ? 1 : Math.max(web.width / Math.max(1, web.pageSize.width),
+                                           web.height / Math.max(1, web.pageSize.height))
         // Shown at under three quarters of its size, it's drawn into a picture that keeps smaller and smaller copies of
         // itself (mipmaps), and shown from the one closest in size: smooth, rather than its text breaking up. Only then, as
         // it takes a little more work each time the page changes. Never while it's full screen.
@@ -120,9 +230,21 @@ Item {
         onUrlChanged: web.text = url.toString()
         onNewWindowRequested: (request) => web.openBeside(request)
         onWindowCloseRequested: web.closeWanted()
+        // The page says each time it's laid out at a new size, two frames after it was given it, so once it has drawn it:
+        // "laid out" and its size (the script below). At the size it's been given, the picture over it can go soon after.
+        onJavaScriptConsoleMessage: (level, message) => {
+            const said = message.match(/^tangens-laid-out (\d+) (\d+)$/)
+            if (said) console.log("[resize-log]", Date.now() % 100000, "page says laid out", said[1], said[2], "wanted", web.pageSize.width, web.pageSize.height)
+            if (said && cover.visible && Math.abs(said[1] - web.pageSize.width) <= 1
+                    && Math.abs(said[2] - web.pageSize.height) <= 1)
+                uncoverSoon.restart()
+        }
         onLoadingChanged: (loading) => {
-            if (loading.status === WebEngineView.LoadSucceededStatus)
+            if (loading.status === WebEngineView.LoadSucceededStatus) {
                 web.contentShown()
+                runJavaScript(`addEventListener("resize", () => requestAnimationFrame(() => requestAnimationFrame(() =>
+                    console.log("tangens-laid-out " + innerWidth + " " + innerHeight))))`)
+            }
             if (loading.status !== WebEngineView.LoadSucceededStatus || web.pendingScroll === null)
                 return
             rescroll.left = 10
