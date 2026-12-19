@@ -24,6 +24,8 @@ Item {
     property string appName
     // Its title on the workspace (Workspace.qml componentTitle()): the app's name, as soon as one is chosen
     readonly property string title: appName
+    // The app's icon, for the component's label (ComponentFrame). Empty until one is chosen.
+    readonly property url ownIcon: pid === 0 ? "" : apps.appIcon(pid)
     // True while it's taking a picture of a window it was showing before Tangens started again
     property bool restoring: false
     // True while the component is maximized. ComponentFrame fills it in.

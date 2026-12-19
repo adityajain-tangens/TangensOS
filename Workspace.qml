@@ -1044,6 +1044,8 @@ Flickable {
                     glowLayer: glows
                     shadowLayer: shadows
                     workspaceZoom: workspace.zoom
+                    // Its label fades in as it's zoomed out, and away as it's zoomed in
+                    labelAmount: (1 - workspace.zoom) / (1 - workspace.zoomedOut)
                     hoverAllowed: !workspace.hoverQuiet
                     shownTitle: workspace.componentTitle(frame)
                     usable: workspace.usable && !fanned

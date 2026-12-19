@@ -571,6 +571,8 @@ Rectangle {
     property Item glowLayer: null
     // How big the workspace is drawn now (Workspace.qml zoom), for the glow never to reach too far on screen
     property real workspaceZoom: 1
+    // How much its label (its icon and name) shows: 0 at full size, 1 zoomed out (Workspace.qml fills it in)
+    property real labelAmount: 0
     // Its glow's colour: its group's (Workspace.qml gives it). White, the glow of a group with no colour, until then.
     property color glowColor: ComponentColors.whiteGlow
 
@@ -974,6 +976,83 @@ Rectangle {
                                 if (found.around || found.image)
                                     frame.askAbout(found, scenePosition)
                             })
+                    }
+                }
+            }
+        }
+
+        // Zoomed out: its icon and name across the bottom, over what's inside, blurred and darkened there.
+        // In workspace pixels, as a share of the component's size, so it grows and shrinks with it.
+        Loader {
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: Math.min(frame.width * 0.23, frame.height * 0.36)
+            active: frame.labelAmount > 0 && !frame.maximized
+            opacity: frame.labelAmount
+
+            sourceComponent: Item {
+                id: label
+
+                // What's inside, under the label. Taken small, as it's blurred anyway.
+                ShaderEffectSource {
+                    id: behindLabel
+                    anchors.fill: parent
+                    visible: false
+                    sourceItem: inside
+                    sourceRect: Qt.rect(0, inside.height - label.height / frame.shrinkDown,
+                                        inside.width, label.height / frame.shrinkDown)
+                    textureSize: Qt.size(Math.max(1, Math.ceil(label.width / 2)), Math.max(1, Math.ceil(label.height / 2)))
+                }
+                MultiEffect {
+                    anchors.fill: parent
+                    source: behindLabel
+                    autoPaddingEnabled: false
+                    blurEnabled: true
+                    blurMax: 32
+                    blur: 1
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    color: "black"
+                    opacity: 0.75
+                }
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: label.height * 0.2
+
+                    Item {
+                        id: labelIcon
+                        width: label.height * 0.6
+                        height: width
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        // A web page's is its site's and an app window's is its app's, or the drawn one when there's none
+                        Image {
+                            id: ownIcon
+                            anchors.fill: parent
+                            source: frame.loadedItem?.ownIcon ?? ""
+                            fillMode: Image.PreserveAspectFit
+                            mipmap: true
+                        }
+                        ComponentIcon {
+                            anchors.fill: parent
+                            visible: ownIcon.status !== Image.Ready
+                            item: frame.item
+                            color: "white"
+                        }
+                    }
+                    Text {
+                        visible: text !== ""
+                        anchors.verticalCenter: parent.verticalCenter
+                        // Cut short when there's no room
+                        width: Math.min(implicitWidth, label.width * 0.9 - labelIcon.width - parent.spacing)
+                        text: frame.shownTitle
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        font.pixelSize: Math.max(1, label.height * 0.33)
+                        font.weight: Font.Medium
+                        color: "white"
                     }
                 }
             }

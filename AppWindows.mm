@@ -21,6 +21,19 @@ static QString pngDataUrl(CGImageRef image)
 
 AppWindows::AppWindows(QObject *parent) : QObject(parent) {}
 
+// An app's icon, as a PNG data: URL. Empty if it has none.
+static QString iconUrlOf(NSRunningApplication *app)
+{
+    NSRect size = NSMakeRect(0, 0, 128, 128);
+    CGImageRef icon = [app.icon CGImageForProposedRect:&size context:nil hints:nil];
+    return icon ? pngDataUrl(icon) : QString();
+}
+
+QString AppWindows::appIcon(int pid) const
+{
+    return iconUrlOf([NSRunningApplication runningApplicationWithProcessIdentifier:pid]);
+}
+
 QVariantList AppWindows::openWindows() const
 {
     // Each app's windows, by pid, front to back. Small ones (palettes, tooltips) don't count, as in capture().
@@ -47,9 +60,7 @@ QVariantList AppWindows::openWindows() const
         if (app.activationPolicy != NSApplicationActivationPolicyRegular || app.processIdentifier == self
             || !windows.contains(app.processIdentifier))
             continue;
-        NSRect size = NSMakeRect(0, 0, 128, 128);
-        CGImageRef icon = [app.icon CGImageForProposedRect:&size context:nil hints:nil];
-        const QString iconUrl = icon ? pngDataUrl(icon) : QString();
+        const QString iconUrl = iconUrlOf(app);
         const QString name = QString::fromNSString(app.localizedName);
         for (const auto &[id, title] : windows.value(app.processIdentifier)) {
             list.append(QVariantMap{

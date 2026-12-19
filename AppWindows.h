@@ -22,6 +22,9 @@ public:
     // The icon is the app's, a PNG image as a data: URL an Image can show.
     Q_INVOKABLE QVariantList openWindows() const;
 
+    // The icon of the app with this pid, as a data: URL like those. Empty if it isn't running.
+    Q_INVOKABLE QString appIcon(int pid) const;
+
     // Takes a picture of the window with this id, if it's one of the app with this pid, or else of the
     // app's biggest window. Sends captured() with it as a data: URL, and the id of the window it shows
     // (which stays the same as long as the window is open), or failed() with why it couldn't.

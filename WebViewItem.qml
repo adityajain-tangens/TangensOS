@@ -14,6 +14,8 @@ Item {
     property string text
     // The page's own title, for the component's title on the workspace (Workspace.qml componentTitle())
     readonly property string title: page.title
+    // The site's icon, for the component's label (ComponentFrame). Empty when it has none, or until it's loaded.
+    readonly property url ownIcon: page.icon
     // False to hide the bar across the top; the page then fills all of it
     property bool showBar: true
     // The page, for buttons kept outside it
