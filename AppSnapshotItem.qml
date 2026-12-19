@@ -96,6 +96,7 @@ Item {
 
     AppWindows {
         id: apps
+        shownWindow: snapshot.windowShown || follow.placed ? snapshot.windowId : 0
         onCaptured: (image, windowId) => {
             picture.source = image
             snapshot.restoring = false
@@ -220,8 +221,9 @@ Item {
             && Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1
     }
 
-    // On the workspace: once this item has held still for a moment, all of it in sight, the app's window is given its
-    // place and size while still behind Tangens. Only if it takes them is it brought in front.
+    // On the workspace: once this item has held still for a moment, any of it in sight, the app's window is given its
+    // place and size while still behind Tangens. Only if it takes them is it brought in front. It can reach past the
+    // screen's sides and bottom, but macOS lets no window go above the top: there it's as tall as what's in sight.
     Timer {
         id: place
         interval: 100
@@ -233,8 +235,14 @@ Item {
         property rect last
         // How many checks in a row the window hasn't been where it should
         property int misses: 0
-        // The size the app wouldn't take: not tried again until the component has another
-        property size refused: Qt.size(0, 0)
+        // The place the app wouldn't take: not tried again there. All of it in sight, it's the size it wouldn't take, so
+        // it isn't tried anywhere until the component has another.
+        property rect refused
+        property bool refusedSize: false
+        // How many checks until the app is asked again, when it didn't answer
+        property int pause: 0
+        // How many times it was brought forward and still isn't in front
+        property int tries: 0
 
         // Tangens comes back in front, showing the picture
         function putAway() {
@@ -247,18 +255,29 @@ Item {
         onRunningChanged: if (!running) { putAway(); last = Qt.rect(0, 0, 0, 0) }
         onTriggered: {
             const ours = snapshot.Window.window
-            const now = snapshot.screenRect()
+            const whole = snapshot.screenRect()
+            const cut = Math.max(0, ours.y - whole.y)
+            const now = Qt.rect(whole.x, whole.y + cut, whole.width, whole.height - cut)
             if (!snapshot.near(now, last)) {
                 last = now
                 putAway()
                 return
             }
             if (step === "wait") {
-                if (now.width === refused.width && now.height === refused.height || now.x < ours.x || now.y < ours.y
-                    || now.x + now.width > ours.x + ours.width || now.y + now.height > ours.y + ours.height)
+                const sameSize = now.width === refused.width && now.height === refused.height
+                if (pause > 0) {
+                    --pause
+                    return
+                }
+                if (sameSize && (refusedSize || snapshot.near(now, refused)) || now.height <= 0 || now.y >= ours.y + ours.height
+                    || now.x + now.width <= ours.x || now.x >= ours.x + ours.width)
                     return
                 misses = 0
-                step = apps.fitWindow(snapshot.pid, snapshot.windowId, now) ? "fit" : "left"
+                tries = 0
+                if (apps.fitWindow(snapshot.pid, snapshot.windowId, now))
+                    step = "fit"
+                else
+                    pause = 20
                 return
             }
             if (step === "left")
@@ -274,16 +293,26 @@ Item {
                 snapshot.used = true
                 apps.raiseWindow(snapshot.pid, snapshot.windowId)
             } else if (step === "fit" && misses >= 10) {
-                // It won't be that size: the picture stays
-                refused = Qt.size(now.width, now.height)
+                // It won't be that size, or there: the picture stays
+                refused = now
+                refusedSize = cut === 0 && now.x >= ours.x && now.x + now.width <= ours.x + ours.width
+                              && now.y + now.height <= ours.y + ours.height
                 step = "wait"
-                snapshot.takePicture(false)
+                if (refusedSize)
+                    snapshot.takePicture(false)
             } else if (step === "shown" && misses >= 3) {
                 step = "left"
                 snapshot.windowShown = false
             } else if (step === "shown") {
-                // Clicking Tangens brings it to the front: the app's window stays over it
-                apps.keepBehind(ours, snapshot.pid, snapshot.windowId)
+                // Clicking Tangens brings it to the front: the app's window stays over it. With another window between
+                // them, it has to be brought forward, a few times at most. One of its app's own that's still there
+                // after that stays in front of it, like a dialog.
+                if (apps.keepBehind(ours, snapshot.pid, snapshot.windowId, tries >= 3))
+                    tries = 0
+                else if (ours.active && tries < 20) {
+                    ++tries
+                    apps.bringForward(ours, snapshot.pid, snapshot.windowId)
+                }
             }
         }
     }
@@ -307,7 +336,7 @@ Item {
             const same = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
             if (placed) {
                 // Clicking Tangens brings it to the front: the app's window stays over it
-                apps.keepBehind(snapshot.Window.window, snapshot.pid, snapshot.windowId)
+                apps.keepBehind(snapshot.Window.window, snapshot.pid, snapshot.windowId, true)
                 const window = apps.windowRect(snapshot.pid, snapshot.windowId)
                 if (window.width > 0 && !same(window, now)) {
                     // The window was moved or resized: the item follows, and the window stays put
