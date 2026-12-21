@@ -68,10 +68,12 @@ Item {
         const place = MaximizedSize.area(width, height)
         if (aspects.length === 2) {
             const split = MaximizedSize.splitGap
-            const halfWidth = (place.width - split) / 2, halfHeight = place.height - closeSpace
+            // The left one takes leftShare of the width (splitShare), the right one the rest
+            const leftWidth = (place.width - split) * leftShare, halfHeight = place.height - closeSpace
             const top = place.y + closeSpace
             return aspects.map((aspect, i) => {
-                const x = place.x + i * (halfWidth + split)
+                const x = i === 0 ? place.x : place.x + leftWidth + split
+                const halfWidth = i === 0 ? leftWidth : place.width - split - leftWidth
                 if (!(keeps?.[i] ?? false))
                     return Qt.rect(Math.round(x), Math.round(top), Math.round(halfWidth), Math.round(halfHeight))
                 // A picture: as big as fits, keeping its shape, in the middle of its half
@@ -101,6 +103,19 @@ Item {
         return rects
     }
 
+    // Two side by side: how much of the width the first in frames takes, 0..1. The handle between them changes it
+    // (splitHandle). Each new pair starts at halves (show()).
+    property real splitShare: 0.5
+    // ... and how much the one on the left takes: the first's, or while they've traded halves, the other's, each still at
+    // least 220 pixels wide if the window gets narrower. With one shown and room made beside it, halves.
+    readonly property real leftShare: frames.length !== 2 ? 0.5 : allowedShare(flipped ? 1 - splitShare : splitShare)
+    // The share that leaves each at least 220 pixels wide (the prototype's), closest to `share`
+    function allowedShare(share) {
+        const all = MaximizedSize.area(width, height).width - MaximizedSize.splitGap
+        const least = Math.min(0.5, 220 / Math.max(1, all))
+        return Math.min(1 - least, Math.max(least, share))
+    }
+
     // Room for one more beside the one shown, while one is carried out of the lens over this view, like the prototype's
     // (renderer.js sideAt(), setPreview()): over the left half of where maximized components go (MaximizedSize.qml:
     // nearly the whole window, area()), room on the left; over the right half, on the right; elsewhere (the margins round
@@ -117,16 +132,18 @@ Item {
         const all = Array.from(aspects)
         if (roomSide >= 0)
             all.splice(roomSide, 0, roomAspect)
-        return all
+        return flipped ? all.reverse() : all
     }
     readonly property var slotKeeps: {
         const all = frames.map(f => f.isPicture)
         if (roomSide >= 0)
             all.splice(roomSide, 0, roomKeeps)
-        return all
+        return flipped ? all.reverse() : all
     }
-    // The slot of the shown one at this place in frames: after the room, one further along
+    // The slot of the shown one at this place in frames: after the room, one further along; flipped, the other one's
     function slotOf(i) {
+        if (flipped)
+            return 1 - i
         return roomSide >= 0 && i >= roomSide ? i + 1 : i
     }
     // True when a component this wide is too narrow for its tab's items on one row: the ones that can go on a second
@@ -169,28 +186,79 @@ Item {
         }
         if (side === roomSide)
             return
+        slideAfter(() => {
+            if (side >= 0) {
+                roomAspect = frame.aspect
+                roomKeeps = frame.isPicture
+                roomFrame = frame
+            }
+            roomSide = side
+        })
+    }
+    // Changes the slots, by calling `change`, and slides each shown one from where it is to its new one
+    function slideAfter(change) {
         // Where each shown one is now, before the slots change. (Setting each to where it already is doesn't stop it
         // following its slot: it would jump to its new one as soon as they change.)
-        const starts = frames.map(f => Qt.rect(f.x, f.y, f.width, f.height))
-        if (side >= 0) {
-            roomAspect = frame.aspect
-            roomKeeps = frame.isPicture
-            roomFrame = frame
-        }
-        roomSide = side
+        const shown = Array.from(frames), starts = shown.map(f => Qt.rect(f.x, f.y, f.width, f.height))
+        change()
         // Each put back where it was (no longer following its slot), to glide from there to its new one
-        frames.forEach((shown, i) => {
-            shown.x = starts[i].x
-            shown.y = starts[i].y
-            shown.width = starts[i].width
-            shown.height = starts[i].height
+        shown.forEach((frame, i) => {
+            frame.x = starts[i].x
+            frame.y = starts[i].y
+            frame.width = starts[i].width
+            frame.height = starts[i].height
         })
         // A slide: each laid out once, for the slot it's going to, and only stretched on the way (ComponentFrame
         // heldLayout)
         const slots = frameSlots()
         glideTo(slots, true)
-        frames.forEach((shown, i) => shown.heldLayout = shown.layoutFor(slots[i].width, slots[i].height))
+        frames.forEach((frame, i) => frame.heldLayout = frame.layoutFor(slots[i].width, slots[i].height))
     }
+
+    // Swapping two side by side, like the prototype's (renderer.js dragSides()): one is carried by the row above it (its
+    // tab, or the empty part), in front of the other. Each time the pointer crosses the middle, the other slides to the
+    // half left free. Let go, the one carried slides into its half.
+    // The one carried (or carried last), true while it's in the hand, and where it was picked up
+    property ComponentFrame carriedFrame: null
+    property bool carrying: false
+    property point carriedFrom
+    // True while the two have traded halves but it's still in the hand. Their order in frames only changes once it's let
+    // go (letGo()): that makes their tabs anew, which would end the drag.
+    property bool flipped: false
+    // The one in front of the other: the one carried, until it has slid into its half
+    readonly property ComponentFrame frontFrame: carrying || glide.running ? carriedFrame : null
+    Binding {
+        target: view.frontFrame
+        property: "z"
+        value: 3
+        when: view.frontFrame !== null
+    }
+    function pickUp(frame) {
+        carriedFrame = frame
+        carriedFrom = Qt.point(frame.x, frame.y)
+        carrying = true
+    }
+    // Moved this far from where it was picked up, the pointer now at `pointerX`. Up and down, it only follows a quarter
+    // of the way, so it stays about level.
+    function carry(dx, dy, pointerX) {
+        carriedFrame.x = carriedFrom.x + dx
+        carriedFrame.y = carriedFrom.y + dy / 4
+        if ((pointerX < width / 2 ? 0 : 1) !== slotOf(frames.indexOf(carriedFrame)))
+            slideAfter(() => flipped = !flipped)
+    }
+    function letGo() {
+        slideAfter(() => {
+            carrying = false
+            if (flipped) {
+                frames = Array.from(frames).reverse()
+                aspects = Array.from(aspects).reverse()
+                // Each keeps its width
+                splitShare = 1 - splitShare
+                flipped = false
+            }
+        })
+    }
+
     // The one room is made for (its name and colour, on its placeholder)
     property ComponentFrame roomFrame: null
     // The lens says the one it carried was let go, its picture at `from` in this view: with room made for it, it's
@@ -282,9 +350,10 @@ Item {
     // its thumbnail, or where it's drawn on the workspace when not given
     // Put beside one shown, `side` says where: 0 on its left, 1 on its right; not given, by their places on the workspace.
     function show(component, from, side) {
-        if (shrinking || switching)
+        if (shrinking || switching || carrying)
             return
         roomSide = -1
+        splitShare = 0.5
         from = from ?? workspace.areaIn(component, view)
         component.maximized = true
         component.parent = view
@@ -497,6 +566,9 @@ Item {
     }
     onGlidedChanged: {
         frames.forEach((frame, i) => {
+            // In the hand, it follows the pointer instead (carry())
+            if (carrying && frame === carriedFrame)
+                return
             const from = glideStarts[i], to = glideEnds[i]
             frame.x = from.x + (to.x - from.x) * glided
             frame.y = from.y + (to.y - from.y) * glided
@@ -517,6 +589,9 @@ Item {
         easing.type: Easing.OutCubic
 
         onFinished: {
+            // Only the other one has slid to its half: the one in the hand does once it's let go
+            if (view.carrying)
+                return
             // Laid out for where they are now, as always
             for (const frame of view.frames)
                 frame.heldLayout = Qt.size(0, 0)
@@ -878,6 +953,71 @@ Item {
         popup.margins: 8
     }
 
+    // Two side by side: the gap between them, and a little of each one's inner edge, is a handle, like the prototype's
+    // (split-size.js, style.css .split-bar). Dragged left or right, the edge they share moves: one grows as the other
+    // shrinks. Over it, a small grey bar shows in the middle of the gap.
+    Item {
+        id: splitHandle
+        z: 2
+        visible: view.frames.length === 2 && view.arrived && !view.carrying && !view.switching && !view.shrinking
+        // The gap, and 8 pixels into each side
+        readonly property rect place: MaximizedSize.area(view.width, view.height)
+        width: MaximizedSize.splitGap + 2 * 8
+        height: place.height - view.closeSpace
+        x: place.x + (place.width - MaximizedSize.splitGap) * view.leftShare + MaximizedSize.splitGap / 2 - width / 2
+        y: place.y + view.closeSpace
+
+        HoverHandler {
+            id: splitHover
+            cursorShape: Qt.SplitHCursor
+        }
+        DragHandler {
+            id: splitDrag
+            target: null
+            cursorShape: Qt.SplitHCursor
+            // The share when the drag started; then it's that, moved by as far as the pointer has gone
+            property real startShare
+            onActiveChanged: if (active) startShare = view.splitShare
+            onActiveTranslationChanged: if (active) {
+                const all = splitHandle.place.width - MaximizedSize.splitGap
+                view.splitShare = view.allowedShare(startShare + activeTranslation.x / Math.max(1, all))
+            }
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            width: 4
+            height: 44
+            radius: 2
+            color: "#1d1d1f"
+            opacity: splitHover.hovered || splitDrag.active ? 0.25 : 0
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+        }
+    }
+
+    // Two side by side: the whole row above each is what it's carried by, to swap them (pickUp()). Behind its tab, so clicks
+    // on the buttons there, and selecting in a field, work as usual.
+    Repeater {
+        model: view.frames
+        Item {
+            id: row
+            required property ComponentFrame modelData
+            z: modelData === view.frontFrame ? 2 : -1
+            x: modelData.x
+            y: modelData.y - view.closeSpace
+            width: modelData.width
+            height: view.closeSpace
+            DragHandler {
+                target: null
+                enabled: view.frames.length === 2 && view.arrived && !view.switching
+                // Let go a moment later, once this is done: it can make this row anew
+                onActiveChanged: active ? view.pickUp(row.modelData) : Qt.callLater(view.letGo)
+                onCentroidChanged: if (active) view.carry(centroid.scenePosition.x - centroid.scenePressPosition.x,
+                                                          centroid.scenePosition.y - centroid.scenePressPosition.y,
+                                                          centroid.scenePosition.x)
+            }
+        }
+    }
+
     // For each shown component: the glass tab behind it, over it and the space above it, its tab at the top
     // left, its top level with the X button's. Behind the components, in front of the click catcher below.
     // Shown once they've grown.
@@ -886,7 +1026,7 @@ Item {
         ExpandedNavigationContainerItem {
             id: navigation
             required property ComponentFrame modelData
-            z: -1
+            z: modelData === view.frontFrame ? 2 : -1
             x: modelData.x
             y: modelData.y - view.tabSpace(modelData)
             width: modelData.width
@@ -908,15 +1048,9 @@ Item {
             enabled: opacity > 0
 
             // Its web page, when it's a web view: then its back, forward and reload buttons and its address field are
-            // on the tab, each on its own so the tab's colour can go to each, and its own bar is hidden until it
-            // starts shrinking back. They don't react to hovering themselves: they'd take it from the glass under them.
+            // on the tab, each on its own so the tab's colour can go to each. They don't react to hovering themselves:
+            // they'd take it from the glass under them.
             readonly property Item web: modelData.item === "WebViewItem" ? modelData.loadedItem : null
-            Binding {
-                target: navigation.web
-                property: "showBar"
-                value: false
-                when: navigation.web !== null && !view.shrinking
-            }
 
             // Its text editor, when it's a note: then its formatting buttons are on the tab the same way (it has no
             // bar of its own)
@@ -1177,7 +1311,7 @@ Item {
         Item {
             id: watcher
             // In front of the click catcher below, so its X button can be clicked
-            z: 1
+            z: modelData === view.frontFrame ? 4 : 1
             required property ComponentFrame modelData
             // Where it was when the current resize started
             property rect resizeStart
