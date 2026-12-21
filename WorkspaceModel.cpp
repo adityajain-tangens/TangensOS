@@ -162,7 +162,8 @@ void WorkspaceModel::bringToFront(int component)
     if (host < 0)
         return;
     const QString id = m_ids.at(component);
-    m_components[component] = m_components.at(host);
+    // The old front one keeps its own size too, for when it comes back
+    m_components[component].moveTopLeft(m_components.at(host).topLeft());
     m_atStart[component] = m_components.at(component);
     for (int i = 0; i < m_ids.size(); ++i)
         if (m_stackedOn.at(i) == hostId)

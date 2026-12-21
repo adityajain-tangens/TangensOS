@@ -30,13 +30,29 @@ Rectangle {
     // The name typed for it, when it was on its own and its title was edited. Empty for none.
     required property string customName
     // The id of the component it's fanned behind, when it was dragged onto one (Workspace.qml arrangeFans()), and
-    // where it is in that fan. Fanned, it's drawn inside that one, behind it, peeking out of one side, and its glow
-    // and shadow are hidden.
+    // where it is in that fan. Fanned, it's drawn inside that one, behind it, peeking out of one side, with its glow
+    // in that one's colour and its shadow hidden.
     required property string stackedOn
     required property int stackOrder
     readonly property bool fanned: stackedOn !== ""
     // Its place among the others fanned behind the same one: the later ones over the earlier ones
     property real fanZ: -1
+    // True while the ones fanned behind it are laid out side by side next to it (Workspace.qml openFan), and the space
+    // they're in then, gaps included, so they stay as the pointer goes from one to the next
+    property bool fanOpen: false
+    property rect fanSpace
+    readonly property bool fanSpaceHovered: fanSpaceHover.hovered
+    Item {
+        z: -2
+        x: frame.fanSpace.x
+        y: frame.fanSpace.y
+        width: frame.fanSpace.width
+        height: frame.fanSpace.height
+        HoverHandler {
+            id: fanSpaceHover
+            enabled: frame.fanOpen
+        }
+    }
     // True for a moment while it's moved in or out of a fan: it goes straight to its new place, without gliding
     property bool jumping: false
     // What the item inside calls itself, for items that know it, like a web page's title. Empty for the others.
@@ -189,8 +205,8 @@ Rectangle {
     color: "#f5f7f9"
     border.width: 0
     // In front of the others while it, or something in it, is dragged, or while it's held still to be dragged
-    // with its group (withGroup). Hovered, it's in front too, so its tab isn't hidden behind the one above it.
-    z: fanned ? fanZ : dragging || withGroup || (content.item?.dragging ?? false) ? 1 : barShown ? 0.5 : 0
+    // with its group (withGroup). Hovered, it's in front too, so its tab isn't hidden behind the one above it; so is its open fan.
+    z: fanned ? fanZ : dragging || withGroup || (content.item?.dragging ?? false) ? 1 : barShown || fanOpen ? 0.5 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
@@ -200,6 +216,8 @@ Rectangle {
     Behavior on y { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     Behavior on width { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     Behavior on height { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    // Turned in its fan, and straight again as the fan opens
+    Behavior on rotation { enabled: !frame.jumping; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
     // ---- How it moves as it's pressed, snapped and let go (LiftKeyframes.js; SnapManager.qml says when) ----------
 
@@ -693,9 +711,11 @@ Rectangle {
     // config.js SURFACE GLOW_RING), drawn by shaders/glow.frag. Written here, so it's its own and goes with it, but drawn
     // in the glow layer, where it follows it: moved, glided, resized or dragged. Faint while it rests.
     // Gone at once when it's maximized, and fading in again when it's back on the workspace, or when it's new.
+    // Fanned, it's drawn in the frame itself, behind it, so it's turned and moved with it, and shows on the cards under it.
     ShaderEffect {
         id: glow
-        parent: frame.glowLayer
+        parent: frame.fanned ? frame : frame.glowLayer
+        z: frame.fanned ? -1 : 0
         // How far it reaches out from its edge, in workspace pixels: 30, less for a small component and more for a big
         // one (by its shorter side against 420, from 0.35 to 1.5 times), and never more than 18 pixels on screen
         // The timelines make it reach farther or less far (LiftKeyframes.js glowBlur: 26 is as it is)
@@ -706,11 +726,11 @@ Rectangle {
         readonly property real spread: Math.max(0, frame.look.glowSpread)
         // Room round the component for all of it: it's gone 8 reaches out
         readonly property real room: glowReach * 8 + spread
-        x: frame.x - room
-        y: frame.y - room
+        x: (frame.fanned ? 0 : frame.x) - room
+        y: (frame.fanned ? 0 : frame.y) - room
         width: frame.width + room * 2
         height: frame.height + room * 2
-        visible: frame.glowLayer !== null && !frame.maximized && !frame.fanned
+        visible: frame.glowLayer !== null && !frame.maximized
         onVisibleChanged: if (visible) glowFadeIn.restart()
         Component.onCompleted: glowFadeIn.restart()
         property real fadeIn: 1
@@ -729,8 +749,9 @@ Rectangle {
         // How much it tips with the component: not while snapped (it stays a flat rectangle), easing between the two
         property real tilt: snapped ? 0 : 1
         Behavior on tilt { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        // Fanned, the frame it's in already swings, tips and shifts it
         transform: [
-            Rotation { origin.x: glow.room + frame.swingOrigin.x; origin.y: glow.room + frame.swingOrigin.y; angle: frame.swingShown },
+            Rotation { origin.x: glow.room + frame.swingOrigin.x; origin.y: glow.room + frame.swingOrigin.y; angle: frame.fanned ? 0 : frame.swingShown },
             Translate {
                 x: (frame.look.glowX * glow.offsetX - frame.look.glowY * glow.offsetY) * glow.offsetScale
                 y: (frame.look.glowX * glow.offsetY + frame.look.glowY * glow.offsetX) * glow.offsetScale
@@ -739,10 +760,10 @@ Rectangle {
                 origin.x: glow.width / 2
                 origin.y: glow.height / 2
                 axis { x: -frame.liftDirY; y: frame.liftDirX; z: 0 }
-                angle: frame.liftAngle * glow.tilt
+                angle: frame.fanned ? 0 : frame.liftAngle * glow.tilt
             },
             // Not grown with the lift: it stays the component's own size
-            Translate { x: frame.liftShift.x; y: frame.liftShift.y }
+            Translate { x: frame.fanned ? 0 : frame.liftShift.x; y: frame.fanned ? 0 : frame.liftShift.y }
         ]
 
         fragmentShader: "qrc:/shaders/glow.frag.qsb"
@@ -873,7 +894,8 @@ Rectangle {
                 // Items whose files can be dragged out, like GridItem, stay on so their files can be dragged.
                 // They turn off everything else in them themselves.
                 // When maximized, or on the workspace at full size, it's on and can be used.
-                enabled: frame.maximized || frame.usable || item !== null && "draggedOut" in item
+                // Fanned, nothing in it can be used or dragged out.
+                enabled: frame.maximized || frame.usable || !frame.fanned && item !== null && "draggedOut" in item
                 // Items that show a file, like ImageItem, follow this component's file. It's a binding, not a
                 // one-time copy, because when a DropZoneItem is swapped for one (WorkspaceModel::replaceItem),
                 // the new item loads before the file arrives.
@@ -935,6 +957,7 @@ Rectangle {
                     onActiveChanged: frame.contentPressed = active
                 }
                 TapHandler {
+                    enabled: !frame.fanned
                     acceptedButtons: Qt.RightButton
                     gesturePolicy: TapHandler.WithinBounds
                     onPressedChanged: if (pressed) {
@@ -1043,6 +1066,8 @@ Rectangle {
         Item {
             id: corner
             required property int index
+            // A fanned one's size is its fan's to give
+            enabled: !frame.fanned
             // 0 is top left, 1 top right, 2 bottom left, 3 bottom right
             readonly property bool atLeft: index % 2 === 0
             readonly property bool atTop: index < 2

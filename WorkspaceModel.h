@@ -66,8 +66,9 @@ public:
     // corner at (x, y), as it's dragged out (it goes back if let go over others, SnapManager.qml).
     // Fanned, it takes no space on the workspace.
     Q_INVOKABLE void setStackedOn(int component, const QString &host, int x = 0, int y = 0);
-    // Called from QML when a fanned component is clicked: it takes the place of the one it's fanned behind, which
-    // takes its place in the fan, with the others
+    // Called from QML when a fanned component is clicked: it takes the place of the one it's fanned behind, at its
+    // own size, with the same top-left corner, and that one takes its place in the fan, with the others. The ones now in
+    // its way aren't moved: Workspace.qml does that (makeRoom()).
     Q_INVOKABLE void bringToFront(int component);
 
     QVariantList groupNames() const { return m_groupNames; }
