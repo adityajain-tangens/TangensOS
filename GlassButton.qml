@@ -21,6 +21,21 @@ Item {
     }
     signal clicked()
 
+    // True to turn it off: it doesn't click, hover or lean toward the mouse, and the content is told (GlassContent's
+    // `disabled`), which picks its own grays. Use this, not `enabled`: with that false, clicks would go through to
+    // what's under the button.
+    property bool disabled: false
+    // Back to the middle, even if the mouse is still over it
+    onDisabledChanged: if (disabled) {
+        targetX = 0
+        targetY = 0
+    }
+    Binding {
+        target: button.content
+        property: "disabled"
+        value: button.disabled
+    }
+
     // glass-tool: begin
     property real orbSize: 38
     property real contentPaddingX: 0
@@ -121,7 +136,7 @@ Item {
     Timer {
         interval: 50
         repeat: true
-        running: button.visible && button.outsideReach > 0
+        running: button.visible && !button.disabled && button.outsideReach > 0
         onTriggered: button.mouseNear = !hover.hovered && button.outsideAmount(button.mouseInZone()) > 0
         onRunningChanged: if (!running) button.mouseNear = false
     }
@@ -164,10 +179,10 @@ Item {
     // True to show it as hovered without the mouse over it, like the glass tool does to tune the Hover values
     property bool previewHovered: false
     // True while the mouse is over it, or previewHovered
-    readonly property bool isHovered: hover.hovered || previewHovered
+    readonly property bool isHovered: !disabled && (hover.hovered || previewHovered)
     onIsHoveredChanged: if (content) content.orbHovered(isHovered)
     // True while it's pressed. The content is told (orbPressed()), and the orb, not the content, shrinks by orbPressedScale.
-    readonly property bool isPressed: tap.pressed
+    readonly property bool isPressed: !disabled && tap.pressed
     onIsPressedChanged: if (content) content.orbPressed(isPressed)
     property real pressAmount: isPressed ? 1 : 0
     Behavior on pressAmount { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
@@ -180,10 +195,10 @@ Item {
     // rather than waiting for hover events, keeps it moving smoothly; the pointer comes from the
     // TapHandler while pressed, since the HoverHandler stops getting moves then.
     FrameAnimation {
-        running: hover.hovered || tap.pressed || button.mouseNear || Math.abs(button.moveX - button.targetX) > 0.05
+        running: !button.disabled && (hover.hovered || tap.pressed || button.mouseNear) || Math.abs(button.moveX - button.targetX) > 0.05
                  || Math.abs(button.moveY - button.targetY) > 0.05
         onTriggered: {
-            const inside = hover.hovered || tap.pressed
+            const inside = !button.disabled && (hover.hovered || tap.pressed)
             if (inside || button.mouseNear) {
                 const area = pointerZone
                 const position = inside ? area.mapFromItem(null, tap.pressed ? tap.point.scenePosition : hover.point.scenePosition)
@@ -241,7 +256,7 @@ Item {
             gesturePolicy: TapHandler.WithinBounds
             // However long it's held, letting go still clicks
             longPressThreshold: 3600
-            onTapped: button.clicked()
+            onTapped: if (!button.disabled) button.clicked()
         }
     }
 

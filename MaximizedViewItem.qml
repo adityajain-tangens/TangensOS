@@ -14,8 +14,8 @@ import QtQuick.Effects
 // it here too. They're laid out in rows of two, the last one in the middle when there's an odd number,
 // placed like on the workspace: higher ones in higher rows, left ones on the left,
 // as big as fits in nearly the whole window (MaximizedSize.qml area()), each keeping its shape (two side by side: halves).
-// Their corners resize them, like on the workspace. Above each, at the right, a glass X button
-// shrinks them back, like clicking outside them (it doesn't delete anything).
+// Their corners resize them, like on the workspace. Above each, at the right, a glass button
+// shrinks them back, like clicking outside them, and a glass X button deletes that one.
 // Clicking outside them shrinks them all back to their places and hands them back to the workspace, while the
 // workspace flies back out to where it was. Being the
 // same frames, they keep everything done to them, like a note's edits or the page a web view is on.
@@ -149,7 +149,7 @@ Item {
     // True when a component this wide is too narrow for its tab's items on one row: the ones that can go on a second
     // row go under the tab (ExpandedNavigationContainerItem wrapped), its X button staying beside the tab
     function twoTabRows(frame, width) {
-        return frame.oneRowTabWidth > 0 && width < frame.oneRowTabWidth + closeSpace
+        return frame.oneRowTabWidth > 0 && width < frame.oneRowTabWidth + MaximizedSize.buttonsSpace
     }
     // The space above this one for its tab, with the second row when it has one
     function tabSpace(frame) {
@@ -1066,11 +1066,11 @@ Item {
                 return TextFormatter.listKind(editor.textDocument, editor.selectionStart)
             }
 
-            // Its name, the way the workspace calls it. Cut short with "…" rather than reaching the X button
+            // Its name, the way the workspace calls it. Cut short with "…" rather than reaching the buttons
             // (or the web buttons and address field, for a web page, or the formatting buttons, for a note).
             Text {
                 id: name
-                width: Math.min(implicitWidth, navigation.web || navigation.note ? 240 : navigation.width - 2 * view.closeSpace)
+                width: Math.min(implicitWidth, navigation.web || navigation.note ? 240 : navigation.width - view.closeSpace - MaximizedSize.buttonsSpace)
                 text: view.workspace.componentTitle(navigation.modelData)
                 elide: Text.ElideRight
                 font.pixelSize: 18
@@ -1100,7 +1100,7 @@ Item {
                 kind: "reload"
                 onClicked: navigation.web.page.reload()
             }
-            // Just the address, no box around it. As wide as is left before the X button, up to 360 pixels, never under 100.
+            // Just the address, no box around it. As wide as is left before the buttons, up to 360 pixels, never under 100.
             // Unless it's being typed in, it shows the start of the address, ending in "…" when it doesn't fit: its own
             // text is hidden then, and a Text that cuts it short is shown instead.
             TextField {
@@ -1108,7 +1108,7 @@ Item {
                 visible: navigation.web !== null
                 // Its own height, so its text isn't cut off, centred on the name's line
                 anchors.verticalCenter: name.verticalCenter
-                width: Math.max(100, Math.min(360, navigation.width - view.closeSpace - 2 * navigation.glass.tabPadding
+                width: Math.max(100, Math.min(360, navigation.width - MaximizedSize.buttonsSpace - 2 * navigation.glass.tabPadding
                                               - name.width - back.width - forward.width - reload.width - 4 * 8))
                 background: null
                 // Each side too: the macOS style sets them itself, which would win over `padding`
@@ -1310,23 +1310,33 @@ Item {
         model: view.frames
         Item {
             id: watcher
-            // In front of the click catcher below, so its X button can be clicked
+            // In front of the click catcher below, so its buttons can be clicked
             z: modelData === view.frontFrame ? 4 : 1
             required property ComponentFrame modelData
             // Where it was when the current resize started
             property rect resizeStart
 
-            // The X button: above its top right corner, 10 pixels clear of it. Shown once they've grown, and on it while
-            // it slides.
-            GlassButton {
+            // The button that puts it back on the workspace, and the X button, which deletes it: above its top right corner, 10 pixels clear
+            // of it. Shown once they've grown, and on it while it slides.
+            Row {
                 x: watcher.modelData.x + watcher.modelData.width - width
                 y: watcher.modelData.y - view.tabSpace(watcher.modelData)
+                spacing: MaximizedSize.buttonGap
                 opacity: (!glide.running || view.sliding) && !view.shrinking ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
                 visible: opacity > 0
-                onClicked: view.hide()
 
-                CloseIcon {}
+                GlassButton {
+                    onClicked: view.hide()
+
+                    MaximizeIcon { maximized: true }
+                }
+                GlassButton {
+                    // Not while going over to another one: hide() does nothing then, and it'd be deleted at the next one
+                    onClicked: if (!view.switching) view.workspace.closeWanted(watcher.modelData)
+
+                    CloseIcon {}
+                }
             }
 
             Connections {

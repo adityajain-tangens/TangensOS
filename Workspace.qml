@@ -1,14 +1,14 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
 
 // The area that holds the components. They can go anywhere on it: it has no end in any direction,
 // and is dragged to scroll in every direction. There's always some empty space around the
 // components on every side. Its layout doesn't depend on the window's size.
-// Pinching the trackpad or turning the mouse wheel zooms one step in or out around the pointer (see stepZoom()):
-// from the whole space, to everything, down through the groups nearest the pointer, to one component of a group.
-// One step in past that shows it maximized.
+// There are two zoom levels: full size, and half size. Pinching the trackpad or turning the mouse wheel goes from one to
+// the other around the pointer (see stepZoom()). Clicking a component at half size goes to full size the same way, and
+// clicking an empty spot at full size goes to half size; a right click there adds a component instead. At
+// full size, what's in the components can be used, and clicking a component's tab shows it maximized.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
     id: workspace
@@ -20,7 +20,7 @@ Flickable {
     // How many window pixels one of its pixels takes in the lens's large sphere (LensItem.qml camScale), for what's the same
     // size there however far it's zoomed: the marks on those pictures
     property real lensScale: 1
-    // Sent when a component is clicked, without dragging it. Main.qml shows it maximized
+    // Sent when a component is clicked at full size, without dragging it. Main.qml shows it maximized
     // (MaximizedViewItem), which takes it off the workspace until it hands it back with takeBack().
     signal componentClicked(ComponentFrame frame)
     // Sent when a component is right-clicked on something to ask the AI about. Main.qml opens AskPopupItem.
@@ -36,7 +36,7 @@ Flickable {
     }
     // The component being dragged, or null when nothing is
     readonly property ComponentFrame movingFrame: snapper.movingFrame
-    // The components moving with it: its whole group (groupOf()), or just it when it was held still first (solo)
+    // The components moving with it: just it, or its whole group (groupOf()) when it was held still first (withGroup)
     readonly property var dragGroup: snapper.dragGroup
     // The component the dragged one will be fanned behind if let go now, or null
     readonly property ComponentFrame mergeTarget: snapper.mergeTarget
@@ -53,9 +53,48 @@ Flickable {
     // components would slide out from under the pointer.
     property rect boundsAtDragStart
 
+    // True while what's in the components can be used: at full size, with none maximized
+    readonly property bool usable: enabled && zoom === 1 && !fitGlide.running
+    // True while apps' windows can't be in front of their components (AppSnapshotItem): something is moving, or a popup of
+    // ours is open (popupOpen, Main.qml fills it in)
+    property bool popupOpen: false
+    property bool resizing: false
+    readonly property bool appsAway: movingFrame !== null || moving || scrollKeeper.active || resizing || popupOpen
+    // Not dragged by a press on what's in a component, like selecting text
+    property bool contentPressed: false
+    interactive: !contentPressed
+
+    // A scroll that's moving the workspace keeps moving it, whatever comes under the pointer
+    ScrollKeeper {
+        id: scrollKeeper
+        flickable: workspace
+    }
+
+    // The component under the pointer while they can be used, looked up a few times a second (ComponentFrame pointed).
+    // It stays the same one while the pointer goes over its tab, though that's in front of the one above.
+    property ComponentFrame pointedFrame: null
+    onUsableChanged: if (!usable) pointedFrame = null
+    Timer {
+        interval: 100
+        repeat: true
+        running: workspace.usable
+        onTriggered: {
+            const at = MousePosition.position()
+            const p = workspace.mapFromGlobal(at.x, at.y)
+            const under = (frame) => frame.reaches(frame.mapFromItem(workspace, p.x, p.y))
+            // An open fan is in front of the components under it
+            if (!workspace.contains(p) || workspace.pointedFan !== null)
+                workspace.pointedFrame = null
+            else if (workspace.pointedFrame === null || !under(workspace.pointedFrame))
+                workspace.pointedFrame = workspace.frames().find(under) ?? null
+        }
+    }
+
     // How big everything is drawn: 1 is full size, 0.5 half size, as if seen from farther back.
-    // It glides from one level to the next (see fitRect()).
+    // It rests at one of these two, and glides between them (see fitRect()). Only showing a component maximized
+    // (MaximizedViewItem) takes it elsewhere meanwhile.
     property real zoom: 1
+    readonly property real zoomedOut: 0.5
     // While zooming: the spot that stays put on screen, in the workspace at full size and in the window
     property point zoomSpot
     property point zoomSpotInWindow
@@ -127,10 +166,104 @@ Flickable {
         return host
     }
 
-    // A fanned component clicked: it comes to the front, in the place of the one it was behind, which joins the fan
+    // A fanned component clicked: it swaps places with the one it's behind, at its own size, its top-left corner where
+    // that one's was. That one goes in the fan, and the groups now in the way are moved aside.
     function bringToFront(frame) {
+        const host = frame.parent as ComponentFrame
+        if (host === null || swappedBack !== null)
+            return
+        const starts = new Map(fannedBehind(host).map(f => [f, drawnAt(f)]))
+        swapWait.reset()
+        swappedBack = host
         components.bringToFront(frame.index)
-        arrangeFans()
+        arrangeFans(starts)
+        makeRoom(frame, host.area)
+        // Its fan stays open while the pointer is on it
+        if (openFan === host)
+            openFan = frame
+        if (pointedFan === null)
+            fanCloser.restart()
+        Qt.callLater(syncGroupNames)
+    }
+
+    // Where this one is drawn now, for arrangeFans() to glide it from: its middle on the workspace, and its size
+    function drawnAt(frame) {
+        return { middle: frame.mapToItem(componentLayer, frame.width / 2, frame.height / 2), width: frame.width, height: frame.height }
+    }
+
+    // The one just swapped to the back, until it's put in its fan, a frame or two later: the one that came to the front was
+    // inside it, and Qt hangs drawing two items that swapped which is inside which since the last frame
+    property ComponentFrame swappedBack: null
+    FrameAnimation {
+        id: swapWait
+        running: workspace.swappedBack !== null
+        onTriggered: {
+            if (currentFrame < 2)
+                return
+            const frame = workspace.swappedBack
+            workspace.swappedBack = null
+            workspace.arrangeFans(new Map([[frame, workspace.drawnAt(frame)]]))
+        }
+    }
+
+    // Moves the groups this component overlaps, or is less than a gap from, out of its way, after it took the place of one
+    // that was at `old`, with the same top-left corner. Each moves as one: right if it was on the right of that one, down
+    // if it was under it, so it stays on its side. Then the groups that those are now in the way of, right or down,
+    // whichever is shorter, and so on. Each moves once, clear of all that moved before it, so it always ends.
+    function makeRoom(frame, old) {
+        const g = components.componentGap
+        const plain = (a) => Qt.rect(a.x, a.y, a.width, a.height)
+        const hits = (a, b) => gapX(a, b) < g && gapY(a, b) < g
+        const settled = [plain(frame.area)]
+        const waiting = allGroups(frames().filter(f => f !== frame)).map(group => ({ group: group, areas: group.map(f => plain(f.area)) }))
+        // These areas moved right, or down, until they're clear of the settled ones: how far that is
+        const distance = (areas, right) => {
+            let d = 0
+            for (let i = 0; i < areas.length * settled.length; ++i) {
+                const a = areas[i % areas.length], s = settled[Math.floor(i / areas.length)]
+                if (!hits(Qt.rect(a.x + (right ? d : 0), a.y + (right ? 0 : d), a.width, a.height), s))
+                    continue
+                d = right ? s.x + s.width + g - a.x : s.y + s.height + g - a.y
+                // Farther on, it may hit one it was clear of: from the start again
+                i = -1
+            }
+            return d
+        }
+        components.startChange()
+        for (;;) {
+            const at = waiting.findIndex(w => w.areas.some(a => settled.some(s => hits(a, s))))
+            if (at < 0)
+                return
+            const next = waiting.splice(at, 1)[0]
+            const inWay = next.areas.filter(a => hits(a, settled[0]))
+            const wasRight = inWay.length > 0 && inWay.every(a => a.x >= old.x + old.width)
+            const wasUnder = inWay.length > 0 && inWay.every(a => a.y >= old.y + old.height)
+            const right = distance(next.areas, true), down = distance(next.areas, false)
+            const goesRight = wasRight !== wasUnder ? wasRight : right <= down
+            const dx = goesRight ? right : 0, dy = goesRight ? 0 : down
+            components.moveComponents(next.group.map(f => f.index), dx, dy)
+            settled.push(...next.areas.map(a => Qt.rect(a.x + dx, a.y + dy, a.width, a.height)))
+        }
+    }
+
+    // The component whose fan is open: the ones behind it laid out side by side next to it, while the pointer is on
+    // them or between them. Null when none is. It closes a moment after the pointer leaves.
+    property ComponentFrame openFan: null
+    readonly property ComponentFrame pointedFan: hoverQuiet ? null
+        : (allFrames().find(f => f.fanned && f.pointerOver)?.parent as ComponentFrame)
+          ?? (openFan !== null && openFan.fanSpaceHovered ? openFan : null)
+    onPointedFanChanged: {
+        if (pointedFan !== null) {
+            fanCloser.stop()
+            openFan = pointedFan
+        } else {
+            fanCloser.restart()
+        }
+    }
+    Timer {
+        id: fanCloser
+        interval: 200
+        onTriggered: workspace.openFan = null
     }
 
     // The side of this one its fan peeks out of: the top, unless another component is snapped there; then the left,
@@ -149,30 +282,37 @@ Flickable {
 
     // Where a fanned component goes, in the one it's behind: smaller than it, keeping its own shape, spread along the
     // side it peeks out of so the fan reaches across 3/4 of that side, each turned a little more than the one before,
-    // like cards fanned out in a hand
-    function fanPlace(frame) {
-        const host = frame.parent as ComponentFrame
-        if (host === null)
-            return { x: 0, y: 0, width: 1, height: 1, angle: 0, z: -1 }
-        const all = fannedBehind(host)
-        const i = Math.max(0, all.indexOf(frame))
-        const t = all.length > 1 ? i / (all.length - 1) : 0.5
-        const w = host.width, h = host.height
+    // like cards fanned out in a hand. While its fan is open, straight and side by side instead (openFanPlaces()).
+    // A fanned card's size: its own shape, fitted in half the side's length along it and 60% of the component the other
+    // way. Smaller the more there are, so each one still shows at least a third of itself past the one after it: n cards
+    // are 1 + (n - 1) / 3 cards long across the fan, which reaches across 3/4 of the side. The same open or closed.
+    function fanCardSize(host, f) {
+        const w = host.area.width, h = host.area.height
         const side = fanSideOf(host)
         const across = side === "top" || side === "bottom"
-        // The side's length, and how much of it the fan reaches across
+        const length = across ? w : h
+        const most = Math.min(length * 0.5, length * 0.75 / (1 + (fannedBehind(host).length - 1) / 3))
+        const aspect = f.area.width / Math.max(1, f.area.height)
+        const width = Math.min(across ? most : w * 0.6, (across ? h * 0.6 : most) * aspect)
+        return { width: width, height: width / aspect }
+    }
+
+    function fanPlace(frame) {
+        const host = frame.parent as ComponentFrame
+        const all = host !== null ? fannedBehind(host) : []
+        // None, for a moment, as it's swapped with the one it's behind
+        if (all.length === 0)
+            return { x: 0, y: 0, width: 1, height: 1, angle: 0, z: -1 }
+        const i = Math.max(0, all.indexOf(frame))
+        const t = all.length > 1 ? i / (all.length - 1) : 0.5
+        if (host.fanOpen)
+            return Object.assign({ angle: 0, z: -1 + i * 0.01 }, openFanPlaces(host)[i])
+        // Its size once it's there, so they go straight to their places while it glides to it
+        const w = host.area.width, h = host.area.height
+        const side = fanSideOf(host)
+        const across = side === "top" || side === "bottom"
         const length = across ? w : h, span = length * 0.75
-        // Each card's size: its own shape, fitted in half the side's length along it and 60% of the component the
-        // other way. Smaller the more there are, so each one still shows at least a third of itself past the one
-        // after it: n cards are 1 + (n - 1) / 3 cards long across the fan.
-        const most = Math.min(length * 0.5, span / (1 + (all.length - 1) / 3))
-        const sizeOf = (f) => {
-            const aspect = f.area.width / Math.max(1, f.area.height)
-            const boxW = across ? most : w * 0.6
-            const boxH = across ? h * 0.6 : most
-            const width = Math.min(boxW, boxH * aspect)
-            return { width: width, height: width / aspect }
-        }
+        const sizeOf = (f) => fanCardSize(host, f)
         const size = sizeOf(frame)
         const alongOf = (s) => across ? s.width : s.height
         // The first card's near edge at the start of the fan, the last one's far edge at its end, the middles of
@@ -192,12 +332,55 @@ Flickable {
         }
     }
 
+    // Where the ones fanned behind this one go while its fan is open, in order: in a row along the top or bottom, or a
+    // column along the left or right, a gap apart and a gap from it, in the middle of that side. Each keeps the size it
+    // has in the closed fan, so the row can be longer than the side.
+    function openFanPlaces(host) {
+        const w = host.area.width, h = host.area.height, g = components.componentGap
+        const side = fanSideOf(host)
+        const across = side === "top" || side === "bottom"
+        const sizes = fannedBehind(host).map(f => fanCardSize(host, f))
+        const total = sizes.reduce((sum, s) => sum + (across ? s.width : s.height), 0) + g * Math.max(0, sizes.length - 1)
+        let at = ((across ? w : h) - total) / 2
+        return sizes.map(s => {
+            const start = at
+            at += (across ? s.width : s.height) + g
+            switch (side) {
+            case "left": return { x: -g - s.width, y: start, width: s.width, height: s.height }
+            case "right": return { x: w + g, y: start, width: s.width, height: s.height }
+            case "bottom": return { x: start, y: h + g, width: s.width, height: s.height }
+            default: return { x: start, y: -g - s.height, width: s.width, height: s.height }
+            }
+        })
+    }
+
+    // The space an open fan is in, from this component's edge to the far side of it, gaps included. It also covers where
+    // they peek out while it's closed, so it doesn't close again as they move away from under the pointer.
+    function fanSpaceOf(host) {
+        const places = openFanPlaces(host)
+        if (places.length === 0)
+            return Qt.rect(0, 0, 0, 0)
+        const w = host.area.width, h = host.area.height
+        const side = fanSideOf(host)
+        const space = places.map(p => Qt.rect(p.x, p.y, p.width, p.height)).reduce(unite)
+        // As far out as a closed one reaches, its turned corners too
+        const out = side === "top" || side === "bottom" ? h * 0.14 + w * 0.04 : w * 0.14 + h * 0.04
+        switch (side) {
+        case "left": return unite(space, Qt.rect(-out, h * 0.1, out, h * 0.8))
+        case "right": return unite(space, Qt.rect(w, h * 0.1, out, h * 0.8))
+        case "bottom": return unite(space, Qt.rect(w * 0.1, h, w * 0.8, out))
+        default: return unite(space, Qt.rect(w * 0.1, -out, w * 0.8, out))
+        }
+    }
+
     // Puts each fanned component inside the one it's behind, drawn behind it (fanPlace()), and each one that's no longer
     // fanned back on the workspace. Called whenever which are fanned changes.
-    function arrangeFans() {
-        const all = allFrames()
+    // They go straight there, or glide from where they were drawn: `starts`, drawnAt() for each.
+    function arrangeFans(starts = null) {
+        // The fanned ones last, as they're placed in the others
+        const all = allFrames().sort((a, b) => a.fanned - b.fanned)
         for (const frame of all) {
-            if (frame.maximized)
+            if (frame.maximized || frame === swappedBack)
                 continue
             const host = frame.fanned ? all.find(f => f.componentId === frame.stackedOn) ?? null : null
             const to = host ?? componentLayer
@@ -205,6 +388,15 @@ Flickable {
                 continue
             frame.jumping = true
             frame.parent = to
+            const start = starts?.get(frame)
+            if (start !== undefined) {
+                const middle = to.mapFromItem(componentLayer, start.middle.x, start.middle.y)
+                frame.width = start.width
+                frame.height = start.height
+                frame.x = middle.x - start.width / 2
+                frame.y = middle.y - start.height / 2
+                frame.jumping = false
+            }
             if (host !== null) {
                 frame.x = Qt.binding(() => workspace.fanPlace(frame).x)
                 frame.y = Qt.binding(() => workspace.fanPlace(frame).y)
@@ -213,6 +405,7 @@ Flickable {
                 frame.rotation = Qt.binding(() => workspace.fanPlace(frame).angle)
                 frame.fanZ = Qt.binding(() => workspace.fanPlace(frame).z)
                 frame.visible = Qt.binding(() => !host.maximized)
+                frame.glowColor = Qt.binding(() => host.glowColor)
             } else {
                 followArea(frame)
                 frame.rotation = 0
@@ -236,12 +429,6 @@ Flickable {
     // The opposite corner stays where it is.
     function followResize(frame, atLeft, atTop, moved) {
         components.resizeComponent(frame.index, atLeft, atTop, Math.round(moved.x / zoom), Math.round(moved.y / zoom))
-    }
-
-    // How far apart two rectangles are: the larger of the space between them across and up and down,
-    // or 0 when they touch or overlap
-    function gap(a, b) {
-        return Math.max(0, gapX(a, b), gapY(a, b))
     }
 
     // The space between two rectangles across, and up and down. Below 0 when they overlap that way, by that much.
@@ -425,123 +612,28 @@ Flickable {
             components.groupNames = names
     }
 
-    // The zoom that shows this rectangle edge to edge in the window, `margin` pixels in from each side, never above 2.5 times full size
-    function fitZoom(r, margin) {
-        return Math.min(2.5, Math.max(1, width - 2 * margin) / Math.max(1, r.width), Math.max(1, height - 2 * margin) / Math.max(1, r.height))
-    }
-
-    // The component under this point in the window, or the nearest one to it, or null when there are none
-    function frameNear(inWindow) {
-        const spot = Qt.rect((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom, 0, 0)
-        let best = null
-        for (const f of frames())
-            if (best === null || gap(f.area, spot) < gap(best.area, spot))
-                best = f
-        return best
-    }
-
-    // Zooming goes from one stop to the next, like the prototype's frames.js. The stops are worked out from the groups
-    // (allGroups()) and the spot under the fingers each time: the whole space, everything, then down a tree of the groups
-    // toward the fingers, then the one component of the group nearest them. One step in past that shows it maximized.
-
-    // The groups nested by distance: the two closest become one, again and again. When two clusters are about as far
-    // apart as the ones inside them, they become one level side by side instead of one inside the other (three groups in
-    // a triangle are one level of three). Each node: { r: the rectangle holding it, kids: what's inside, members: a group's }
-    function zoomTree() {
-        let list = allGroups().map(g => ({ r: g.map(f => f.area).reduce(unite), members: g, gap: 0 }))
-        while (list.length > 1) {
-            let best = null
-            for (let i = 0; i < list.length; ++i)
-                for (let j = i + 1; j < list.length; ++j) {
-                    const d = gap(list[i].r, list[j].r)
-                    if (best === null || d < best.d)
-                        best = { d: d, i: i, j: j }
-                }
-            const a = list[best.i], b = list[best.j]
-            const kids = []
-            for (const n of [a, b]) {
-                if (n.kids && n.gap * 1.7 + 60 >= best.d)
-                    kids.push(...n.kids)
-                else
-                    kids.push(n)
-            }
-            list = list.filter((_, k) => k !== best.i && k !== best.j)
-            list.push({ r: unite(a.r, b.r), kids: kids, gap: best.d })
-        }
-        return list.length > 0 ? list[0] : null
-    }
-
-    // The nodes from the top of the tree down toward the spot p (at full size). At each level, when p is between some of
-    // what's inside (about as near as the nearest one, but not all of them), those together come first. Then the nearest
-    // one, and so on down to a group, then its component nearest p.
-    function zoomPath(top, p) {
-        const spot = Qt.rect(p.x, p.y, 0, 0)
-        const out = []
-        let n = top
-        while (n) {
-            out.push(n)
-            if (!n.kids)
-                break
-            const near = n.kids.map(q => ({ q: q, d: gap(q.r, spot) })).sort((x, y) => x.d - y.d)
-            const close = near.filter(e => e.d <= near[0].d * 1.6 + Math.max(n.r.width, n.r.height) * 0.02)
-            if (near[0].d > 0 && close.length > 1 && close.length < near.length)
-                out.push({ r: close.map(e => e.q.r).reduce(unite) })
-            n = near[0].q
-        }
-        const group = out[out.length - 1].members
-        if (group && group.length > 1)
-            out.push({ r: group.reduce((x, y) => gap(y.area, spot) < gap(x.area, spot) ? y : x).area })
-        return out
-    }
-
-    // The stops around the spot p, farthest first: the whole space, then each node of zoomPath() fitted to the window.
-    // A node that isn't at least 18% closer than the stop before is left out, except the last one, which takes that
-    // stop's place, so zooming always ends at the closest one.
-    function zoomStops(p) {
-        const whole = Qt.rect(-spaceLeft, -spaceTop, spaceLeft + spaceRight, spaceTop + spaceBottom)
-        const stops = [{ r: whole, level: fitZoom(whole, 0) }]
-        const top = zoomTree()
-        if (top === null)
-            return stops
-        const nodes = zoomPath(top, p)
-        nodes.forEach((n, i) => {
-            const stop = { r: n.r, level: fitZoom(n.r, 60) }
-            if (stop.level >= stops[stops.length - 1].level * 1.18)
-                stops.push(stop)
-            else if (i === nodes.length - 1 && stops.length > 1)
-                stops[stops.length - 1] = stop
-        })
-        return stops
-    }
-
-    // One step in or out around the spot under the fingers (in window coordinates): to the next stop (zoomStops()).
-    // The view is at a stop when it's about as close and shows about the same place. When it's between stops, zooming in
-    // goes to the first one clearly closer (or about as close but elsewhere), zooming out to the nearest one clearly farther.
-    // Zooming in past the last stop shows the component nearest the fingers maximized, like clicking it.
-    // mayMaximize: false for the further steps of a pinch, so they stop at the last stop instead.
-    // jump: how many stops to go on at once (Infinity: as far as there are), for a fast pinch.
-    function stepZoom(inward, inWindow, mayMaximize = true, jump = 1) {
-        if (frames().length === 0)
-            return
+    // One step in or out around the spot under the fingers (in window coordinates): to full size, or to half size.
+    // Nothing when it's already there.
+    // With a component (`frame`), all of it ends up in view, with its tab above it and 16 pixels around them, moved over
+    // no more than that takes. One too big for the window shows its top left.
+    function stepZoom(inward, inWindow, frame) {
         // Where the view is, or is gliding to
-        const level = fitGlide.running ? zoomGlide.to : zoom
-        const middle = fitGlide.running ? zoomSpot : Qt.point((contentX + width / 2) / zoom, (contentY + height / 2) / zoom)
-        const stops = zoomStops(Qt.point((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom))
-        // How far a stop's middle is from the view's, as a share of the window
-        const off = (s) => Math.hypot((s.r.x + s.r.width / 2 - middle.x) / width, (s.r.y + s.r.height / 2 - middle.y) / height)
-                           * Math.max(s.level, level)
-        const here = stops.findIndex(s => Math.abs(Math.log(s.level / level)) < 0.1 && off(s) < 0.12)
-        // The stops it could go to, nearest first
-        let ahead
-        if (inward)
-            ahead = here >= 0 ? stops.slice(here + 1) : stops.filter(s => s.level > level * 1.1 || (s.level > level * 0.86 && off(s) > 0.12))
-        else
-            ahead = (here >= 0 ? stops.slice(0, here) : stops.filter(s => s.level < level / 1.1)).reverse()
-        const next = ahead[Math.min(ahead.length, jump) - 1]
-        if (next !== undefined)
-            fitRect(next.r, next.level)
-        else if (inward && mayMaximize)
-            componentClicked(frameNear(inWindow))
+        const now = fitGlide.running ? zoomGlide.to : zoom
+        const level = inward ? 1 : zoomedOut
+        if (level === now)
+            return
+        // The spot stays under the fingers, except where that would show past the edges of the space
+        const spot = Qt.point((contentX + inWindow.x) / zoom, (contentY + inWindow.y) / zoom)
+        const scroll = (at, before, after, size) => Math.max(-before * level, Math.min(at, after * level - size))
+        let x = scroll(spot.x * level - inWindow.x, spaceLeft, spaceRight, width)
+        let y = scroll(spot.y * level - inWindow.y, spaceTop, spaceBottom, height)
+        if (frame) {
+            const reveal = (at, start, end, size) => Math.min(start, Math.max(at, end - size))
+            const r = frame.area
+            x = reveal(x, r.x * level - 16, (r.x + r.width) * level + 16, width)
+            y = reveal(y, r.y * level - frame.barSpace - 16, (r.y + r.height) * level + 16, height)
+        }
+        fitRect(Qt.rect(spot.x, spot.y, 0, 0), level, Qt.point(spot.x * level - x, spot.y * level - y))
     }
 
     // Glides to this zoom level with this rectangle's (at full size) middle at `inWindow`: in the middle of the window
@@ -591,53 +683,35 @@ Flickable {
     onZoomChanged: applySpot()
     onZoomSpotInWindowChanged: applySpot()
 
-    // Pinching the trackpad: apart steps in, together steps out, around the fingers. The farther a pinch goes, the
-    // more steps: the first after a small pinch (10%), each further one in the same direction after a lot more (about
-    // 70% more than at the step before, like the prototype). Turning back steps the other way after a small pinch again.
-    // Only a pinch's first step can show a component maximized, so a long pinch stops at the closest stop instead.
-    // How fast it goes says how far each step goes, like the prototype: the fastest it has been so far in this
-    // direction, above 3.4 two stops at once, above 6.5 as far as there are (zoom per second, as a logarithm).
+    // Pinching the trackpad: apart steps in, together steps out, around the fingers, after a small pinch (10%).
+    // Turning back steps the other way after a small pinch again. At full size, what's in the component under the fingers
+    // may keep the pinch to itself, like a web page.
     PinchHandler {
         target: null
-        // How far the pinch was at its last step (1 before any), how many steps it has made, and which way the last went
+        // Not the mouse: the first click after a pinch would wake it, with a scale that makes no sense
+        acceptedDevices: PointerDevice.TouchPad | PointerDevice.TouchScreen
+        // How far the pinch was at its last step (1 before any), and which way that went: 1 in, -1 out, 0 before any
         property real stepScale: 1
-        property int steps: 0
-        property bool lastInward: true
-        // How fast it's going now (smoothed) and the fastest so far, and when and how far it was at the last change
-        property real speed: 0
-        property real fastest: 0
-        property real lastTime: 0
-        property real lastScale: 1
+        property int lastStep: 0
         onActiveChanged: {
             stepScale = 1
-            steps = 0
-            speed = 0
-            fastest = 0
-            lastTime = Date.now()
-            lastScale = 1
+            lastStep = 0
         }
         onActiveScaleChanged: {
-            const now = Date.now()
-            const current = Math.abs(Math.log(activeScale / lastScale)) / Math.max(8, Math.min(now - lastTime, 60)) * 1000
-            speed += (current - speed) * 0.35
-            fastest = Math.max(fastest, speed)
-            lastTime = now
-            lastScale = activeScale
-
             const moved = Math.log(activeScale / stepScale)
-            const inward = moved > 0
-            const need = steps > 0 && inward === lastInward ? 0.55 : 0.1
-            if (Math.abs(moved) < need)
+            const step = Math.sign(moved)
+            // Still going the same way: turning back counts from the farthest it went
+            if (step === lastStep) {
+                stepScale = activeScale
                 return
-            // Turned back: how fast it went the other way doesn't count
-            if (steps > 0 && inward !== lastInward)
-                fastest = speed
-            const jump = fastest > 6.5 ? Infinity : fastest > 3.4 ? 2 : 1
+            }
+            // Written this way round so a scale that makes no sense (NaN here) does nothing
+            if (!(Math.abs(moved) >= 0.1))
+                return
             const inWindow = workspace.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
-            workspace.stepZoom(inward, inWindow, steps === 0, jump)
+            workspace.stepZoom(step > 0, inWindow)
             stepScale = activeScale
-            lastInward = inward
-            ++steps
+            lastStep = step
         }
     }
 
@@ -646,11 +720,12 @@ Flickable {
     topMargin: spaceTop * zoom
     contentWidth: spaceRight * zoom
     contentHeight: spaceBottom * zoom
-    // Start with the first components near the top-left, the empty space before them scrolled out of view
+    // Start with the first components near the top-left, the empty space before them scrolled out of view, except room
+    // for the tab shown above them while they're hovered (ComponentFrame hoverBar)
     // The saved components arrive a moment after start (SaveManager reads them in the background), so do it again then
     function showFirstComponents() {
         contentX = components.bounds.x - 16
-        contentY = components.bounds.y - 16
+        contentY = components.bounds.y - 46
     }
     Component.onCompleted: showFirstComponents()
     Connections {
@@ -660,8 +735,6 @@ Flickable {
     flickableDirection: Flickable.HorizontalAndVerticalFlick
     boundsBehavior: Flickable.StopAtBounds
     clip: true
-    ScrollBar.vertical: ScrollBar {}
-    ScrollBar.horizontal: ScrollBar {}
 
     // A file dragged out of a grid and let go: if that's an empty spot, it becomes a component there
     // and leaves the grid. A grid left with one file becomes a component showing just that file.
@@ -710,9 +783,9 @@ Flickable {
         frame.height = Qt.binding(() => frame.area.height)
     }
 
-    // The components on the workspace. A maximized one isn't: it's in MaximizedViewItem.
+    // The components on the workspace. A maximized one isn't: it's in MaximizedViewItem. Nor a fanned one.
     function frames() {
-        return componentLayer.children.filter(child => (child as ComponentFrame) !== null)
+        return componentLayer.children.filter(child => (child as ComponentFrame) !== null && !child.fanned)
     }
 
     // Adds a component holding this item next to `frame`, on its right, and returns the new one's frame.
@@ -850,24 +923,33 @@ Flickable {
             }
         }
 
-        // Clicking an empty spot adds a prompt there to start typing in
+        // Clicking an empty spot steps out to half size, around the pointer. Right-clicking one adds a prompt there to
+        // start typing in; the next click only leaves that.
         MouseArea {
             id: clickArea
             x: workspace.areaX
             y: workspace.areaY
             width: workspace.areaWidth
             height: workspace.areaHeight
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
             onClicked: (mouse) => {
                 const spot = clickArea.mapToItem(componentLayer, mouse.x, mouse.y)
                 if (componentLayer.childAt(spot.x, spot.y) !== null)
                     return
+                if (mouse.button === Qt.LeftButton) {
+                    if (promptLayer.children.some(prompt => prompt.textField?.activeFocus))
+                        clickArea.forceActiveFocus()
+                    else
+                        workspace.stepZoom(false, clickArea.mapToItem(workspace, mouse.x, mouse.y))
+                    return
+                }
                 const prompt = promptMaker.createObject(promptLayer, { x: spot.x, y: spot.y }) as EmptySpacePromptItem
                 // Put the line being typed on the spot that was clicked
                 prompt.y -= prompt.textField.height / 2
                 prompt.textField.forceActiveFocus()
             }
             // Turning the mouse wheel, anywhere, as components pass it on: up steps in, down steps out, around the
-            // component under the pointer (stepZoom()). Turns while it's still gliding are ignored, so one flick
+            // pointer (stepZoom()). Turns while it's still gliding are ignored, so one flick
             // is one step. It no longer scrolls: drag the workspace for that.
             // Two fingers on the trackpad still drag the workspace: those come with a scroll phase (begin, update,
             // end), a mouse wheel doesn't. They're passed on to the Flickable, which scrolls by them.
@@ -909,7 +991,7 @@ Flickable {
         }
 
         // Each group's title above it. No box around a group: like the prototype, its members' glows will show they
-        // belong together. Clicking a title edits it (in front of clickArea, so it doesn't add a prompt).
+        // belong together. Clicking a title edits it (in front of clickArea, so it doesn't zoom out).
         Repeater {
             model: workspace.groups
             Item {
@@ -936,6 +1018,10 @@ Flickable {
                     color: "#5b5bd6"
                     clip: true
                     selectByMouse: true
+                    // Out of the way while the tab of a hovered component of its group reaches it (ComponentFrame hoverBar)
+                    opacity: !activeFocus && groupView.modelData.some(f => f.barShown
+                             && f.area.y - f.barSpace / workspace.zoom < y + height) ? 0 : 1
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
                     // It swings with its components, round the same point (ComponentFrame.qml swing)
                     readonly property ComponentFrame swingBy: groupView.modelData[0].swingBy
                     // Pressed, it lifts with them, from its bottom once the top side of the one under it lifts
@@ -1113,14 +1199,22 @@ Flickable {
                     glowLayer: glows
                     shadowLayer: shadows
                     workspaceZoom: workspace.zoom
+                    // Its label fades in as it's zoomed out, and away as it's zoomed in
+                    labelAmount: (1 - workspace.zoom) / (1 - workspace.zoomedOut)
                     hoverAllowed: !workspace.hoverQuiet
+                    shownTitle: workspace.componentTitle(frame)
+                    usable: workspace.usable && !fanned
+                    appsAway: workspace.appsAway
+                    pointed: workspace.pointedFrame === frame
+                    onContentPressedChanged: workspace.contentPressed = contentPressed
+                    onResizingChanged: workspace.resizing = resizing
 
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
                     // Pressed, dragged and let go: SnapManager lifts it, moves it and snaps it
                     onPointerPressed: (position) => snapper.pressed(frame, position)
                     onPointerReleased: snapper.released()
-                    onSoloChanged: if (solo) snapper.soloed(frame)
+                    onWithGroupChanged: if (withGroup) snapper.groupHeld(frame)
                     onDraggingChanged: {
                         if (dragging) {
                             snapper.dragStarted(frame)
@@ -1131,7 +1225,7 @@ Flickable {
                                 f.swingLeader = frame
                             frame.swingGroup = snapper.dragGroup
                         } else {
-                            solo = false
+                            withGroup = false
                             snapper.dropped(frame)
                         }
                     }
@@ -1140,10 +1234,24 @@ Flickable {
                         Qt.callLater(workspace.syncGroupNames)
                         workspace.components.removeComponent(index)
                     }
+                    // At either zoom level. Not while gliding to one, like onClicked.
+                    onMaximizeClicked: if (!fitGlide.running) workspace.componentClicked(frame)
                     onTextEdited: (text) => workspace.components.setText(index, text)
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
-                    // A fanned one comes to the front instead
-                    onClicked: frame.fanned ? workspace.bringToFront(frame) : workspace.componentClicked(frame)
+                    // A fanned one swaps places with the one it's behind, at either zoom level.
+                    // Zoomed out, another zooms in around the pointer, like pinching there, but with all of it in view.
+                    onClicked: (scenePosition) => {
+                        if (frame.fanned)
+                            workspace.bringToFront(frame)
+                        else if (workspace.zoom < 1)
+                            workspace.stepZoom(true, workspace.mapFromItem(null, scenePosition.x, scenePosition.y), frame)
+                        // Not while gliding to a zoom level: going back out would return to a zoom between the two
+                        else if (!fitGlide.running)
+                            workspace.componentClicked(frame)
+                    }
+                    // The ones fanned behind it, side by side while the pointer is on them (openFan)
+                    fanOpen: workspace.openFan === frame
+                    fanSpace: fanOpen ? workspace.fanSpaceOf(frame) : Qt.rect(0, 0, 0, 0)
                     // Into its fan, or out of it (arrangeFans()), once the model has changed
                     onStackedOnChanged: Qt.callLater(workspace.arrangeFans)
                     Component.onCompleted: if (fanned) Qt.callLater(workspace.arrangeFans)

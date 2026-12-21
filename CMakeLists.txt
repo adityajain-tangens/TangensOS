@@ -64,6 +64,8 @@ qt_add_qml_module(appTangens
         TopMostViewItem.qml
         GlassButton.qml
         CloseIcon.qml
+        MaximizeIcon.qml
+        UndoIcon.qml
         GlassContent.qml
         GlassTool.qml
         SnappingTool.qml
@@ -89,6 +91,7 @@ qt_add_qml_module(appTangens
         GlassToolFile.h
         GlassToolFile.cpp
         MousePosition.h
+        ScrollKeeper.h
         ContentColor.h
 )
 

@@ -12,15 +12,22 @@ class AppWindows : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
+    // The window it's showing in front of Tangens, 0 for none. Every AppWindows knows the others', so the windows of
+    // several components stay in front together (keepBehind()).
+    Q_PROPERTY(int shownWindow MEMBER m_shownWindow)
 
 public:
     explicit AppWindows(QObject *parent = nullptr);
+    ~AppWindows() override;
 
     // The windows of the apps open right now, other than this one, each as { pid, windowId, app, title, icon }.
     // The title is the app's name if the window has none, or without the Screen Recording permission.
     // Apps with no window open are left out.
     // The icon is the app's, a PNG image as a data: URL an Image can show.
     Q_INVOKABLE QVariantList openWindows() const;
+
+    // The icon of the app with this pid, as a data: URL like those. Empty if it isn't running.
+    Q_INVOKABLE QString appIcon(int pid) const;
 
     // Takes a picture of the window with this id, if it's one of the app with this pid, or else of the
     // app's biggest window. Sends captured() with it as a data: URL, and the id of the window it shows
@@ -36,8 +43,27 @@ public:
     // Empty without the Accessibility permission, or if there's no such window.
     Q_INVOKABLE QRect windowRect(int pid, int windowId) const;
 
-    // Puts `window`, one of ours, right behind that same window, unless another app's window is between them.
-    Q_INVOKABLE void keepBehind(QWindow *window, int pid, int windowId) const;
+    // Moves and resizes that window to `rect`, in screen points, without bringing it to the front. The app may end up
+    // another size (see windowBounds()). Never asks for the Accessibility permission: without it, this does nothing.
+    // Returns whether the window could be told to.
+    Q_INVOKABLE bool fitWindow(int pid, int windowId, const QRect &rect);
+
+    // Where the window with this id is, in screen points; empty if it's gone. Asks macOS rather than the app, so it
+    // needs no permission and never waits for an app that's busy.
+    Q_INVOKABLE QRect windowBounds(int windowId) const;
+
+    // Brings that window to the front without making its app the active one, so typing stays where it was
+    Q_INVOKABLE void raiseWindow(int pid, int windowId);
+
+    // Puts `window`, one of ours, behind that same window and the other ones shown (shownWindow) next to it, unless any
+    // other window is between them: then it does nothing and returns false, and bringForward() is needed.
+    // With `pastItsOwn`, its app's other windows can be between them, like a dialog that always stays in front of it.
+    Q_INVOKABLE bool keepBehind(QWindow *window, int pid, int windowId, bool pastItsOwn) const;
+
+    // Brings that same window in front of `window`, one of ours, past the other apps' windows between them. macOS only
+    // does that for the active app, so its app is made active for a moment, then Tangens again. Only while Tangens is
+    // the active app, and one at a time: otherwise this does nothing.
+    Q_INVOKABLE void bringForward(QWindow *window, int pid, int windowId);
 
     // Hides the Dock while Tangens is the active app. macOS shows it again for other apps.
     Q_INVOKABLE void hideDock() const;
@@ -48,4 +74,7 @@ public:
 signals:
     void captured(const QString &image, int windowId);
     void failed(const QString &error);
+
+private:
+    int m_shownWindow = 0;
 };

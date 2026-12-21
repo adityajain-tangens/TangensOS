@@ -69,10 +69,12 @@ Item {
     default property alias navigationItems: items.data
     // The glass, for the glass tool
     property alias glass: glass
+    // False to keep the colour filling the whole tab, instead of going to the item under the mouse
+    property bool highlightHovered: true
     // The item on the tab under the mouse, or within hoverReach of it; null when it's further from every item. The glass
     // watches the mouse (a HoverHandler of this one's own over the tab would take the hovering from the glass's), over
     // the tab only (and the second row while wrapped), so nothing is picked off the glass.
-    readonly property Item hoveredItem: glass.pointerHovered
+    readonly property Item hoveredItem: highlightHovered && glass.pointerHovered
         ? itemAt(container.mapFromItem(null, glass.pointerScenePosition.x, glass.pointerScenePosition.y)) : null
     // How far past an item's edges the mouse still picks it. More than half the space between items, so moving along
     // them goes straight from one to the next, without the colour filling the tab again in between.

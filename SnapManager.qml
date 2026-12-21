@@ -5,10 +5,10 @@ import "LiftKeyframes.js" as LiftKeyframes
 // lies down again (ComponentFrame.qml plays how, LiftKeyframes.js). Workspace.qml has one, and passes on what the
 // components send it: pressed, dragged, let go.
 //
-// Pressed, a component lifts, and so does the rest of its group (the components joined to it), one after another:
+// Pressed, a component lifts. Held still, so does the rest of its group (the components joined to it), one after another:
 // each starts as the side of the one before it that faces it starts lifting, lifting from that side. As their
 // edges grow out, they move apart to keep the same gap between them (ComponentFrame liftShift).
-// Dragged, it moves with the pointer, its group with it (just it once held still, solo). Nothing is pushed out of its
+// Dragged, it moves with the pointer, just it (its group with it once held still, withGroup). Nothing is pushed out of its
 // way. When an edge of what's dragged comes within snapDistance of another component, side by side with it, it snaps
 // there, one gap away, gliding into place, and plays Snap; corners line up too when they're close. It lets go of the
 // snap again once dragged snapRelease away. Let go over other components, it goes back to where it was picked up.
@@ -24,7 +24,7 @@ QtObject {
 
     // The component being dragged, or null when nothing is
     property ComponentFrame movingFrame: null
-    // The components moving with it: its whole group, or just it when it was held still first (solo)
+    // The components moving with it: just it, or its whole group when it was held still first (withGroup)
     property var dragGroup: []
     // Where each of them was when the drag started
     property var dragStarts: []
@@ -58,19 +58,39 @@ QtObject {
             ? Qt.point(bx >= ax ? 1 : -1, 0) : Qt.point(0, by >= ay ? 1 : -1)
     }
 
-    // Pressed at this point in it: it lifts from there, and the rest of its group after it, each from the side
-    // facing the one it's joined to that lifted first
+    // Pressed at this point in it: just it lifts, from there
     function pressed(frame, position) {
         ++round
         snap = null
-        const group = workspace.groupOf(frame)
         const angle = Math.hypot(frame.width / 2 - position.x, frame.height / 2 - position.y) < 1 ? 0
             : Math.atan2(frame.height / 2 - position.y, frame.width / 2 - position.x)
         frame.liftRound = round
         frame.liftParent = null
         frame.press(angle, 0)
+        lifted = [frame]
+        // Its own title: when it's on its own, or once it's dragged out of its group
+        liftTitle([frame], new Map([[frame, { t: 0, angle: angle }]]))
+    }
+
+    // The title of these, joined to the top side of the topmost one, so it starts when that side does.
+    // starts: when each of them starts lifting (ms), and the way it lifts
+    function liftTitle(group, starts) {
+        const base = group.reduce((a, b) => b.area.y < a.area.y || b.area.y === a.area.y && b.area.x < a.area.x ? b : a)
+        const from = starts.get(base)
+        const side = -Math.sin(from.angle) >= 0 ? "far" : "near"
+        titleLift = { base: base, delay: from.t + LiftKeyframes.pressSideStart(side), members: group }
+    }
+
+    // Held still, so the drag moves its whole group: the rest of it lifts too, one after another, each from the side
+    // facing the one it's joined to that lifted first
+    function groupHeld(frame) {
+        // Not lifted: held on a corner, which resizes it
+        const group = workspace.groupOf(frame)
+        if (!lifted.includes(frame) || group.length === 1)
+            return
+        const was = group.map(f => f.liftShift)
         // When each starts, and the way it lifts: the next is always the one that can start soonest
-        const starts = new Map([[frame, { t: 0, angle: angle }]])
+        const starts = new Map([[frame, { t: 0, angle: frame.pressAngle }]])
         for (;;) {
             let next = null
             for (const [a, from] of starts)
@@ -93,13 +113,10 @@ QtObject {
             b.liftAxis = next.axis
             b.press(Math.atan2(next.axis.y, next.axis.x), next.t)
         }
-        lifted = Array.from(starts.keys())
-
-        // The title: joined to the top side of the topmost one, so it starts when that side does
-        const base = group.reduce((a, b) => b.area.y < a.area.y || b.area.y === a.area.y && b.area.x < a.area.x ? b : a)
-        const from = starts.get(base)
-        const side = -Math.sin(from.angle) >= 0 ? "far" : "near"
-        titleLift = { base: base, delay: from.t + LiftKeyframes.pressSideStart(side), members: group }
+        lifted = group
+        // It's lifted already, so the others glide apart to keep their gaps from it
+        group.forEach((f, i) => f.glideBy(was[i].x - f.liftShift.x, was[i].y - f.liftShift.y))
+        liftTitle(group, starts)
     }
 
     // Let go: everything the press lifted lies down again; the snapped one, from its snapped edge
@@ -108,25 +125,6 @@ QtObject {
             f.letGo(snap !== null && snap.member === f)
         lifted = []
         titleLift = null
-    }
-
-    // Held still, so the drag moves just it: the rest of its group is quickly back flat in its own place (settle()),
-    // and moves no more with it. It keeps the gaps from no one now, gliding back from where it was moved to for them.
-    function soloed(frame) {
-        // All of them from where they're drawn now, before any stops keeping its gaps
-        const was = frame.liftShift
-        const others = lifted.filter(f => f !== frame)
-        for (const f of others)
-            f.settle()
-        for (const f of others)
-            f.liftRound = -1
-        lifted = lifted.filter(f => f === frame)
-        // Its group's title lies down with the rest of the group, and its own title, once it's away from them, is
-        // lifted with it. One on its own keeps its title lifted as it was.
-        if (others.length > 0)
-            titleLift = { base: frame, delay: 0, members: [frame] }
-        frame.liftParent = null
-        frame.glideBy(was.x, was.y)
     }
 
     // Keeps the gaps from `root` out: the others in the drag move away from it as they lift (liftShift), each from
@@ -151,7 +149,7 @@ QtObject {
         pulledFrom = frame.fanned ? workspace.pullOut(frame) : null
         components.startChange()
         workspace.boundsAtDragStart = components.bounds
-        dragGroup = frame.solo || pulledFrom !== null ? [frame] : workspace.groupOf(frame)
+        dragGroup = frame.withGroup && pulledFrom === null ? workspace.groupOf(frame) : [frame]
         dragStarts = dragGroup.map(f => Qt.rect(f.area.x, f.area.y, f.area.width, f.area.height))
         const p = frame.parent.mapFromItem(null, frame.dragPressPoint.x, frame.dragPressPoint.y)
         grabOffset = Qt.point(p.x - frame.area.x, p.y - frame.area.y)

@@ -19,7 +19,24 @@ static QString pngDataUrl(CGImageRef image)
     return "data:image/png;base64," + QString::fromLatin1(QByteArray::fromNSData(png).toBase64());
 }
 
-AppWindows::AppWindows(QObject *parent) : QObject(parent) {}
+// Every AppWindows there is, for the windows they show (shownWindow)
+static QList<AppWindows *> all;
+
+AppWindows::AppWindows(QObject *parent) : QObject(parent) { all.append(this); }
+AppWindows::~AppWindows() { all.removeOne(this); }
+
+// An app's icon, as a PNG data: URL. Empty if it has none.
+static QString iconUrlOf(NSRunningApplication *app)
+{
+    NSRect size = NSMakeRect(0, 0, 128, 128);
+    CGImageRef icon = [app.icon CGImageForProposedRect:&size context:nil hints:nil];
+    return icon ? pngDataUrl(icon) : QString();
+}
+
+QString AppWindows::appIcon(int pid) const
+{
+    return iconUrlOf([NSRunningApplication runningApplicationWithProcessIdentifier:pid]);
+}
 
 QVariantList AppWindows::openWindows() const
 {
@@ -47,9 +64,7 @@ QVariantList AppWindows::openWindows() const
         if (app.activationPolicy != NSApplicationActivationPolicyRegular || app.processIdentifier == self
             || !windows.contains(app.processIdentifier))
             continue;
-        NSRect size = NSMakeRect(0, 0, 128, 128);
-        CGImageRef icon = [app.icon CGImageForProposedRect:&size context:nil hints:nil];
-        const QString iconUrl = icon ? pngDataUrl(icon) : QString();
+        const QString iconUrl = iconUrlOf(app);
         const QString name = QString::fromNSString(app.localizedName);
         for (const auto &[id, title] : windows.value(app.processIdentifier)) {
             list.append(QVariantMap{
@@ -127,6 +142,8 @@ void AppWindows::capture(int pid, int windowId)
 static AXUIElementRef findWindow(int pid, int windowId)
 {
     AXUIElementRef app = AXUIElementCreateApplication(pid);
+    // Don't hang for long when the app doesn't answer
+    AXUIElementSetMessagingTimeout(app, 1);
     CFArrayRef windows = nullptr;
     AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, (CFTypeRef *)&windows);
     CFRelease(app);
@@ -160,6 +177,58 @@ static AXUIElementRef findWindow(int pid, int windowId)
     return window;
 }
 
+// Moves and resizes a window. Returns whether it could be moved.
+static bool setWindowRect(AXUIElementRef window, const QRect &rect)
+{
+    CGPoint position = CGPointMake(rect.x(), rect.y());
+    CGSize size = CGSizeMake(rect.width(), rect.height());
+    AXValueRef positionValue = AXValueCreate((AXValueType)kAXValueTypeCGPoint, &position);
+    AXValueRef sizeValue = AXValueCreate((AXValueType)kAXValueTypeCGSize, &size);
+    // Moved again after resizing, as some apps shift a window that's resized near a screen's edge
+    AXUIElementSetAttributeValue(window, kAXPositionAttribute, positionValue);
+    AXUIElementSetAttributeValue(window, kAXSizeAttribute, sizeValue);
+    const bool placed = AXUIElementSetAttributeValue(window, kAXPositionAttribute, positionValue) == kAXErrorSuccess;
+    CFRelease(positionValue);
+    CFRelease(sizeValue);
+    return placed;
+}
+
+bool AppWindows::fitWindow(int pid, int windowId, const QRect &rect)
+{
+    if (!AXIsProcessTrusted())
+        return false;
+    AXUIElementRef window = findWindow(pid, windowId);
+    if (!window)
+        return false;
+    const bool placed = setWindowRect(window, rect);
+    CFRelease(window);
+    return placed;
+}
+
+QRect AppWindows::windowBounds(int windowId) const
+{
+    const void *ids[] = { (const void *)(uintptr_t)windowId };
+    CFArrayRef wanted = CFArrayCreate(nullptr, ids, 1, nullptr);
+    NSArray *infos = CFBridgingRelease(CGWindowListCreateDescriptionFromArray(wanted));
+    CFRelease(wanted);
+    if (infos.count == 0)
+        return {};
+    CGRect frame = CGRectZero;
+    CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)infos[0][(__bridge NSString *)kCGWindowBounds], &frame);
+    return QRect(qRound(frame.origin.x), qRound(frame.origin.y), qRound(frame.size.width), qRound(frame.size.height));
+}
+
+void AppWindows::raiseWindow(int pid, int windowId)
+{
+    if (!AXIsProcessTrusted())
+        return;
+    AXUIElementRef window = findWindow(pid, windowId);
+    if (!window)
+        return;
+    AXUIElementPerformAction(window, kAXRaiseAction);
+    CFRelease(window);
+}
+
 bool AppWindows::placeWindow(int pid, int windowId, const QRect &rect)
 {
     // Asks for the Accessibility permission the first time
@@ -171,17 +240,7 @@ bool AppWindows::placeWindow(int pid, int windowId, const QRect &rect)
     if (!window)
         return false;
 
-    CGPoint position = CGPointMake(rect.x(), rect.y());
-    CGSize size = CGSizeMake(rect.width(), rect.height());
-    AXValueRef positionValue = AXValueCreate((AXValueType)kAXValueTypeCGPoint, &position);
-    AXValueRef sizeValue = AXValueCreate((AXValueType)kAXValueTypeCGSize, &size);
-    // Moved again after resizing, as some apps shift a window that's resized near a screen's edge
-    AXUIElementSetAttributeValue(window, kAXPositionAttribute, positionValue);
-    AXUIElementSetAttributeValue(window, kAXSizeAttribute, sizeValue);
-    const bool placed = AXUIElementSetAttributeValue(window, kAXPositionAttribute, positionValue) == kAXErrorSuccess;
-    CFRelease(positionValue);
-    CFRelease(sizeValue);
-
+    const bool placed = setWindowRect(window, rect);
     AXUIElementPerformAction(window, kAXRaiseAction);
     [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] activateWithOptions:0];
     CFRelease(window);
@@ -211,24 +270,98 @@ QRect AppWindows::windowRect(int pid, int windowId) const
     return QRect(qRound(position.x), qRound(position.y), qRound(size.width), qRound(size.height));
 }
 
-void AppWindows::keepBehind(QWindow *window, int pid, int windowId) const
+// Puts `ours` behind the window with this id and the other `shown` ones next to it. Returns false, and does nothing, if
+// any other window is between them: that one would be uncovered too. With a pid, not for that app's windows.
+static bool orderBehind(NSWindow *ours, int windowId, const QSet<int> &shown, int pastPid = 0)
 {
-    NSWindow *ours = ((__bridge NSView *)reinterpret_cast<void *>(window->winId())).window;
-    // Looks for it behind ours, past the app's other windows (like a dialog of its own).
-    // Another app's window is never uncovered: then ours stays where it is.
+    // The last one that can be in front of ours, and whether the one asked for is among them
+    int last = 0;
+    bool found = false, blocked = false;
     NSArray *behind = CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenBelowWindow, (CGWindowID)ours.windowNumber));
     for (NSDictionary *info in behind) {
         if ([info[(__bridge NSString *)kCGWindowLayer] intValue] != 0 || [info[(__bridge NSString *)kCGWindowAlpha] doubleValue] == 0)
             continue;
-        if ([info[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid)
-            return;
         const int id = [info[(__bridge NSString *)kCGWindowNumber] intValue];
-        if (id != windowId)
-            continue;
-        [ours orderWindow:NSWindowBelow relativeTo:id];
-        return;
+        if (id == windowId && blocked)
+            return false;
+        if (id == windowId || shown.contains(id)) {
+            if (!blocked)
+                last = id;
+            found = found || id == windowId;
+        } else if (pastPid == 0 || [info[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pastPid) {
+            blocked = true;
+        }
     }
+    // Not found: in front of ours already, or not on screen
+    if (found)
+        [ours orderWindow:NSWindowBelow relativeTo:last];
+    return true;
+}
+
+// The windows every component shows now
+static QSet<int> shownWindows()
+{
+    QSet<int> ids;
+    for (const AppWindows *one : std::as_const(all)) {
+        if (const int id = one->property("shownWindow").toInt())
+            ids.insert(id);
+    }
+    return ids;
+}
+
+static NSWindow *nativeWindow(QWindow *window)
+{
+    return ((__bridge NSView *)reinterpret_cast<void *>(window->winId())).window;
+}
+
+bool AppWindows::keepBehind(QWindow *window, int pid, int windowId, bool pastItsOwn) const
+{
+    return orderBehind(nativeWindow(window), windowId, shownWindows(), pastItsOwn ? pid : 0);
+}
+
+void AppWindows::bringForward(QWindow *window, int pid, int windowId)
+{
+    // What's waiting for the other app, then Tangens, to become active; nil when nothing is being brought forward
+    static id waiting = nil;
+    if (waiting || !NSApp.active || !AXIsProcessTrusted())
+        return;
+
+    NSWindow *ours = nativeWindow(window);
+    NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
+    auto stop = [center] {
+        [center removeObserver:waiting];
+        waiting = nil;
+    };
+    waiting = [center addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(NSNotification *note) {
+        const pid_t active = [note.userInfo[NSWorkspaceApplicationKey] processIdentifier];
+        if (active == pid) {
+            [NSApp activateIgnoringOtherApps:YES];
+            return;
+        }
+        // Tangens is back, in front of it, with nothing between them now. Or the user went to another app: leave it.
+        stop();
+        if (active == NSProcessInfo.processInfo.processIdentifier)
+            orderBehind(ours, windowId, shownWindows());
+    }];
+    // Never left waiting, like for an app that doesn't answer
+    id thisOne = waiting;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (waiting == thisOne)
+            stop();
+    });
+
+    // Made the app's main window first, as only that one comes forward with the app, not its others
+    if (AXUIElementRef target = findWindow(pid, windowId)) {
+        AXUIElementSetAttributeValue(target, kAXMainAttribute, kCFBooleanTrue);
+        AXUIElementPerformAction(target, kAXRaiseAction);
+        CFRelease(target);
+    }
+    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    if (@available(macOS 14, *))
+        [NSApp yieldActivationToApplication:app];
+    [app activateWithOptions:0];
 }
 
 void AppWindows::hideDock() const

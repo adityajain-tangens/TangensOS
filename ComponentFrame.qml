@@ -4,12 +4,14 @@ import QtQuick.Effects
 import "LiftKeyframes.js" as LiftKeyframes
 
 // The frame every component sits in. Drag it from anywhere to move it, or a corner to resize it.
-// What sits inside is a ComponentItem, named in the model (see WorkspaceModel.cpp). It's only shown:
-// it's turned off, so clicks, typing and the scroll wheel never reach it, and a web page can't be used.
-// Clicking it sends clicked(), and MaximizedViewItem shows it maximized, where it can be used.
-// Everything in it (its margins, what's inside) is laid out at the size it has when maximized on its own,
-// whatever size it's shown at, and shrunk as one to fit (shrink). So it looks the same everywhere, just smaller, and
-// maximizing it or zooming lays nothing out again: only how much it's shrunk changes. Like the prototype.
+// What sits inside is a ComponentItem, named in the model (see WorkspaceModel.cpp). On the workspace at full size it can be
+// used, and the component is then dragged and clicked by its tab (hoverBar). Zoomed out it's only shown: it's turned off,
+// so clicks, typing and the scroll wheel never reach it.
+// Clicking it sends clicked(), and MaximizedViewItem shows it maximized, where it can be used (zoomed out, it zooms in
+// first: Workspace.qml).
+// Everything in it (its margins, what's inside) is laid out at the size it has when maximized on its own, or on the
+// workspace 0.7 times that (previewLayout), whatever size it's shown at, and shrunk as one to fit (shrink). So it looks the
+// same at every zoom, just smaller, and zooming lays nothing out again: only how much it's shrunk changes.
 Rectangle {
     id: frame
 
@@ -28,13 +30,29 @@ Rectangle {
     // The name typed for it, when it was on its own and its title was edited. Empty for none.
     required property string customName
     // The id of the component it's fanned behind, when it was dragged onto one (Workspace.qml arrangeFans()), and
-    // where it is in that fan. Fanned, it's drawn inside that one, behind it, peeking out of one side, and its glow
-    // and shadow are hidden.
+    // where it is in that fan. Fanned, it's drawn inside that one, behind it, peeking out of one side, with its glow
+    // in that one's colour and its shadow hidden.
     required property string stackedOn
     required property int stackOrder
     readonly property bool fanned: stackedOn !== ""
     // Its place among the others fanned behind the same one: the later ones over the earlier ones
     property real fanZ: -1
+    // True while the ones fanned behind it are laid out side by side next to it (Workspace.qml openFan), and the space
+    // they're in then, gaps included, so they stay as the pointer goes from one to the next
+    property bool fanOpen: false
+    property rect fanSpace
+    readonly property bool fanSpaceHovered: fanSpaceHover.hovered
+    Item {
+        z: -2
+        x: frame.fanSpace.x
+        y: frame.fanSpace.y
+        width: frame.fanSpace.width
+        height: frame.fanSpace.height
+        HoverHandler {
+            id: fanSpaceHover
+            enabled: frame.fanOpen
+        }
+    }
     // True for a moment while it's moved in or out of a fan: it goes straight to its new place, without gliding
     property bool jumping: false
     // What the item inside calls itself, for items that know it, like a web page's title. Empty for the others.
@@ -66,12 +84,22 @@ Rectangle {
     // True while it's shown big in MaximizedViewItem: what's inside can be used,
     // and it can't be dragged or deleted
     property bool maximized: false
+    // True while what's inside can be used on the workspace, and while something is moving there, or in front of it, that
+    // an app's window would be in the way of (AppSnapshotItem). Workspace.qml fills them in.
+    property bool usable: false
+    property bool appsAway: false
+    // True when presses on it are for what's inside, not for dragging or clicking the component. Not for what has nothing
+    // to use in it, like an image.
+    readonly property bool contentUsed: usable && !["", "ImageItem", "DropZoneItem"].includes(item)
+                                        && !(content.item?.previewOnly ?? false)
+    // True while the mouse is pressed on what's inside, for the workspace not to be dragged by it
+    property bool contentPressed: false
     // True from when it starts going back to the workspace, until it's there and no longer maximized
     property bool leaving: false
 
-    // True once it's been held still for a moment: the drag that follows moves just it, not its whole group.
+    // True once it's been held still for a moment: the drag that follows moves its whole group, not just it.
     // Back to false when it's let go.
-    property bool solo: false
+    property bool withGroup: false
 
     // True while it's held: moving with the pointer as part of what's dragged (Workspace.qml fills it in), or being
     // resized by a corner. Then it follows the pointer exactly, without gliding.
@@ -88,10 +116,12 @@ Rectangle {
     // Sent while a corner is dragged: which corner, and how far the pointer has moved on screen since it was pressed
     signal resizeStarted()
     signal resizeMoved(bool atLeft, bool atTop, point moved)
-    // Sent to delete it. Nothing in the frame sends it now that the top bar is gone; Workspace.qml handles it.
+    // Sent to delete it, by the X button shown while it's hovered (hoverBar); Workspace.qml handles it.
     signal closeClicked()
-    // Sent when it's clicked anywhere else, without dragging
-    signal clicked()
+    // Sent to show it maximized, by the button next to that one
+    signal maximizeClicked()
+    // Sent when it's clicked anywhere else, without dragging, with where in the window
+    signal clicked(point scenePosition)
     // Sent when a file is dragged out of the item inside and let go, like from a GridItem
     signal fileDraggedOut(string file, point scenePosition)
     // Sent when the item inside wants another shape, like AppSnapshotItem for its picture: the shape
@@ -109,10 +139,13 @@ Rectangle {
     // (MaximizedSize.qml). Before it's in a window, its own size. While its layout is held (heldLayout), that one.
     readonly property real layoutWidth: layoutHeld ? heldLayout.width : layoutFor(width, height).width
     readonly property real layoutHeight: layoutHeld ? heldLayout.height : layoutFor(width, height).height
+    // On the workspace, how big it's laid out against the size it has when maximized: smaller, so what's in it looks bigger
+    readonly property real previewLayout: 0.7
     // The size it's laid out at when it's shown at this size
     function layoutFor(shownWidth, shownHeight) {
         const w = Window.width > 0
-            ? Math.max(1, Math.round(MaximizedSize.single(Window.width, Window.height, shownWidth / Math.max(1, shownHeight)).width))
+            ? Math.max(1, Math.round(MaximizedSize.single(Window.width, Window.height, shownWidth / Math.max(1, shownHeight)).width
+                                     * (maximized ? 1 : previewLayout)))
             : Math.max(1, shownWidth)
         return Qt.size(w, Math.max(1, Math.round(w * shownHeight / Math.max(1, shownWidth))))
     }
@@ -172,8 +205,8 @@ Rectangle {
     color: "#f5f7f9"
     border.width: 0
     // In front of the others while it, or something in it, is dragged, or while it's held still to be dragged
-    // alone (solo)
-    z: fanned ? fanZ : dragging || solo || (content.item?.dragging ?? false) ? 1 : 0
+    // with its group (withGroup). Hovered, it's in front too, so its tab isn't hidden behind the one above it; so is its open fan.
+    z: fanned ? fanZ : dragging || withGroup || (content.item?.dragging ?? false) ? 1 : barShown || fanOpen ? 0.5 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
@@ -183,6 +216,8 @@ Rectangle {
     Behavior on y { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     Behavior on width { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     Behavior on height { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    // Turned in its fan, and straight again as the fan opens
+    Behavior on rotation { enabled: !frame.jumping; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
     // ---- How it moves as it's pressed, snapped and let go (LiftKeyframes.js; SnapManager.qml says when) ----------
 
@@ -195,8 +230,7 @@ Rectangle {
     property var heldLook: LiftKeyframes.restLook()
     property var lookDiff: ({})
     // Every property now: how high its two sides are, its shadow and how its glow is changed
-    readonly property var look: settleAt < 1 ? settledLook(settleAt)
-                                             : LiftKeyframes.lookOf(timeline, time, heldLook, lookDiff, duration)
+    readonly property var look: LiftKeyframes.lookOf(timeline, time, heldLook, lookDiff, duration)
     NumberAnimation on time {
         id: timeAnimation
         running: false
@@ -210,8 +244,6 @@ Rectangle {
     // Plays a timeline from its start, carrying on from how it looks now
     function play(name) {
         let now = Object.assign({}, look)
-        settleAnimation.stop()
-        settleAt = 1
         // When which side is "near" changes (the touched one, or the snapped one), the same tilt, seen from there
         const along = Math.cos(liftTurnOf(name) - liftTurnOf(timeline))
         const middle = (now.liftNear + now.liftFar) / 2, tip = (now.liftNear - now.liftFar) / 2
@@ -233,8 +265,6 @@ Rectangle {
     function rest() {
         timeAnimation.stop()
         pressLater.stop()
-        settleAnimation.stop()
-        settleAt = 1
         stopRipple()
         heldLook = LiftKeyframes.restLook()
         lookDiff = {}
@@ -245,32 +275,6 @@ Rectangle {
     onMaximizedChanged: {
         leaving = false
         rest()
-    }
-    // Lying flat in its own place quickly (0.1 s, easing out), from how it looks and where it's moved to now
-    function settle() {
-        const from = Object.assign({}, look), shift = liftShift
-        rest()
-        settleFrom = from
-        settleShift = shift
-        settleAt = 0
-        settleAnimation.restart()
-    }
-    property real settleAt: 1
-    property var settleFrom: ({})
-    property point settleShift
-    NumberAnimation {
-        id: settleAnimation
-        target: frame
-        property: "settleAt"
-        to: 1
-        duration: 100
-        easing.type: Easing.OutCubic
-    }
-    function settledLook(p) {
-        const rest = LiftKeyframes.restLook(), out = {}
-        for (const key in rest)
-            out[key] = (settleFrom[key] ?? rest[key]) + (rest[key] - (settleFrom[key] ?? rest[key])) * p
-        return out
     }
 
     // Plays Press, lifting from the side at this angle (the way from that side into it), after this long (ms)
@@ -399,7 +403,7 @@ Rectangle {
     property int liftRound: -1
     readonly property point liftShift: {
         if (liftParent === null || liftParent.liftRound !== liftRound || liftRound < 0)
-            return Qt.point(settleShift.x * (1 - settleAt), settleShift.y * (1 - settleAt))
+            return Qt.point(0, 0)
         const out = liftParent.edgeOut(liftAxis.x, liftAxis.y) + edgeOut(-liftAxis.x, -liftAxis.y)
         return Qt.point(liftParent.liftShift.x + liftAxis.x * out, liftParent.liftShift.y + liftAxis.y * out)
     }
@@ -554,6 +558,8 @@ Rectangle {
     property Item glowLayer: null
     // How big the workspace is drawn now (Workspace.qml zoom), for the glow never to reach too far on screen
     property real workspaceZoom: 1
+    // How much its label (its icon and name) shows: 0 at full size, 1 zoomed out (Workspace.qml fills it in)
+    property real labelAmount: 0
     // Its glow's colour: its group's (Workspace.qml gives it). White, the glow of a group with no colour, until then.
     property color glowColor: ComponentColors.whiteGlow
 
@@ -563,7 +569,17 @@ Rectangle {
     // (Hovered in the lens's large sphere, the lens draws its glow itself: LensItem.qml hoveredFrame.)
     property bool hoverAllowed: true
     property bool hoverBlocked: false
-    readonly property bool hovered: hoverDetector.hovered && hoverAllowed && !hoverBlocked && !maximized
+    // The pointer is on it, or in the space above it where its tab is (hoverBar)
+    readonly property bool pointerOver: hoverDetector.hovered || barHovered || pointed
+    // The same, as Workspace.qml looks it up: what can be used inside keeps the hovering to itself, and an app's window is
+    // in front of it
+    property bool pointed: false
+    // Whether this point, in its own coordinates, is on it, or in the space above it while its tab is there
+    function reaches(p) {
+        return p.x >= 0 && p.x <= width && p.y >= (barShown ? hoverBar.y : 0) && p.y <= height
+    }
+    onPointerOverChanged: if (!pointerOver) hoverBlocked = false
+    readonly property bool hovered: pointerOver && hoverAllowed && !hoverBlocked && !maximized
     // How hovered its glow is: 0 not at all, 1 fully. Eased like the prototype's (config.js LIGHT): waking over
     // 0.4 seconds, a soft start then a long gentle settle; settling back over 0.47 seconds, easing in, landing softly.
     property real hoverAmount: 0
@@ -601,16 +617,105 @@ Rectangle {
     // Only notices the pointer: clicks, drags and hovering still reach everything in it
     HoverHandler {
         id: hoverDetector
-        onHoveredChanged: if (!hovered) frame.hoverBlocked = false
+    }
+
+    // Hovered on the workspace, the tab it has when maximized shows above it, with only its title on it, and an X button
+    // at the right that deletes it. The tab can be dragged and clicked like the component itself (holdArea). They stay
+    // while it's dragged, and once it's let go, as long as the pointer is still on it.
+    // Its title, the way the workspace calls it (Workspace.qml fills it in)
+    property string shownTitle
+    readonly property bool barShown: (dragging || pointerOver && hoverAllowed) && !maximized && !fanned && !resizing
+    // True while the pointer is in the space above it where they are, so they stay as it goes to them
+    property bool barHovered: false
+    // How tall that space is, in screen pixels: the tab's height. Smaller than when maximized (MaximizedSize closeSpace).
+    readonly property real barSpace: 30
+    Loader {
+        id: hoverBar
+        // Behind the component, which covers the tab's bottom, and in front of the ones fanned behind it
+        z: -0.5
+        // Laid out in screen pixels, so it's the same size at both zoom levels
+        scale: 1 / frame.workspaceZoom
+        transformOrigin: Item.TopLeft
+        y: -frame.barSpace * scale
+        width: frame.width / scale
+        height: frame.height / scale + frame.barSpace
+        active: !frame.maximized && (frame.barShown || opacity > 0)
+        onActiveChanged: if (!active) frame.barHovered = false
+        opacity: frame.barShown ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+
+        sourceComponent: Item {
+            id: bar
+            readonly property bool hovered: space.hovered || tab.glass.pointerHovered || closeButton.pointerHovered
+                                             || maximizeButton.pointerHovered
+            onHoveredChanged: frame.barHovered = hovered
+            // How wide the glass tab is, in screen pixels; 0 when there's none
+            readonly property real tabWidth: tab.visible ? tab.glass.tabWidth * tab.scale : 0
+
+            // The whole space above it, so going from the tab to the buttons doesn't hide them
+            Item {
+                width: bar.width
+                height: frame.barSpace
+                HoverHandler { id: space }
+            }
+
+            ExpandedNavigationContainerItem {
+                id: tab
+                // Laid out as tall as when maximized and shrunk as one, so its glass, corners and spacing shrink with it
+                scale: frame.barSpace / topSpace
+                transformOrigin: Item.TopLeft
+                width: bar.width / scale
+                height: bar.height / scale
+                topSpace: MaximizedSize.closeSpace
+                highlightHovered: false
+                // How wide the title can be without reaching the buttons, 5 pixels clear of them. No tab without a title, or room for one.
+                readonly property real room: width - 2 * glass.tabPadding - (bar.width - maximizeButton.x + 5) / scale
+                visible: frame.shownTitle !== "" && room > 24
+                barColor: frame.tabColor
+
+                Text {
+                    // Never 0, as it is at first while this loads: cut short to nothing, it'd stay blank once there's room
+                    width: Math.min(implicitWidth, Math.max(1, tab.room))
+                    text: frame.shownTitle
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    // About 13 on screen, as it's shrunk with the tab
+                    font.pixelSize: 21
+                    font.bold: true
+                    color: "#1d1d1f"
+                }
+            }
+
+            GlassButton {
+                id: maximizeButton
+                orbSize: 25
+                anchors.right: closeButton.left
+                anchors.rightMargin: 6
+                onClicked: frame.maximizeClicked()
+
+                MaximizeIcon {}
+            }
+
+            GlassButton {
+                id: closeButton
+                orbSize: 25
+                anchors.right: parent.right
+                onClicked: frame.closeClicked()
+
+                CloseIcon {}
+            }
+        }
     }
 
     // Its glow: soft light on the surface round it, following its rounded corners, like the prototype's (surface/glow.js,
     // config.js SURFACE GLOW_RING), drawn by shaders/glow.frag. Written here, so it's its own and goes with it, but drawn
     // in the glow layer, where it follows it: moved, glided, resized or dragged. Faint while it rests.
     // Gone at once when it's maximized, and fading in again when it's back on the workspace, or when it's new.
+    // Fanned, it's drawn in the frame itself, behind it, so it's turned and moved with it, and shows on the cards under it.
     ShaderEffect {
         id: glow
-        parent: frame.glowLayer
+        parent: frame.fanned ? frame : frame.glowLayer
+        z: frame.fanned ? -1 : 0
         // How far it reaches out from its edge, in workspace pixels: 30, less for a small component and more for a big
         // one (by its shorter side against 420, from 0.35 to 1.5 times), and never more than 18 pixels on screen
         // The timelines make it reach farther or less far (LiftKeyframes.js glowBlur: 26 is as it is)
@@ -621,11 +726,11 @@ Rectangle {
         readonly property real spread: Math.max(0, frame.look.glowSpread)
         // Room round the component for all of it: it's gone 8 reaches out
         readonly property real room: glowReach * 8 + spread
-        x: frame.x - room
-        y: frame.y - room
+        x: (frame.fanned ? 0 : frame.x) - room
+        y: (frame.fanned ? 0 : frame.y) - room
         width: frame.width + room * 2
         height: frame.height + room * 2
-        visible: frame.glowLayer !== null && !frame.maximized && !frame.fanned
+        visible: frame.glowLayer !== null && !frame.maximized
         onVisibleChanged: if (visible) glowFadeIn.restart()
         Component.onCompleted: glowFadeIn.restart()
         property real fadeIn: 1
@@ -644,8 +749,9 @@ Rectangle {
         // How much it tips with the component: not while snapped (it stays a flat rectangle), easing between the two
         property real tilt: snapped ? 0 : 1
         Behavior on tilt { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        // Fanned, the frame it's in already swings, tips and shifts it
         transform: [
-            Rotation { origin.x: glow.room + frame.swingOrigin.x; origin.y: glow.room + frame.swingOrigin.y; angle: frame.swingShown },
+            Rotation { origin.x: glow.room + frame.swingOrigin.x; origin.y: glow.room + frame.swingOrigin.y; angle: frame.fanned ? 0 : frame.swingShown },
             Translate {
                 x: (frame.look.glowX * glow.offsetX - frame.look.glowY * glow.offsetY) * glow.offsetScale
                 y: (frame.look.glowX * glow.offsetY + frame.look.glowY * glow.offsetX) * glow.offsetScale
@@ -654,10 +760,10 @@ Rectangle {
                 origin.x: glow.width / 2
                 origin.y: glow.height / 2
                 axis { x: -frame.liftDirY; y: frame.liftDirX; z: 0 }
-                angle: frame.liftAngle * glow.tilt
+                angle: frame.fanned ? 0 : frame.liftAngle * glow.tilt
             },
             // Not grown with the lift: it stays the component's own size
-            Translate { x: frame.liftShift.x; y: frame.liftShift.y }
+            Translate { x: frame.fanned ? 0 : frame.liftShift.x; y: frame.fanned ? 0 : frame.liftShift.y }
         ]
 
         fragmentShader: "qrc:/shaders/glow.frag.qsb"
@@ -687,7 +793,7 @@ Rectangle {
     onDraggingChanged: {
         if (dragging) {
             forceActiveFocus()
-            swingPivot = grab.centroid.pressPosition
+            swingPivot = holdArea.inFrame(grab.centroid.pressPosition)
             swingLast = Qt.point(x, y)
             swingVx = 0
             swingVy = 0
@@ -696,9 +802,25 @@ Rectangle {
         }
     }
 
-    // Hold anywhere on the frame to drag it. Behind what's inside, so in a GridItem a press on a file drags the file.
+    // Hold anywhere on the frame, or on its glass tab (hoverBar), to drag it; only on the tab while what's inside is used
+    // (contentUsed). Behind what's inside, so in a GridItem a
+    // press on a file drags the file.
     Item {
+        id: holdArea
+        // As big as the frame and the space above it where the tab is: Qt only looks for presses inside an item
+        readonly property real above: -hoverBar.y
         anchors.fill: parent
+        anchors.topMargin: -above
+        // Where presses count: the frame, and the tab above it, but not the empty space beside the tab
+        containmentMask: QtObject {
+            function contains(point: point): bool {
+                const right = point.y >= holdArea.above ? (frame.contentUsed ? 0 : frame.width)
+                            : frame.barShown ? (hoverBar.item?.tabWidth ?? 0) * hoverBar.scale : 0
+                return point.x >= 0 && point.x < right && point.y >= 0 && point.y <= holdArea.height
+            }
+        }
+        // A point in it, in the frame's coordinates
+        function inFrame(p) { return Qt.point(p.x, p.y - above) }
 
         // It doesn't move it: SnapManager.qml does, following the pointer, snapping it to the others
         DragHandler {
@@ -714,8 +836,8 @@ Rectangle {
             acceptedButtons: Qt.LeftButton
             onActiveChanged: {
                 if (active) {
-                    const p = point.pressPosition
-                    const atCorner = (p.x < 10 || p.x > frame.width - 10) && (p.y < 10 || p.y > frame.height - 10)
+                    const p = holdArea.inFrame(point.pressPosition)
+                    const atCorner = (p.x < 10 || p.x > frame.width - 10) && (Math.abs(p.y) < 10 || p.y > frame.height - 10)
                     if (!atCorner)
                         frame.pointerPressed(p)
                 } else {
@@ -725,17 +847,17 @@ Rectangle {
         }
 
         // Taking the focus closes an empty "Start typing..." field (EmptySpacePromptItem).
-        // Held still for half a second: solo. That's not a click, so it doesn't maximize it.
+        // Held still for half a second: withGroup. That's not a click, so it doesn't maximize it.
         TapHandler {
             enabled: !frame.maximized
             longPressThreshold: 0.5
-            onLongPressed: frame.solo = true
-            // Let go without dragging: no longer solo. Checked a moment later, as a drag starting also
+            onLongPressed: frame.withGroup = true
+            // Let go without dragging: no longer withGroup. Checked a moment later, as a drag starting also
             // ends the press here, and then the drag is what ends it (Workspace.qml).
-            onPressedChanged: if (!pressed) Qt.callLater(() => { if (!frame.dragging) frame.solo = false })
-            onTapped: {
+            onPressedChanged: if (!pressed) Qt.callLater(() => { if (!frame.dragging) frame.withGroup = false })
+            onTapped: (eventPoint) => {
                 frame.forceActiveFocus()
-                frame.clicked()
+                frame.clicked(eventPoint.scenePosition)
             }
         }
     }
@@ -771,8 +893,9 @@ Rectangle {
                 // Turned off, so it gets no clicks, typing, hovering or scrolling: a web page can't be used.
                 // Items whose files can be dragged out, like GridItem, stay on so their files can be dragged.
                 // They turn off everything else in them themselves.
-                // When maximized, it's on and can be used.
-                enabled: frame.maximized || item !== null && "draggedOut" in item
+                // When maximized, or on the workspace at full size, it's on and can be used.
+                // Fanned, nothing in it can be used or dragged out.
+                enabled: frame.maximized || frame.usable || !frame.fanned && item !== null && "draggedOut" in item
                 // Items that show a file, like ImageItem, follow this component's file. It's a binding, not a
                 // one-time copy, because when a DropZoneItem is swapped for one (WorkspaceModel::replaceItem),
                 // the new item loads before the file arrives.
@@ -798,7 +921,9 @@ Rectangle {
                     if ("draggedOut" in item) item.draggedOut.connect(frame.fileDraggedOut)
                     if ("shaped" in item) item.shaped.connect(frame.reshapeWanted)
                     if ("screenAreaWanted" in item) item.screenAreaWanted.connect(frame.areaFor)
-                    if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized)
+                    if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized || frame.usable)
+                    if ("usable" in item) item.usable = Qt.binding(() => frame.usable)
+                    if ("away" in item) item.away = Qt.binding(() => frame.appsAway)
                     if ("leaving" in item) item.leaving = Qt.binding(() => frame.leaving)
                     if ("maximized" in item) item.maximized = Qt.binding(() => frame.maximized)
                     if ("shrink" in item) item.shrink = Qt.binding(() => frame.shrink)
@@ -825,7 +950,14 @@ Rectangle {
             Item {
                 id: rightClick
                 anchors.fill: parent
+                // Only notices the press (contentPressed)
+                PointHandler {
+                    enabled: frame.contentUsed
+                    acceptedButtons: Qt.LeftButton
+                    onActiveChanged: frame.contentPressed = active
+                }
                 TapHandler {
+                    enabled: !frame.fanned
                     acceptedButtons: Qt.RightButton
                     gesturePolicy: TapHandler.WithinBounds
                     onPressedChanged: if (pressed) {
@@ -836,6 +968,83 @@ Rectangle {
                                 if (found.around || found.image)
                                     frame.askAbout(found, scenePosition)
                             })
+                    }
+                }
+            }
+        }
+
+        // Zoomed out: its icon and name across the bottom, over what's inside, blurred and darkened there.
+        // In workspace pixels, as a share of the component's size, so it grows and shrinks with it.
+        Loader {
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: Math.min(frame.width * 0.23, frame.height * 0.36)
+            active: frame.labelAmount > 0 && !frame.maximized
+            opacity: frame.labelAmount
+
+            sourceComponent: Item {
+                id: label
+
+                // What's inside, under the label. Taken small, as it's blurred anyway.
+                ShaderEffectSource {
+                    id: behindLabel
+                    anchors.fill: parent
+                    visible: false
+                    sourceItem: inside
+                    sourceRect: Qt.rect(0, inside.height - label.height / frame.shrinkDown,
+                                        inside.width, label.height / frame.shrinkDown)
+                    textureSize: Qt.size(Math.max(1, Math.ceil(label.width / 2)), Math.max(1, Math.ceil(label.height / 2)))
+                }
+                MultiEffect {
+                    anchors.fill: parent
+                    source: behindLabel
+                    autoPaddingEnabled: false
+                    blurEnabled: true
+                    blurMax: 32
+                    blur: 1
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    color: "black"
+                    opacity: 0.75
+                }
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: label.height * 0.2
+
+                    Item {
+                        id: labelIcon
+                        width: label.height * 0.6
+                        height: width
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        // A web page's is its site's and an app window's is its app's, or the drawn one when there's none
+                        Image {
+                            id: ownIcon
+                            anchors.fill: parent
+                            source: frame.loadedItem?.ownIcon ?? ""
+                            fillMode: Image.PreserveAspectFit
+                            mipmap: true
+                        }
+                        ComponentIcon {
+                            anchors.fill: parent
+                            visible: ownIcon.status !== Image.Ready
+                            item: frame.item
+                            color: "white"
+                        }
+                    }
+                    Text {
+                        visible: text !== ""
+                        anchors.verticalCenter: parent.verticalCenter
+                        // Cut short when there's no room
+                        width: Math.min(implicitWidth, label.width * 0.9 - labelIcon.width - parent.spacing)
+                        text: frame.shownTitle
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        font.pixelSize: Math.max(1, label.height * 0.33)
+                        font.weight: Font.Medium
+                        color: "white"
                     }
                 }
             }
@@ -857,6 +1066,8 @@ Rectangle {
         Item {
             id: corner
             required property int index
+            // A fanned one's size is its fan's to give
+            enabled: !frame.fanned
             // 0 is top left, 1 top right, 2 bottom left, 3 bottom right
             readonly property bool atLeft: index % 2 === 0
             readonly property bool atTop: index < 2

@@ -22,6 +22,10 @@ Item {
     // (orbSize, read from this one, which isn't shown), and 10 pixels below it
     GlassButton { id: closeSizing; visible: false }
     readonly property real closeSpace: closeSizing.orbSize + 10
+    // The space the X button and the one that puts it back, to its left, take beside the tab: both, this far apart,
+    // and 10 pixels
+    readonly property real buttonGap: 8
+    readonly property real buttonsSpace: 2 * closeSizing.orbSize + buttonGap + 10
 
     // The size of a component of this shape (width divided by height) maximized on its own in a window this size:
     // the component only, not its tab above it

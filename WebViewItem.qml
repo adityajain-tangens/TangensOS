@@ -11,6 +11,8 @@ Item {
     property string text
     // The page's own title, for the component's title on the workspace (Workspace.qml componentTitle())
     readonly property string title: page.title
+    // The site's icon, for the component's label (ComponentFrame). Empty when it has none, or until it's loaded.
+    readonly property url ownIcon: page.icon
     // The page, for buttons kept outside it
     property alias page: page
     // How much it's shrunk where it's shown (ComponentFrame's shrink): 1 when shown at the size it's laid out at. Shown much
