@@ -54,7 +54,6 @@ qt_add_qml_module(appTangens
         GridItem.qml
         OverlayView.qml
         MaximizedViewItem.qml
-        MaximizedComponentsViewItem.qml
         ComponentSnapshotItem.qml
         WebProfile.qml
         MaximizedSize.qml

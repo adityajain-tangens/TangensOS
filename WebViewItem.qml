@@ -38,7 +38,6 @@ Item {
     onWidthChanged: sizeChanged()
     onHeightChanged: sizeChanged()
     function sizeChanged() {
-        console.log("[resize-log]", Date.now() % 100000, "size", width.toFixed(1), height.toFixed(1), "cover", cover.visible, cover.opacity.toFixed(2))
         if (pageSize.width <= 0 || pageSize.height <= 0) {
             pageSize = Qt.size(width, height)
             return
@@ -53,7 +52,6 @@ Item {
         id: pageSizeLater
         interval: 100
         onTriggered: {
-            console.log("[resize-log]", Date.now() % 100000, "still: taking picture")
             cover.width = page.width
             cover.height = page.height
             cover.scale = page.scale
@@ -73,7 +71,6 @@ Item {
         function onFrameSwapped() {
             if (--web.framesToCover > 0)
                 return
-            console.log("[resize-log]", Date.now() % 100000, "picture shown, page given", web.width.toFixed(1), web.height.toFixed(1))
             web.pageSize = Qt.size(web.width, web.height)
             uncoverAtLatest.restart()
         }
@@ -96,7 +93,6 @@ Item {
     }
     // Takes the picture away at once
     function uncover() {
-        if (cover.visible) console.log("[resize-log]", Date.now() % 100000, "picture removed at once")
         coverFade.stop()
         cover.visible = false
         framesToCover = 0
@@ -105,7 +101,6 @@ Item {
     }
     // ... or fading out, in a fifth of a second
     function fadeCover() {
-        console.log("[resize-log]", Date.now() % 100000, "fade starts", uncoverAtLatest.running ? "(page said done)" : "(half-second limit)")
         uncoverSoon.stop()
         uncoverAtLatest.stop()
         if (cover.visible && !coverFade.running)
@@ -245,7 +240,6 @@ Item {
         // "laid out" and its size (the script below). At the size it's been given, the picture over it can go soon after.
         onJavaScriptConsoleMessage: (level, message) => {
             const said = message.match(/^tangens-laid-out (\d+) (\d+)$/)
-            if (said) console.log("[resize-log]", Date.now() % 100000, "page says laid out", said[1], said[2], "wanted", web.pageSize.width, web.pageSize.height)
             if (said && cover.visible && Math.abs(said[1] - web.pageSize.width) <= 1
                     && Math.abs(said[2] - web.pageSize.height) <= 1)
                 uncoverSoon.restart()

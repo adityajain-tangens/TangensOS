@@ -10,8 +10,7 @@ import QtQuick.Effects
 // show() moves a component's frame itself in here, out of the workspace, and grows it from where it was.
 // The workspace behind flies in with the first one, as if the camera went to it (like the prototype): its place on the
 // workspace grows and slides exactly as it does here, so the two stay together and the others move out of the way.
-// The other components are shown small around them (MaximizedComponentsViewItem). Tapping one of those shows
-// it here too. They're laid out in rows of two, the last one in the middle when there's an odd number,
+// The other components are reached through the lens (LensItem.qml), which can show one here too. They're laid out in rows of two, the last one in the middle when there's an odd number,
 // placed like on the workspace: higher ones in higher rows, left ones on the left,
 // as big as fits in nearly the whole window (MaximizedSize.qml area()), each keeping its shape (two side by side: halves).
 // Their corners resize them, like on the workspace. Above each, at the right, a glass button
@@ -41,8 +40,6 @@ Item {
     // Where the placeholder for one carried out of the lens is drawn, in front of the veil over everything else (Main.qml).
     // It fills the window like this does, so a place here is the same place there.
     required property Item clearLayer
-    // A place near the window's edges where the pointer doesn't bring the edge thumbnails out: the lens
-    property rect quietArea
 
     // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
@@ -1385,23 +1382,6 @@ Item {
                 }
             }
         }
-    }
-
-    // The other components, small, around them. In front of them, as they can slide over their edges.
-    // Turned off for now: while it's on, the X buttons' orbs don't follow the mouse. Set `on` to true to bring it back.
-    MaximizedComponentsViewItem {
-        readonly property bool on: false
-        visible: on
-        enabled: on
-        anchors.fill: parent
-        z: 1
-        workspace: view.workspace
-        frames: view.frames
-        quietArea: view.quietArea
-        // Only once they're done growing, and gone as soon as they start shrinking back. Hidden by opacity,
-        // not visible, so it keeps following the pointer to tell when it's near the window's edges.
-        opacity: !glide.running && !view.shrinking ? 1 : 0
-        onTapped: (component, from) => view.show(component, from)
     }
 
     // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile.
