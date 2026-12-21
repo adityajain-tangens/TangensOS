@@ -13,8 +13,8 @@ WebEngineProfile {
     // Off the record is Qt's private browsing, which keeps everything only in memory. It's on unless turned off.
     offTheRecord: false
     // Qt's default user agent names QtWebEngine, which Google treats as a bot and answers with a captcha.
-    // Dropping that word leaves a plain Chrome user agent, still with the Chrome version Qt really runs.
-    Component.onCompleted: httpUserAgent = httpUserAgent.replace(/ QtWebEngine\/\S+/, "")
+    // It's replaced with Tangens' own name, as Google wants browsers to say who they are when signing in.
+    Component.onCompleted: httpUserAgent = httpUserAgent.replace(/ QtWebEngine\/\S+/, "") + " Tangens/1.0"
 
     // A page sent a notification: macOS shows it
     onPresentNotification: (notification) => WebNotifications.show(notification)
