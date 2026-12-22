@@ -493,7 +493,7 @@ Flickable {
     // while one of it is maximized
     readonly property var glowGroups: allGroups(frames().concat(Array.from(maximizedFrames)))
 
-    // What a component is called: the name typed for it, else what its item calls itself (a web page's title, an AI chat's first question, an
+    // What a component is called: the name typed for it, else what its item calls itself (a web page's title, an
     // app's name), else its file's name (the first, for a grid), else a web page's site until its title has loaded,
     // else the first line of its text (a note). Empty when it has none yet, like an empty drop zone.
     function componentTitle(frame) {
@@ -970,23 +970,53 @@ Flickable {
             EmptySpacePromptItem {
                 id: prompt
 
-                // Adds a component holding this item where the prompt is, and the prompt goes away
+                // Adds a component holding this item where the prompt is, and the prompt goes away. True if it was added.
                 function addHere(item, text) {
-                    if (workspace.components.addComponent(item, "", prompt.x, prompt.y, text))
-                        prompt.destroy()
+                    if (!workspace.components.addComponent(item, "", prompt.x, prompt.y, text))
+                        return false
+                    prompt.destroy()
+                    return true
+                }
+                // Notes hold rich text, so what was typed is escaped to stay exactly as it is
+                function escaped(text) {
+                    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")
                 }
 
-                // A note: a TextFieldItem starting with what was typed. It holds rich text,
-                // so the typed text is escaped to stay exactly as it is.
-                onAddNote: (text) => addHere("TextFieldItem", text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>"))
+                // A note: a TextFieldItem starting with what was typed
+                onAddNote: (text) => addHere("TextFieldItem", escaped(text))
                 // A web page, searching for what was typed, if anything
                 onSearchWeb: (text) => addHere("WebViewItem", text)
-                // A chat with the AI, asking what was typed, if anything
-                onAskAI: (text) => addHere("AIChatItem", text)
+                // A note with what was typed as a question, in bold, and the AI's answer under it once it comes
+                onAskAI: (text) => {
+                    const question = text.trim()
+                    if (question === "" || !addHere("TextFieldItem", "<b>" + escaped(question) + "</b>"))
+                        return
+                    // The newest component's frame is the last one
+                    const note = frameRepeater.itemAt(frameRepeater.count - 1) as ComponentFrame
+                    answerMaker.createObject(workspace, { noteId: note.componentId }).ask(question)
+                }
                 // A spot to drop an image, video or PDF onto
                 onAddDropZone: addHere("DropZoneItem", "")
                 // A picture of an open app's window, once one is chosen
                 onAddApp: addHere("AppSnapshotItem", "")
+            }
+        }
+
+        // Asks the AI one question, and adds its answer (or why there's none) to the end of the note with this id, unless
+        // that has been deleted meanwhile. One is made for each question, so several can be waiting at once, and goes away after.
+        Component {
+            id: answerMaker
+            AIClient {
+                id: client
+                required property string noteId
+                function addAnswer(text) {
+                    const note = workspace.allFrames().find(f => f.componentId === noteId)
+                    if (note)
+                        TextFormatter.addAnswer(note.loadedItem.editor.textDocument, text)
+                    client.destroy()
+                }
+                onReplyReady: (text) => addAnswer(text)
+                onFailed: (error) => addAnswer(error)
             }
         }
 

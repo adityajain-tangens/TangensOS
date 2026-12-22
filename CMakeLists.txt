@@ -40,7 +40,6 @@ qt_add_qml_module(appTangens
         Workspace.qml
         ComponentFrame.qml
         TextFieldItem.qml
-        AIChatItem.qml
         AskPopupItem.qml
         ImageItem.qml
         VideoItem.qml

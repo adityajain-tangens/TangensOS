@@ -190,22 +190,13 @@ void TextFormatter::flipCheckbox(QQuickTextDocument *document, int position)
     cursor.setBlockFormat(line);
 }
 
-void TextFormatter::addMessage(QQuickTextDocument *document, const QString &text, bool question)
+void TextFormatter::addAnswer(QQuickTextDocument *document, const QString &text)
 {
     QTextCursor cursor(document->textDocument());
     cursor.movePosition(QTextCursor::End);
-    QTextBlockFormat line;
-    line.setAlignment(question ? Qt::AlignRight : Qt::AlignLeft);
-    line.setBottomMargin(8);
-    QTextCharFormat words;
-    words.setFontWeight(question ? QFont::Bold : QFont::Normal);
-
     cursor.beginEditBlock();
-    // The first message goes on the empty first line, the others on a new one
-    if (cursor.position() == 0)
-        cursor.setBlockFormat(line);
-    else
-        cursor.insertBlock(line);
-    cursor.insertText(text, words);
+    // Plain, whatever the line before it is, like the question in bold
+    cursor.insertBlock(QTextBlockFormat(), QTextCharFormat());
+    cursor.insertText(text);
     cursor.endEditBlock();
 }

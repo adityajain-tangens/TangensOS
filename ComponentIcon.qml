@@ -16,7 +16,6 @@ Item {
         M 10 3 c -2.4 2.2 -2.4 11.8 0 14 M 10 3 c 2.4 2.2 2.4 11.8 0 14`
     readonly property string stickyNote: `M 4 4.5 a 0.5 0.5 0 0 1 0.5 -0.5 h 11 a 0.5 0.5 0 0 1 0.5 0.5 V 12 l -4 4 H 4.5
         a 0.5 0.5 0 0 1 -0.5 -0.5 z M 16 12 h -3.5 a 0.5 0.5 0 0 0 -0.5 0.5 V 16`
-    readonly property string star: "M 10 2.5 v 15 M 2.5 10 h 15 M 4.7 4.7 l 10.6 10.6 M 15.3 4.7 L 4.7 15.3"
     readonly property string picture: `M 5.5 4.5 h 9 a 2 2 0 0 1 2 2 v 7 a 2 2 0 0 1 -2 2 h -9 a 2 2 0 0 1 -2 -2 v -7
         a 2 2 0 0 1 2 -2 z M 4 13 l 3.5 -3.5 l 3 3 l 2 -2 l 3.5 3.5 M 11.8 8 a 1 1 0 1 0 2 0 a 1 1 0 1 0 -2 0`
     readonly property string page: "M 5.5 3.5 h 6 l 3 3 v 10 h -9 z M 11.5 3.5 v 3 h 3"
@@ -31,7 +30,6 @@ Item {
     readonly property var drawings: ({
         WebViewItem: globe,
         TextFieldItem: stickyNote,
-        AIChatItem: star,
         ImageItem: picture,
         GridItem: picture,
         VideoItem: camera,
