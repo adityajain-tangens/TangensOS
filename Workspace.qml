@@ -9,6 +9,7 @@ import QtQuick
 // the other around the pointer (see stepZoom()). Clicking a component at half size goes to full size the same way, and
 // clicking an empty spot at full size goes to half size; a right click there adds a component instead. At
 // full size, clicking a component shows it maximized, where what's in it can be used.
+// For now it stays at half size (onlyZoomedOut), where clicking a component shows it maximized right away.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
     id: workspace
@@ -56,8 +57,10 @@ Flickable {
     // How big everything is drawn: 1 is full size, 0.5 half size, as if seen from farther back.
     // It rests at one of these two, and glides between them (see fitRect()). Only showing a component maximized
     // (MaximizedViewItem) takes it elsewhere meanwhile.
-    property real zoom: 1
+    property real zoom: onlyZoomedOut ? zoomedOut : 1
     readonly property real zoomedOut: 0.5
+    // True to always stay at half size, without the full size level. False brings that level back.
+    readonly property bool onlyZoomedOut: true
     // While zooming: the spot that stays put on screen, in the workspace at full size and in the window
     property point zoomSpot
     property point zoomSpotInWindow
@@ -580,6 +583,8 @@ Flickable {
     // With a component (`frame`), all of it ends up in view, with its tab above it and 16 pixels around them, moved over
     // no more than that takes. One too big for the window shows its top left.
     function stepZoom(inward, inWindow, frame) {
+        if (onlyZoomedOut)
+            return
         // Where the view is, or is gliding to
         const now = fitGlide.running ? zoomGlide.to : zoom
         const level = inward ? 1 : zoomedOut
@@ -686,8 +691,8 @@ Flickable {
     // for the tab shown above them while they're hovered (ComponentFrame hoverBar)
     // The saved components arrive a moment after start (SaveManager reads them in the background), so do it again then
     function showFirstComponents() {
-        contentX = components.bounds.x - 16
-        contentY = components.bounds.y - 46
+        contentX = components.bounds.x * zoom - 16
+        contentY = components.bounds.y * zoom - 46
     }
     Component.onCompleted: showFirstComponents()
     Connections {
@@ -1200,7 +1205,7 @@ Flickable {
                     onClicked: (scenePosition) => {
                         if (frame.fanned)
                             workspace.bringToFront(frame)
-                        else if (workspace.zoom < 1)
+                        else if (workspace.zoom < 1 && !workspace.onlyZoomedOut)
                             workspace.stepZoom(true, workspace.mapFromItem(null, scenePosition.x, scenePosition.y), frame)
                         // Not while gliding to a zoom level: going back out would return to a zoom between the two
                         else if (!fitGlide.running)
