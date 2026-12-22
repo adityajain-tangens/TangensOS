@@ -8,9 +8,9 @@ import "LiftKeyframes.js" as LiftKeyframes
 // shown: hovering, clicks, typing and the scroll wheel never reach it, but it looks the same as when it can be used.
 // Clicking it, or its tab (hoverBar), sends clicked(), and MaximizedViewItem shows it maximized, where it can be used
 // (zoomed out, it zooms in first: Workspace.qml).
-// Everything in it (its margins, what's inside) is laid out at the size it has when maximized on its own, or on the
-// workspace 0.7 times that (previewLayout), whatever size it's shown at, and shrunk as one to fit (shrink). So it looks the
-// same at every zoom, just smaller, and zooming lays nothing out again: only how much it's shrunk changes.
+// Everything in it (its margins, what's inside) is laid out at the size it has when maximized on its own,
+// whatever size it's shown at, and shrunk as one to fit (shrink). So it looks the same everywhere, just smaller, and
+// maximizing it or zooming lays nothing out again: only how much it's shrunk changes.
 Rectangle {
     id: frame
 
@@ -128,13 +128,10 @@ Rectangle {
     // (MaximizedSize.qml). Before it's in a window, its own size. While its layout is held (heldLayout), that one.
     readonly property real layoutWidth: layoutHeld ? heldLayout.width : layoutFor(width, height).width
     readonly property real layoutHeight: layoutHeld ? heldLayout.height : layoutFor(width, height).height
-    // On the workspace, how big it's laid out against the size it has when maximized: smaller, so what's in it looks bigger
-    readonly property real previewLayout: 0.7
     // The size it's laid out at when it's shown at this size
     function layoutFor(shownWidth, shownHeight) {
         const w = Window.width > 0
-            ? Math.max(1, Math.round(MaximizedSize.single(Window.width, Window.height, shownWidth / Math.max(1, shownHeight)).width
-                                     * (maximized ? 1 : previewLayout)))
+            ? Math.max(1, Math.round(MaximizedSize.single(Window.width, Window.height, shownWidth / Math.max(1, shownHeight)).width))
             : Math.max(1, shownWidth)
         return Qt.size(w, Math.max(1, Math.round(w * shownHeight / Math.max(1, shownWidth))))
     }
