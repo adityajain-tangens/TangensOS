@@ -50,6 +50,7 @@ ApplicationWindow {
             // Gets no clicks, drags, pinches or wheel turns while a component is maximized
             enabled: maximizedView.frames.length === 0
             popupOpen: askPopup.visible
+            barTyping: searchBar.typing
             onComponentClicked: (frame) => maximizedView.show(frame)
             onAskAbout: (context, scenePosition) => askPopup.ask(context, scenePosition)
             // A web page that closed itself, like a sign-in page once it's done: its component is deleted. If it's the only
@@ -94,6 +95,29 @@ ApplicationWindow {
     Item {
         id: clearLayer
         anchors.fill: parent
+    }
+
+    // The bar at the bottom to ask the AI or add something, behind the lens so the large one covers it (SearchBarItem.qml).
+    // What's added goes in the middle of the workspace's view. With a component maximized, it's shown maximized too, after
+    // the ones shown: beside one, or under two.
+    SearchBarItem {
+        id: searchBar
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 32
+        actions: workspace.addActions
+        onPicked: (action, text) => {
+            // Nothing can be shown beside them while they're shrinking back or changing
+            if (maximizedView.shrinking || maximizedView.switching)
+                return
+            const last = maximizedView.frames[maximizedView.frames.length - 1]
+            const added = last ? workspace.addInRow(action, text, last.area.x, last.area.y) : workspace.addInView(action, text)
+            if (added === null)
+                return
+            if (last)
+                maximizedView.show(added, undefined, 1)
+            finish()
+        }
     }
 
     // The lens at the bottom left while components are maximized: clicked, back out to the workspace (LensItem.qml)

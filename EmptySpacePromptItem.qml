@@ -8,16 +8,10 @@ Column {
     id: prompt
 
     property alias textField: textField
-    // Sent when "Search on the web" is clicked, with what's been typed so far
-    signal searchWeb(string text)
-    // Sent when "Add a note" is clicked, with what's been typed so far
-    signal addNote(string text)
-    // Sent when "Add an image/video" is clicked
-    signal addDropZone()
-    // Sent when "Add an app" is clicked
-    signal addApp()
-    // Sent when "Ask AI" is clicked, with what's been typed so far
-    signal askAI(string text)
+    // The things to do, one for each button (Workspace.qml addActions)
+    required property var actions
+    // Sent when a button is clicked, with its action and what's been typed so far
+    signal picked(var action, string text)
 
     spacing: 8
 
@@ -32,24 +26,7 @@ Column {
 
     ButtonsMenuItem {
         visible: textField.activeFocus
-        buttons: [
-            { icon: "🔍", title: "Search on the web" },
-            { icon: "🖼️", title: "Add an image/video" },
-            { icon: "📝", title: "Add a note" },
-            { icon: "🧩", title: "Add an app" },
-            { icon: "✨", title: "Ask AI" }
-        ]
-        onClicked: (index) => {
-            if (index === 0)
-                prompt.searchWeb(textField.text)
-            else if (index === 1)
-                prompt.addDropZone()
-            else if (index === 2)
-                prompt.addNote(textField.text)
-            else if (index === 3)
-                prompt.addApp()
-            else if (index === 4)
-                prompt.askAI(textField.text)
-        }
+        buttons: prompt.actions
+        onClicked: (index) => prompt.picked(prompt.actions[index], textField.text)
     }
 }

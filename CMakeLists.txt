@@ -48,6 +48,7 @@ qt_add_qml_module(appTangens
         PermissionPrompt.qml
         ScreenSharePicker.qml
         EmptySpacePromptItem.qml
+        SearchBarItem.qml
         ButtonsMenuItem.qml
         DropZoneItem.qml
         GridItem.qml

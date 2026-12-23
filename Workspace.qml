@@ -58,6 +58,8 @@ Flickable {
     // True while apps' windows can't be in front of their components (AppSnapshotItem): something is moving, or a popup of
     // ours is open (popupOpen, Main.qml fills it in)
     property bool popupOpen: false
+    // True while the bar at the bottom is being typed in (SearchBarItem, Main.qml fills it in)
+    property bool barTyping: false
     property bool resizing: false
     readonly property bool appsAway: movingFrame !== null || moving || scrollKeeper.active || resizing || popupOpen
     // Not dragged by a press on what's in a component, like selecting text
@@ -788,13 +790,70 @@ Flickable {
         return componentLayer.children.filter(child => (child as ComponentFrame) !== null && !child.fanned)
     }
 
+    // What can be added from what's typed, on an empty spot (EmptySpacePromptItem) or in the bar (SearchBarItem): each
+    // one's button, the item the new component holds, and the text that item starts with, made from what was typed.
+    // With `asks`, what was typed is also asked to the AI, and its answer goes under it.
+    readonly property var addActions: [
+        // Searching for what was typed, or opening it if it's an address
+        { icon: "🔍", title: "Search on the web", item: "WebViewItem", start: (typed) => typed },
+        // A spot to drop an image, video or PDF onto
+        { icon: "🖼️", title: "Add an image/video", item: "DropZoneItem", start: () => "" },
+        { icon: "📝", title: "Add a note", item: "TextFieldItem", start: (typed) => escaped(typed) },
+        // A picture of an open app's window, once one is chosen
+        { icon: "🧩", title: "Add an app", item: "AppSnapshotItem", start: () => "" },
+        // A note with the question in bold
+        { icon: "✨", title: "Ask AI", item: "TextFieldItem", start: (typed) => "<b>" + escaped(typed.trim()) + "</b>", asks: true }
+    ]
+
+    // Notes hold rich text, so what was typed is escaped to stay exactly as it is
+    function escaped(text) {
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")
+    }
+
+    // Does one of addActions with what was typed, at this spot or the nearest free one to it. Returns the new component's
+    // frame, or null if nothing was added: the spot is on a component, or there's no question to ask.
+    function add(action, typed, x, y) {
+        const question = typed.trim()
+        if (action.asks && question === "" || !components.addComponent(action.item, "", x, y, action.start(typed)))
+            return null
+        const frame = newestFrame()
+        if (action.asks)
+            answerMaker.createObject(workspace, { noteId: frame.componentId }).ask(question)
+        return frame
+    }
+
+    // The same, but when this spot is on a component, in a row to the right of it. The maximized ones count too: their
+    // places on the workspace are kept for them.
+    function addInRow(action, typed, x, y) {
+        const placed = allFrames().filter(f => !f.fanned)
+        let under
+        while (under = placed.find(f => x >= f.area.x && x < f.area.x + f.area.width && y >= f.area.y && y < f.area.y + f.area.height)) {
+            x = under.area.x + under.area.width + components.componentGap
+            y = under.area.y
+        }
+        return add(action, typed, x, y)
+    }
+
+    // The same, in the middle of the view, and the view glides to it
+    function addInView(action, typed) {
+        const spot = componentLayer.mapFromItem(workspace, width / 2, height / 2)
+        const frame = addInRow(action, typed, Math.round(spot.x), Math.round(spot.y))
+        if (frame !== null)
+            fitRect(frame.area, fitGlide.running ? zoomGlide.to : zoom)
+        return frame
+    }
+
+    // The component added last: its frame is the last one. Its item is already loaded (ComponentFrame loadedItem).
+    function newestFrame() {
+        return frameRepeater.itemAt(frameRepeater.count - 1) as ComponentFrame
+    }
+
     // Adds a component holding this item next to `frame`, on its right, and returns the new one's frame.
     // If another component is already right there, it goes past the right edge of all of them instead.
-    // It's the newest, so its frame is the last one. Its item is already loaded (ComponentFrame loadedItem).
     function addBeside(frame, item) {
         if (!components.addComponent(item, "", frame.area.x + frame.area.width + 12, frame.area.y))
             components.addComponent(item, "", components.bounds.x + components.bounds.width + 12, frame.area.y)
-        return frameRepeater.itemAt(frameRepeater.count - 1) as ComponentFrame
+        return newestFrame()
     }
 
     // Deletes a component
@@ -924,7 +983,7 @@ Flickable {
         }
 
         // Clicking an empty spot steps out to half size, around the pointer. Right-clicking one adds a prompt there to
-        // start typing in; the next click only leaves that.
+        // start typing in; the next click only leaves that, or the bar at the bottom.
         MouseArea {
             id: clickArea
             x: workspace.areaX
@@ -937,7 +996,7 @@ Flickable {
                 if (componentLayer.childAt(spot.x, spot.y) !== null)
                     return
                 if (mouse.button === Qt.LeftButton) {
-                    if (promptLayer.children.some(prompt => prompt.textField?.activeFocus))
+                    if (workspace.barTyping || promptLayer.children.some(prompt => prompt.textField?.activeFocus))
                         clickArea.forceActiveFocus()
                     else
                         workspace.stepZoom(false, clickArea.mapToItem(workspace, mouse.x, mouse.y))
@@ -969,36 +1028,12 @@ Flickable {
             id: promptMaker
             EmptySpacePromptItem {
                 id: prompt
-
-                // Adds a component holding this item where the prompt is, and the prompt goes away. True if it was added.
-                function addHere(item, text) {
-                    if (!workspace.components.addComponent(item, "", prompt.x, prompt.y, text))
-                        return false
-                    prompt.destroy()
-                    return true
+                actions: workspace.addActions
+                // It's added where the prompt is, and the prompt goes away
+                onPicked: (action, typed) => {
+                    if (workspace.add(action, typed, prompt.x, prompt.y) !== null)
+                        prompt.destroy()
                 }
-                // Notes hold rich text, so what was typed is escaped to stay exactly as it is
-                function escaped(text) {
-                    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")
-                }
-
-                // A note: a TextFieldItem starting with what was typed
-                onAddNote: (text) => addHere("TextFieldItem", escaped(text))
-                // A web page, searching for what was typed, if anything
-                onSearchWeb: (text) => addHere("WebViewItem", text)
-                // A note with what was typed as a question, in bold, and the AI's answer under it once it comes
-                onAskAI: (text) => {
-                    const question = text.trim()
-                    if (question === "" || !addHere("TextFieldItem", "<b>" + escaped(question) + "</b>"))
-                        return
-                    // The newest component's frame is the last one
-                    const note = frameRepeater.itemAt(frameRepeater.count - 1) as ComponentFrame
-                    answerMaker.createObject(workspace, { noteId: note.componentId }).ask(question)
-                }
-                // A spot to drop an image, video or PDF onto
-                onAddDropZone: addHere("DropZoneItem", "")
-                // A picture of an open app's window, once one is chosen
-                onAddApp: addHere("AppSnapshotItem", "")
             }
         }
 

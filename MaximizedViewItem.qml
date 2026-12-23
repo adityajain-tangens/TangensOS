@@ -1384,7 +1384,8 @@ Item {
         }
     }
 
-    // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile.
+    // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile. While the bar
+    // at the bottom is being typed in, a click only leaves that, like on the workspace.
     // Behind everything else here.
     Item {
         z: -2
@@ -1395,6 +1396,10 @@ Item {
             id: outside
             anchors.fill: parent
             onClicked: (mouse) => {
+                if (view.workspace.barTyping) {
+                    outside.forceActiveFocus()
+                    return
+                }
                 // Clicks on them that they don't use themselves land here too, and so do clicks on their X buttons
                 const onFrame = view.frames.some(f => {
                     const p = f.mapFromItem(outside, mouse.x, mouse.y)
