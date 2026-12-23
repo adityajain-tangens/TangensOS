@@ -9,7 +9,6 @@ import QtQuick
 // the other around the pointer (see stepZoom()). Clicking a component at half size goes to full size the same way, and
 // clicking an empty spot at full size goes to half size; a right click there adds a component instead. At
 // full size, clicking a component shows it maximized, where what's in it can be used.
-// For now it stays at half size (onlyZoomedOut), where clicking a component shows it maximized right away.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
     id: workspace
@@ -59,8 +58,8 @@ Flickable {
     // (MaximizedViewItem) takes it elsewhere meanwhile.
     property real zoom: onlyZoomedOut ? zoomedOut : 1
     readonly property real zoomedOut: 0.5
-    // True to always stay at half size, without the full size level. False brings that level back.
-    readonly property bool onlyZoomedOut: true
+    // True to always stay at half size, without the full size level
+    readonly property bool onlyZoomedOut: false
     // While zooming: the spot that stays put on screen, in the workspace at full size and in the window
     property point zoomSpot
     property point zoomSpotInWindow
