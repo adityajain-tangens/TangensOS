@@ -85,6 +85,11 @@ Rectangle {
     property bool maximized: false
     // True from when it starts going back to the workspace, until it's there and no longer maximized
     property bool leaving: false
+    // While maximized: true to keep a real app's window behind Tangens, with its picture showing instead
+    // (AppSnapshotItem), as while it's scrolled (MaximizedViewItem hideWindows())
+    property bool windowHidden: false
+    // Fanned: true while it grows out of its fan or shrinks back into it, so it stays behind the one it's fanned behind
+    property bool betweenFan: false
 
     // True once it's been held still for a moment: the drag that follows moves its whole group, not just it.
     // Back to false when it's let go.
@@ -194,7 +199,7 @@ Rectangle {
     border.width: 0
     // In front of the others while it, or something in it, is dragged, or while it's held still to be dragged
     // with its group (withGroup). Hovered, it's in front too, so its tab isn't hidden behind the one above it; so is its open fan.
-    z: fanned ? fanZ : dragging || withGroup || (content.item?.dragging ?? false) ? 1 : barShown || fanOpen ? 0.5 : 0
+    z: fanned && (!maximized || betweenFan) ? fanZ : dragging || withGroup || (content.item?.dragging ?? false) ? 1 : barShown || fanOpen ? 0.5 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
@@ -908,6 +913,7 @@ Rectangle {
                     if ("screenAreaWanted" in item) item.screenAreaWanted.connect(frame.areaFor)
                     if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized)
                     if ("leaving" in item) item.leaving = Qt.binding(() => frame.leaving)
+                    if ("windowHidden" in item) item.windowHidden = Qt.binding(() => frame.windowHidden)
                     if ("maximized" in item) item.maximized = Qt.binding(() => frame.maximized)
                     if ("shrink" in item) item.shrink = Qt.binding(() => frame.shrink)
                     if ("contentShown" in item) item.contentShown.connect(tabColorLater.restart)
@@ -935,7 +941,7 @@ Rectangle {
                 id: rightClick
                 anchors.fill: parent
                 TapHandler {
-                    enabled: !frame.fanned && frame.item !== "WebViewItem"
+                    enabled: (!frame.fanned || frame.maximized) && frame.item !== "WebViewItem"
                     acceptedButtons: Qt.RightButton
                     gesturePolicy: TapHandler.WithinBounds
                     onPressedChanged: if (pressed) {
@@ -1055,8 +1061,9 @@ Rectangle {
         Item {
             id: corner
             required property int index
-            // A fanned one's size is its fan's to give
-            enabled: !frame.fanned
+            // A fanned one's size is its fan's to give; one maximized in columns, its column's (MaximizedViewItem strip,
+            // which holds its layout)
+            enabled: !frame.fanned && !(frame.maximized && frame.layoutHeld)
             // 0 is top left, 1 top right, 2 bottom left, 3 bottom right
             readonly property bool atLeft: index % 2 === 0
             readonly property bool atTop: index < 2

@@ -270,8 +270,7 @@ Flickable {
         return { width: width, height: width / aspect }
     }
 
-    function fanPlace(frame) {
-        const host = frame.parent as ComponentFrame
+    function fanPlace(frame, host = frame.parent as ComponentFrame) {
         const all = host !== null ? fannedBehind(host) : []
         // None, for a moment, as it's swapped with the one it's behind
         if (all.length === 0)
@@ -376,8 +375,9 @@ Flickable {
                 frame.width = Qt.binding(() => workspace.fanPlace(frame).width)
                 frame.height = Qt.binding(() => workspace.fanPlace(frame).height)
                 frame.rotation = Qt.binding(() => workspace.fanPlace(frame).angle)
-                frame.fanZ = Qt.binding(() => workspace.fanPlace(frame).z)
-                frame.visible = Qt.binding(() => !host.maximized)
+                frame.fanZ = Qt.binding(() => workspace.fanPlace(frame, host).z)
+                // Maximized with it, it's shown there (MaximizedViewItem)
+                frame.visible = Qt.binding(() => frame.maximized || !host.maximized)
                 frame.glowColor = Qt.binding(() => host.glowColor)
             } else {
                 followArea(frame)
@@ -386,6 +386,15 @@ Flickable {
             }
             frame.jumping = false
         }
+    }
+
+    // Where a component is drawn on the workspace, at full size, and how it's turned: its place, or its place in its fan
+    function homeOf(frame) {
+        const host = frame.fanned ? allFrames().find(f => f.componentId === frame.stackedOn) ?? null : null
+        if (host === null)
+            return { area: frame.area, angle: 0 }
+        const place = fanPlace(frame, host)
+        return { area: Qt.rect(host.area.x + place.x, host.area.y + place.y, place.width, place.height), angle: place.angle }
     }
 
     // How far each file in a component has played or is scrolled, by its URL, like a GridItem keeps them
@@ -807,6 +816,13 @@ Flickable {
         for (let i = 0; i < frameRepeater.count; i++) {
             if (frameRepeater.itemAt(i) !== frame)
                 continue
+            // Maximized with the ones fanned behind it: the first of them takes its place, so they stay a fan
+            const next = frame.maximized ? fannedBehind(frame)[0] : undefined
+            if (next !== undefined) {
+                const old = Qt.rect(frame.area.x, frame.area.y, frame.area.width, frame.area.height)
+                components.bringToFront(next.index)
+                makeRoom(next, old)
+            }
             Qt.callLater(workspace.syncGroupNames)
             components.removeComponent(i)
             return
@@ -818,6 +834,15 @@ Flickable {
         frame.parent = componentLayer
         followArea(frame)
         frame.maximized = false
+        frame.betweenFan = false
+        frame.opacity = 1
+        // Into its fan again; or out of one it was in, if it took the place of the one it was behind meanwhile
+        if (frame.fanned) {
+            arrangeFans()
+        } else {
+            frame.visible = true
+            frame.rotation = 0
+        }
     }
 
     // Everything in the workspace, drawn at the zoom. Inside it, positions are at full size.

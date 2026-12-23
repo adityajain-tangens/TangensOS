@@ -85,7 +85,7 @@ ApplicationWindow {
             workspace: workspace
             clearLayer: clearLayer
             // The edge thumbnails stay hidden while the pointer is on the lens
-            quietArea: lens.area
+            quietArea: lens.lensOn ? lens.area : Qt.rect(0, 0, 0, 0)
             // Gets no clicks, drags, pinches or wheel turns while the pointer is on the lens, or holds it: those are the lens's
             enabled: !lens.pointed && !lens.held
         }

@@ -33,6 +33,19 @@ Item {
     // ComponentFrame fills it in.
     property bool leaving: false
     onLeavingChanged: if (leaving) snapshot.Window.window.raise()
+    // True to keep the app's window behind Tangens, its picture showing instead, as while the maximized view is scrolled.
+    // Once false again, the window is put back over the item, wherever it is by then. ComponentFrame fills it in.
+    property bool windowHidden: false
+    onWindowHiddenChanged: {
+        if (!windowHidden || !maximized || leaving || pid === 0)
+            return
+        apps.cover(snapshot.Window.window)
+        // Its picture as it is now. Behind Tangens, it can still be taken.
+        keepShape = true
+        apps.capture(pid, windowId)
+    }
+    // True while the picture is one taken as the window was hidden: the component doesn't take its shape
+    property bool keepShape: false
     // Shrunk back: a new picture, showing the app as it was left, and the component takes its shape
     onMaximizedChanged: if (!maximized) takePicture()
 
@@ -51,7 +64,10 @@ Item {
     Timer {
         id: pictureLater
         interval: 500
-        onTriggered: apps.capture(snapshot.pid, snapshot.windowId)
+        onTriggered: {
+            snapshot.keepShape = false
+            apps.capture(snapshot.pid, snapshot.windowId)
+        }
     }
 
     // The chosen window, saved with the workspace, like {"pid":812,"id":4521,"app":"Safari"}. "" before
@@ -87,7 +103,9 @@ Item {
         }
         onFailed: (error) => {
             if (!snapshot.restoring) {
-                message.text = error
+                // One taken as the window was hidden: the picture there stays
+                if (!snapshot.keepShape)
+                    message.text = error
                 return
             }
             // The saved window is gone: choose an app again
@@ -181,7 +199,7 @@ Item {
         // Not for a difference too small to see, like from rounding
         onStatusChanged: {
             const aspect = implicitWidth / implicitHeight
-            if (status === Image.Ready && Math.abs(aspect * snapshot.height / snapshot.width - 1) > 0.01)
+            if (status === Image.Ready && !snapshot.keepShape && Math.abs(aspect * snapshot.height / snapshot.width - 1) > 0.01)
                 snapshot.shaped(aspect)
         }
     }
@@ -201,7 +219,7 @@ Item {
         id: follow
         interval: 100
         repeat: true
-        running: snapshot.maximized && !snapshot.leaving && snapshot.pid !== 0
+        running: snapshot.maximized && !snapshot.leaving && !snapshot.windowHidden && snapshot.pid !== 0
         // Where it was at the last check, in screen points
         property rect last
         // True once the window is over it there

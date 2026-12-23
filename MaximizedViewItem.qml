@@ -47,6 +47,68 @@ Item {
     // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
 
+    // True to maximize the ones fanned behind a component with it. False: just it.
+    readonly property bool maximizeFan: true
+    // True while they're shown in columns, side by side, scrolled sideways: more than two of them. (Two are halves, as
+    // always, which is the same two columns.) The first has a column of its own, the others share theirs two by two, one
+    // above the other.
+    readonly property bool strip: maximizeFan && frames.length > 2
+    readonly property int stripColumns: 1 + Math.ceil((frames.length - 1) / 2)
+    readonly property real stripGap: 24
+    // The space kept on each side, for the next and previous columns to peek in, when there are more than two
+    readonly property real stripInset: stripColumns > 2 ? 80 : MaximizedSize.sideMargin
+    // Two columns fill the window, less that
+    readonly property real columnWidth: Math.max(1, Math.round((width - 2 * stripInset - stripGap) / 2))
+    readonly property real stripWidth: 2 * MaximizedSize.sideMargin + stripColumns * (columnWidth + stripGap) - stripGap
+    // Where the one at this place in frames goes in the columns, its tab included, before scrolling
+    function stripCard(i) {
+        const place = MaximizedSize.area(width, height)
+        const column = Math.ceil(i / 2), half = Math.round((place.height - stripGap) / 2)
+        return Qt.rect(place.x + column * (columnWidth + stripGap), i > 0 && i % 2 === 0 ? place.y + half + stripGap : place.y,
+                       columnWidth, i === 0 ? place.height : half)
+    }
+    // How much of its column is scrolled past the left of the window (below 0) or the right (above 0), -1..1
+    function stripOut(i) {
+        const x = stripCard(i).x - scroller.contentX
+        return Math.max(-1, Math.min(0, x / columnWidth)) + Math.min(1, Math.max(0, (x + columnWidth - width) / columnWidth))
+    }
+    // The size of the component itself there, at full size
+    function stripSize(i) {
+        const card = stripCard(i)
+        return Qt.size(card.width, Math.max(1, card.height - (i < frames.length && twoTabRows(frames[i], card.width) ? 2 : 1) * closeSpace))
+    }
+    // ... and where it's drawn, scrolled: smaller the more of it is out of the window, staying level, and next to the
+    // column beside it
+    function stripSlot(i) {
+        const card = stripCard(i), size = stripSize(i), out = stripOut(i)
+        const scale = 1 - 0.18 * Math.abs(out)
+        const x = card.x - scroller.contentX + (out < 0 ? card.width * (1 - scale) : 0)
+        const y = card.y + card.height * (1 - scale) / 2 + (card.height - size.height) * scale
+        return Qt.rect(Math.round(x), Math.round(y), Math.round(size.width * scale), Math.round(size.height * scale))
+    }
+    // ... and how much it's seen: fainter the more of it is out
+    function fadeOf(i) {
+        return strip ? 1 - 0.4 * Math.abs(stripOut(i)) : 1
+    }
+    // How much smaller than full size it's drawn there, for its tab and buttons to be too. In columns, it's laid out at
+    // its full size there (heldLayout), so what's in it is shrunk as one.
+    function scaleOf(frame) {
+        return strip && frame.layoutHeld ? frame.width / frame.heldLayout.width : 1
+    }
+    // Lays each out for its column
+    function holdStripLayout() {
+        frames.forEach((frame, i) => frame.heldLayout = Qt.binding(() => view.strip ? view.stripSize(i) : Qt.size(0, 0)))
+    }
+
+    // Real apps' windows (AppSnapshotItem) can't move along smoothly, so they're hidden while the columns are scrolled, or
+    // the shown ones slide to other places, and come back once that stops. Not those of columns all the way out of the
+    // window: macOS would keep a strip of them on screen.
+    readonly property bool moving: scroller.moving || sliding && glide.running
+    onMovingChanged: hideWindows()
+    function hideWindows() {
+        frames.forEach((frame, i) => frame.windowHidden = moving || strip && Math.abs(stripOut(i)) === 1)
+    }
+
     // The space left above each one for its tab, with its X button (MaximizedSize.qml)
     readonly property real closeSpace: MaximizedSize.closeSpace
 
@@ -153,10 +215,12 @@ Item {
     }
     // The space above this one for its tab, with the second row when it has one
     function tabSpace(frame) {
-        return twoTabRows(frame, frame.width) ? 2 * closeSpace : closeSpace
+        return twoTabRows(frame, frame.width / scaleOf(frame)) ? 2 * closeSpace : closeSpace
     }
     // Where the shown one at this place in frames goes: its slot, less room at the top for a second row on its tab
     function frameSlot(i) {
+        if (strip)
+            return i < frames.length ? stripSlot(i) : Qt.rect(0, 0, 0, 0)
         const slot = layout[slotOf(i)], frame = frames[i]
         if (!frame || !twoTabRows(frame, slot.width))
             return slot
@@ -173,7 +237,11 @@ Item {
             frame.y = Qt.binding(() => view.frameSlot(i).y)
             frame.width = Qt.binding(() => view.frameSlot(i).width)
             frame.height = Qt.binding(() => view.frameSlot(i).height)
+            frame.opacity = Qt.binding(() => view.fadeOf(i))
         })
+        if (strip)
+            holdStripLayout()
+        hideWindows()
     }
     // The lens (LensItem.qml) says one is carried (`frame`), the pointer at `point` in this view; or that none is, or
     // it's over the lens (null): room is made, moved over or taken away to match
@@ -212,7 +280,8 @@ Item {
         // heldLayout)
         const slots = frameSlots()
         glideTo(slots, true)
-        frames.forEach((frame, i) => frame.heldLayout = frame.layoutFor(slots[i].width, slots[i].height))
+        if (!strip)
+            frames.forEach((frame, i) => frame.heldLayout = frame.layoutFor(slots[i].width, slots[i].height))
     }
 
     // Swapping two side by side, like the prototype's (renderer.js dragSides()): one is carried by the row above it (its
@@ -352,15 +421,28 @@ Item {
     function show(component, from, side) {
         if (shrinking || switching || carrying)
             return
+        // The ones fanned behind it come with it, each from where it's drawn in the fan
+        if (maximizeFan && frames.length === 0) {
+            const fan = workspace.fannedBehind(component)
+            if (fan.length > 0) {
+                showFan(component, fan)
+                return
+            }
+        }
+        // Beside others in columns: last, the others sliding over to make room, scrolled to it
+        if (maximizeFan && frames.length > 1) {
+            const at = from ?? workspace.areaIn(component, view)
+            slideAfter(() => {
+                lift(component, at)
+                aspects = Array.from(aspects).concat([component.aspect])
+                frames = Array.from(frames).concat([component])
+                scroller.contentX = Math.max(0, stripWidth - width)
+            })
+            return
+        }
         roomSide = -1
         splitShare = 0.5
-        from = from ?? workspace.areaIn(component, view)
-        component.maximized = true
-        component.parent = view
-        component.x = from.x
-        component.y = from.y
-        component.width = from.width
-        component.height = from.height
+        lift(component, from ?? workspace.areaIn(component, view))
         // Placed on the side given; or like on the workspace: the higher ones in the higher rows, and in each row, left
         // to right
         let ordered = []
@@ -378,13 +460,48 @@ Item {
         aspects = ordered.map(f => known.get(f) ?? f.aspect)
         frames = ordered
         // The first one: the workspace flies in with it, its place there ending up exactly where it's shown here
-        if (frames.length === 1) {
-            viewZoom = workspace.zoom
-            viewScroll = Qt.point(workspace.contentX, workspace.contentY)
-            const to = layout[0]
-            workspace.fitRect(component.area, to.width / component.area.width,
-                              Qt.point(to.x + to.width / 2, to.y + to.height / 2))
-        }
+        if (frames.length === 1)
+            flyIn(component, layout[0])
+        glideTo(frameSlots())
+    }
+    // Takes a component off the workspace into this view, at this place here
+    function lift(component, at) {
+        component.maximized = true
+        component.parent = view
+        component.x = at.x
+        component.y = at.y
+        component.width = at.width
+        component.height = at.height
+    }
+    // The workspace flies in with the first one, its place there ending up at `to` here
+    function flyIn(component, to) {
+        viewZoom = workspace.zoom
+        viewScroll = Qt.point(workspace.contentX, workspace.contentY)
+        workspace.fitRect(component.area, to.width / component.area.width,
+                          Qt.point(to.x + to.width / 2, to.y + to.height / 2))
+    }
+    // Shows this component and the ones fanned behind it, in the order they're in the fan
+    function showFan(host, fan) {
+        roomSide = -1
+        splitShare = 0.5
+        scroller.contentX = 0
+        // Where each is drawn now: all of them before any is moved, as the fanned ones move with the one in front
+        const places = fan.map(f => {
+            const middle = f.mapToItem(view, f.width / 2, f.height / 2)
+            const w = f.width * workspace.zoom, h = f.height * workspace.zoom
+            return Qt.rect(middle.x - w / 2, middle.y - h / 2, w, h)
+        })
+        lift(host, workspace.areaIn(host, view))
+        fan.forEach((f, i) => {
+            f.betweenFan = true
+            lift(f, places[i])
+            // It straightens on the way
+            f.rotation = 0
+        })
+        const all = [host].concat(fan)
+        aspects = all.map(f => f.area.width / Math.max(1, f.area.height))
+        frames = all
+        flyIn(host, frameSlot(0))
         glideTo(frameSlots())
     }
 
@@ -392,6 +509,12 @@ Item {
     // shape of what's inside it (AppSnapshotItem, its picture's); its margins are shrunk with it, so that's
     // close enough to the whole component's.
     function reshape(frame, aspect) {
+        // In columns, the column gives it its shape: only its place on the workspace takes it
+        if (strip) {
+            if (!frame.fanned)
+                workspace.reshape(frame, aspect)
+            return
+        }
         const changed = Array.from(aspects)
         changed[frames.indexOf(frame)] = aspect
         aspects = changed
@@ -406,11 +529,22 @@ Item {
         if (i < 0 || frames.length < 2 || shrinking || switching)
             return false
         frame.leaving = true
-        frames = Array.from(frames).filter(f => f !== frame)
-        const left = Array.from(aspects)
-        left.splice(i, 1)
-        aspects = left
-        resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
+        const change = () => {
+            frames = Array.from(frames).filter(f => f !== frame)
+            const left = Array.from(aspects)
+            left.splice(i, 1)
+            aspects = left
+            resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
+        }
+        if (strip) {
+            slideAfter(() => {
+                change()
+                // Not scrolled past the end of the columns left
+                scroller.contentX = strip ? Math.max(0, Math.min(scroller.contentX, stripWidth - width)) : 0
+            })
+            return true
+        }
+        change()
         glideTo(frameSlots(), true)
         return true
     }
@@ -421,16 +555,30 @@ Item {
         roomSide = -1
         shrinking = true
         arrived = false
-        for (const frame of frames)
+        scroller.cancelFlick()
+        for (const frame of frames) {
             frame.leaving = true
+            frame.betweenFan = frame.fanned
+        }
+        // (A fanned one's shape isn't changed: it'd push the others on the workspace out of its way)
         for (const frame of resizedFrames)
-            workspace.reshape(frame, frame.aspect)
+            if (!frame.fanned)
+                workspace.reshape(frame, frame.aspect)
         // The workspace flies back out to its view from before, and each one shrinks to where it's drawn there
         const zoom = viewZoom, scroll = viewScroll
         const drawn = (r) => Qt.rect(r.x * zoom - scroll.x, r.y * zoom - scroll.y, r.width * zoom, r.height * zoom)
-        const first = drawn(frames[0].area)
-        workspace.fitRect(frames[0].area, zoom, Qt.point(first.x + first.width / 2, first.y + first.height / 2))
-        glideTo(frames.map(f => drawn(f.area)))
+        const front = Array.from(frames).find(f => !f.fanned) ?? frames[0]
+        const first = drawn(front.area)
+        workspace.fitRect(front.area, zoom, Qt.point(first.x + first.width / 2, first.y + first.height / 2))
+        // Each to where it's drawn there: a fanned one, into its fan again
+        const homes = frames.map(f => workspace.homeOf(f))
+        glideTo(homes.map(home => drawn(home.area)))
+        frames.forEach((frame, i) => {
+            frame.rotation = homes[i].angle
+            // Laid out once, for there, and only stretched on the way
+            if (strip)
+                frame.heldLayout = frame.layoutFor(homes[i].area.width, homes[i].area.height)
+        })
     }
 
     // Goes over to this component (from the lens, LensItem.qml), instead of the ones shown, like the prototype's
@@ -540,6 +688,8 @@ Item {
     // prototype's (config.js STAGE MOVE, EASE), 0.42 seconds, quick then a long soft landing; their tabs stay on them.
     property list<rect> glideStarts
     property list<rect> glideEnds
+    // How much each is seen at the start
+    property list<real> glideFades
     property real glided: 0
     property bool sliding: false
     function glideTo(rects, slide) {
@@ -557,6 +707,9 @@ Item {
         }
         glideStarts = frames.map(f => Qt.rect(f.x, f.y, f.width, f.height))
         glideEnds = rects
+        glideFades = frames.map(f => f.opacity)
+        if (strip && !shrinking)
+            holdStripLayout()
         // Growing (not shrinking back): how many screen pixels each workspace pixel of each one will take once it's
         // there, for a picture's corners to ease over to the maximized ones as it nears that size (ComponentFrame radius)
         if (!shrinking)
@@ -574,6 +727,7 @@ Item {
             frame.y = from.y + (to.y - from.y) * glided
             frame.width = from.width + (to.width - from.width) * glided
             frame.height = from.height + (to.height - from.height) * glided
+            frame.opacity = glideFades[i] + ((shrinking ? 1 : fadeOf(i)) - glideFades[i]) * glided
         })
     }
 
@@ -593,8 +747,12 @@ Item {
             if (view.carrying)
                 return
             // Laid out for where they are now, as always
-            for (const frame of view.frames)
-                frame.heldLayout = Qt.size(0, 0)
+            for (const frame of view.frames) {
+                // (In columns, it stays held)
+                if (!view.strip || view.shrinking)
+                    frame.heldLayout = Qt.size(0, 0)
+                frame.betweenFan = false
+            }
             view.sliding = false
             if (view.shrinking) {
                 // Back in their places: the workspace has them again
@@ -959,7 +1117,7 @@ Item {
     Item {
         id: splitHandle
         z: 2
-        visible: view.frames.length === 2 && view.arrived && !view.carrying && !view.switching && !view.shrinking
+        visible: view.frames.length === 2 && !view.strip && view.arrived && !view.carrying && !view.switching && !view.shrinking
         // The gap, and 8 pixels into each side
         readonly property rect place: MaximizedSize.area(view.width, view.height)
         width: MaximizedSize.splitGap + 2 * 8
@@ -1028,22 +1186,28 @@ Item {
             required property ComponentFrame modelData
             z: modelData === view.frontFrame ? 2 : -1
             x: modelData.x
-            y: modelData.y - view.tabSpace(modelData)
-            width: modelData.width
-            height: modelData.height + view.tabSpace(modelData)
+            y: modelData.y - view.tabSpace(modelData) * shrunk
+            // Shrunk with it in the columns (scaleOf())
+            readonly property real shrunk: view.scaleOf(modelData)
+            scale: shrunk
+            transformOrigin: Item.TopLeft
+            width: modelData.width / shrunk
+            height: modelData.height / shrunk + view.tabSpace(modelData)
             topSpace: view.closeSpace
-            wrapped: view.twoTabRows(modelData, modelData.width)
+            wrapped: view.twoTabRows(modelData, width)
             barColor: modelData.tabColor
             // How wide it needs to be for one row, so its slot leaves room for a second one when it's narrower
             Binding {
                 target: navigation.modelData
                 property: "oneRowTabWidth"
                 value: navigation.oneRowWidth
+                // The tabs are made anew when which are shown changes: an old one going mustn't undo what the new one set
+                restoreMode: Binding.RestoreNone
             }
             // Hidden while they grow or shrink back; it stays on it while it slides (view.sliding). Only by opacity, never
             // `visible`: hidden, its items would all count as hidden, and it'd lose how wide one row needs to be
             // (oneRowWidth). Turned off meanwhile, so it takes no hovering or clicks.
-            opacity: (!glide.running || view.sliding) && !view.shrinking ? 1 : 0
+            opacity: (!glide.running || view.sliding) && !view.shrinking ? modelData.opacity : 0
             Behavior on opacity { NumberAnimation { duration: 150 } }
             enabled: opacity > 0
 
@@ -1319,10 +1483,12 @@ Item {
             // The button that puts it back on the workspace, and the X button, which deletes it: above its top right corner, 10 pixels clear
             // of it. Shown once they've grown, and on it while it slides.
             Row {
+                scale: view.scaleOf(watcher.modelData)
+                transformOrigin: Item.TopRight
                 x: watcher.modelData.x + watcher.modelData.width - width
-                y: watcher.modelData.y - view.tabSpace(watcher.modelData)
+                y: watcher.modelData.y - view.tabSpace(watcher.modelData) * scale
                 spacing: MaximizedSize.buttonGap
-                opacity: (!glide.running || view.sliding) && !view.shrinking ? 1 : 0
+                opacity: (!glide.running || view.sliding) && !view.shrinking ? watcher.modelData.opacity : 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
                 visible: opacity > 0
 
@@ -1347,7 +1513,7 @@ Item {
                 }
                 // Put exactly there, like after a resize by its corner
                 function onAreaWanted(area) {
-                    if (view.shrinking)
+                    if (view.shrinking || view.strip)
                         return
                     glide.stop()
                     const frame = watcher.modelData
@@ -1406,24 +1572,51 @@ Item {
 
     // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile.
     // Behind everything else here.
-    Item {
+    // In columns, it's also what scrolls them: dragged, or with two fingers on the trackpad. They aren't in it, they
+    // follow its contentX (stripSlot()).
+    Flickable {
+        id: scroller
         z: -2
         anchors.fill: parent
         visible: view.frames.length > 0
+        contentWidth: view.strip ? view.stripWidth : width
+        contentHeight: height
+        flickableDirection: Flickable.HorizontalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: view.strip && view.arrived && !view.shrinking && !glide.running
 
         MouseArea {
             id: outside
-            anchors.fill: parent
+            width: scroller.contentWidth
+            height: scroller.height
+            // Where it was pressed, in the window
+            property point pressedAt
+            onPressed: (mouse) => pressedAt = mapToItem(null, mouse.x, mouse.y)
             onClicked: (mouse) => {
+                // A drag that had nowhere to scroll isn't a click
+                const at = mapToItem(null, mouse.x, mouse.y)
+                if (Math.hypot(at.x - pressedAt.x, at.y - pressedAt.y) > 10)
+                    return
                 // Clicks on them that they don't use themselves land here too, and so do clicks on their X buttons
                 const onFrame = view.frames.some(f => {
                     const p = f.mapFromItem(outside, mouse.x, mouse.y)
-                    return p.x >= 0 && p.x <= f.width && p.y >= -view.tabSpace(f) && p.y <= f.height
+                    return p.x >= 0 && p.x <= f.width && p.y >= -view.tabSpace(f) * view.scaleOf(f) && p.y <= f.height
                 })
                 if (!onFrame)
                     view.hide()
             }
-            onWheel: (wheel) => {}
+            // In columns, left to the scrolling
+            onWheel: (wheel) => wheel.accepted = !view.strip
         }
+    }
+
+    // Behind the columns, plain, in the workspace's colour, so what's on it doesn't show between them
+    Rectangle {
+        z: -3
+        anchors.fill: parent
+        color: "#ebeef0"
+        opacity: view.strip && !view.shrinking ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
     }
 }
