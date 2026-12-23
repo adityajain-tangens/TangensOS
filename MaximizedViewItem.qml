@@ -67,6 +67,39 @@ Item {
         return Qt.rect(place.x + column * (columnWidth + stripGap), i > 0 && i % 2 === 0 ? place.y + half + stripGap : place.y,
                        columnWidth, i === 0 ? place.height : half)
     }
+    // True for the columns to scroll page by page: they only come to rest with whole columns showing, the next and previous
+    // ones peeking in. Each scroll goes one column on, so one that was only peeking in is all there. A longer drag goes on
+    // as many as it went past. False: they rest wherever they're let go.
+    readonly property bool paged: true
+    // The places they rest at: the first two columns at the left edge, the last two at the right one, two others in the middle
+    readonly property list<real> stops: {
+        const all = [0], last = Math.max(0, stripWidth - width)
+        for (let i = 1; i < stripColumns - 2; i++)
+            all.push(i * (columnWidth + stripGap) + MaximizedSize.sideMargin - stripInset)
+        return last > 0 ? all.concat([last]) : all
+    }
+    function nearestStop(x) {
+        return stops.reduce((best, stop) => Math.abs(stop - x) < Math.abs(best - x) ? stop : best, 0)
+    }
+    // The next one from there, to the right (1) or left (-1); at the end, the last one that way
+    function nextStop(x, direction) {
+        return direction > 0 ? stops.find(stop => stop > x + 1) ?? stops[stops.length - 1]
+                             : Array.from(stops).reverse().find(stop => stop < x - 1) ?? 0
+    }
+    function scrollToStop(x) {
+        pager.stop()
+        if (Math.abs(x - scroller.contentX) < 1)
+            return
+        pager.to = x
+        pager.start()
+    }
+    NumberAnimation {
+        id: pager
+        target: scroller
+        property: "contentX"
+        duration: 420
+        easing.type: Easing.OutCubic
+    }
     // How much of its column is scrolled past the left of the window (below 0) or the right (above 0), -1..1
     function stripOut(i) {
         const x = stripCard(i).x - scroller.contentX
@@ -103,7 +136,7 @@ Item {
     // Real apps' windows (AppSnapshotItem) can't move along smoothly, so they're hidden while the columns are scrolled, or
     // the shown ones slide to other places, and come back once that stops. Not those of columns all the way out of the
     // window: macOS would keep a strip of them on screen.
-    readonly property bool moving: scroller.moving || sliding && glide.running
+    readonly property bool moving: scroller.moving || outside.swiping || pager.running || sliding && glide.running
     onMovingChanged: hideWindows()
     function hideWindows() {
         frames.forEach((frame, i) => frame.windowHidden = moving || strip && Math.abs(stripOut(i)) === 1)
@@ -540,7 +573,7 @@ Item {
             slideAfter(() => {
                 change()
                 // Not scrolled past the end of the columns left
-                scroller.contentX = strip ? Math.max(0, Math.min(scroller.contentX, stripWidth - width)) : 0
+                scroller.contentX = !strip ? 0 : paged ? nearestStop(scroller.contentX) : Math.max(0, Math.min(scroller.contentX, stripWidth - width))
             })
             return true
         }
@@ -556,6 +589,7 @@ Item {
         shrinking = true
         arrived = false
         scroller.cancelFlick()
+        pager.stop()
         for (const frame of frames) {
             frame.leaving = true
             frame.betweenFan = frame.fanned
@@ -1583,7 +1617,9 @@ Item {
         contentHeight: height
         flickableDirection: Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
-        interactive: view.strip && view.arrived && !view.shrinking && !glide.running
+        // Whether they can be scrolled now. Page by page, `outside` does it.
+        readonly property bool ready: view.strip && view.arrived && !view.shrinking && !glide.running
+        interactive: ready && !view.paged
 
         MouseArea {
             id: outside
@@ -1591,7 +1627,34 @@ Item {
             height: scroller.height
             // Where it was pressed, in the window
             property point pressedAt
-            onPressed: (mouse) => pressedAt = mapToItem(null, mouse.x, mouse.y)
+            // Page by page: how far they were scrolled when it was pressed, and true once it's being dragged
+            property real scrollStart
+            property bool swiping: false
+            onPressed: (mouse) => {
+                pressedAt = mapToItem(null, mouse.x, mouse.y)
+                pager.stop()
+                scrollStart = scroller.contentX
+            }
+            onPositionChanged: (mouse) => {
+                if (!view.paged || !scroller.ready)
+                    return
+                const moved = mapToItem(null, mouse.x, mouse.y).x - pressedAt.x
+                if (Math.abs(moved) > 10)
+                    swiping = true
+                if (swiping)
+                    scroller.contentX = Math.max(0, Math.min(scrollStart - moved, view.stripWidth - view.width))
+            }
+            onReleased: letGo()
+            onCanceled: letGo()
+            // At least one column on, the way it was dragged; or as many as it went past
+            function letGo() {
+                if (view.paged && scroller.ready) {
+                    const x = scroller.contentX, near = view.nearestStop(x)
+                    const next = x === scrollStart ? near : view.nextStop(scrollStart, x - scrollStart)
+                    view.scrollToStop(x > scrollStart ? Math.max(near, next) : Math.min(near, next))
+                }
+                swiping = false
+            }
             onClicked: (mouse) => {
                 // A drag that had nowhere to scroll isn't a click
                 const at = mapToItem(null, mouse.x, mouse.y)
@@ -1605,8 +1668,26 @@ Item {
                 if (!onFrame)
                     view.hide()
             }
-            // In columns, left to the scrolling
-            onWheel: (wheel) => wheel.accepted = !view.strip
+            // In columns, two fingers sideways on the trackpad scroll them. Page by page: one column each time the fingers
+            // move, however far, and nothing for the momentum after. A mouse's sideways wheel: one for each turn.
+            property real wheeled: 0
+            property bool wheelUsed: false
+            onWheel: (wheel) => {
+                wheel.accepted = view.paged || !view.strip
+                if (!view.paged || !scroller.ready || pressed)
+                    return
+                if (wheel.phase === Qt.NoScrollPhase ? !pager.running : wheel.phase === Qt.ScrollBegin || wheel.phase === Qt.ScrollEnd) {
+                    wheeled = 0
+                    wheelUsed = false
+                }
+                if (wheelUsed || wheel.phase === Qt.ScrollMomentum || Math.abs(wheel.angleDelta.x) <= Math.abs(wheel.angleDelta.y))
+                    return
+                wheeled += wheel.angleDelta.x
+                if (Math.abs(wheeled) < 20)
+                    return
+                wheelUsed = true
+                view.scrollToStop(view.nextStop(pager.running ? pager.to : scroller.contentX, -wheeled))
+            }
         }
     }
 
