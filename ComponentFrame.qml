@@ -97,6 +97,8 @@ Rectangle {
 
     // True while it's being dragged
     readonly property bool dragging: grab.active
+    // False to keep it from being dragged (Workspace.qml manualGrouping)
+    property bool dragAllowed: true
     // Where the pointer is in the window while it's dragged
     readonly property point dragPoint: grab.centroid.scenePosition
     // ... and where it was pressed
@@ -798,7 +800,7 @@ Rectangle {
         // It doesn't move it: SnapManager.qml does, following the pointer, snapping it to the others
         DragHandler {
             id: grab
-            enabled: !frame.maximized
+            enabled: !frame.maximized && frame.dragAllowed
             target: null
         }
 

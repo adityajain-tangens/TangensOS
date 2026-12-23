@@ -12,6 +12,8 @@ import "LiftKeyframes.js" as LiftKeyframes
 // way. When an edge of what's dragged comes within snapDistance of another component, side by side with it, it snaps
 // there, one gap away, gliding into place, and plays Snap; corners line up too when they're close. It lets go of the
 // snap again once dragged snapRelease away. Let go over other components, it goes back to where it was picked up.
+// All but the lifting and moving only with Workspace.qml manualGrouping. Without it, a drag always moves the whole group,
+// snaps to nothing, and goes back if let go where it would join another group.
 QtObject {
     id: manager
 
@@ -144,6 +146,9 @@ QtObject {
     }
 
     function dragStarted(frame) {
+        // Its whole group goes with it, as if it was held still first: the rest of it lifts too (groupHeld())
+        if (!workspace.manualGrouping)
+            frame.withGroup = true
         const components = workspace.components
         // A fanned one is pulled out of its fan, and dragged on its own
         pulledFrom = frame.fanned ? workspace.pullOut(frame) : null
@@ -168,7 +173,7 @@ QtObject {
         let to = Qt.point(Math.round(p.x - grabOffset.x - dragStarts[i].x), Math.round(p.y - grabOffset.y - dragStarts[i].y))
 
         const was = snap
-        snap = mergeTarget !== null ? null : findSnap(to)
+        snap = mergeTarget !== null || !workspace.manualGrouping ? null : findSnap(to)
         if (snap !== null) {
             const start = dragStarts[dragGroup.indexOf(snap.member)]
             to = Qt.point(snap.x !== null ? snap.x - start.x : to.x, snap.y !== null ? snap.y - start.y : to.y)
@@ -255,7 +260,8 @@ QtObject {
         } else {
             const g = workspace.components.componentGap
             const others = workspace.frames().filter(f => !group.includes(f))
-            const overlaps = group.some(m => others.some(o => workspace.gapX(m.area, o.area) < g && workspace.gapY(m.area, o.area) < g))
+            const overlaps = group.some(m => others.some(o => workspace.gapX(m.area, o.area) < g && workspace.gapY(m.area, o.area) < g
+                                                              || !workspace.manualGrouping && workspace.touching(m.area, o.area)))
             if (overlaps) {
                 if (snap !== null)
                     snap.member.unsnap()
