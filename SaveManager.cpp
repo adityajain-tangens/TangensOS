@@ -45,12 +45,6 @@ QString SaveManager::path() const
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/workspace.json";
 }
 
-bool SaveManager::keepGrouped()
-{
-    // Never overwrites one that's there
-    return QFile::copy(path(), QFileInfo(path()).path() + "/workspace-grouped.json");
-}
-
 void SaveManager::watch(WorkspaceModel *model)
 {
     m_model = model;

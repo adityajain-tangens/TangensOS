@@ -12,9 +12,9 @@ import "LiftKeyframes.js" as LiftKeyframes
 // way. When an edge of what's dragged comes within snapDistance of another component, side by side with it, it snaps
 // there, one gap away, gliding into place, and plays Snap; corners line up too when they're close. It lets go of the
 // snap again once dragged snapRelease away. Let go over other components, it goes back to where it was picked up.
-// The snapping only with Workspace.qml manualGrouping. Without it, a drag always moves the whole group, snaps to nothing,
-// and goes back if let go where it would join another group. Dropped on a component, it's fanned behind that one with
-// dropToFan.
+// The snapping only with Workspace.qml manualGrouping (at full size). Without it, a drag always moves the whole group,
+// snaps to nothing, and goes back if let go where it would join another group. Dropped on a component, it's fanned
+// behind that one with dropToFan (at half size).
 QtObject {
     id: manager
 

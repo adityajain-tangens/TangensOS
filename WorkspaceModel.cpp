@@ -225,9 +225,19 @@ void WorkspaceModel::moveComponents(const QList<int> &components, int dx, int dy
     // over them
     for (int component : components)
         m_components[component] = m_atStart.at(component).translated(dx, dy);
+    moveFanned();
     if (!components.isEmpty())
         emit dataChanged(index(0), index(m_components.size() - 1), { AreaRole });
     emit boundsChanged();
+}
+
+void WorkspaceModel::moveFanned()
+{
+    for (int i = 0; i < m_components.size(); ++i) {
+        const int host = m_ids.indexOf(m_stackedOn.at(i));
+        if (host >= 0)
+            m_components[i] = m_atStart.at(i).translated(m_components.at(host).topLeft() - m_atStart.at(host).topLeft());
+    }
 }
 
 // Moves one corner of a component by (dx, dy) from where it was when the resize started.
@@ -289,6 +299,7 @@ void WorkspaceModel::place(const QHash<int, QRect> &moved)
     }
 
     m_components = result;
+    moveFanned();
     emit dataChanged(index(0), index(m_components.size() - 1), { AreaRole });
     emit boundsChanged();
 }
