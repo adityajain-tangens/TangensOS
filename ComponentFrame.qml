@@ -102,7 +102,7 @@ Rectangle {
 
     // True while it's being dragged
     readonly property bool dragging: grab.active
-    // False to keep it from being dragged (Workspace.qml manualGrouping)
+    // False to keep it from being dragged (Workspace.qml dragOutOfFan)
     property bool dragAllowed: true
     // Where the pointer is in the window while it's dragged
     readonly property point dragPoint: grab.centroid.scenePosition

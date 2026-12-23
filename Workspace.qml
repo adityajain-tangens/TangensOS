@@ -41,10 +41,12 @@ Flickable {
     // The component the dragged one will be fanned behind if let go now, or null
     readonly property ComponentFrame mergeTarget: snapper.mergeTarget
 
-    // True to let dragging change the groups and fans: pulling a component out of its group or fan, snapping it to others,
-    // and dropping it on one to fan it behind that one. False: a drag always moves the whole group, and never joins it to
-    // another.
+    // True to let dragging change the groups: pulling a component out of its group, and snapping it to others. False: a drag always moves the whole group, and never joins it to another.
     readonly property bool manualGrouping: false
+    // True to let a component be dropped on another, to fan it behind that one
+    readonly property bool dropToFan: true
+    // True to let a fanned component be dragged out of its fan
+    readonly property bool dragOutOfFan: true
 
     // True to make components that are side by side a group (groupOf()): one title, one glow colour, moving together.
     // False: each is on its own, and the groups there were are fanned, once (fanGroups()).
@@ -98,7 +100,7 @@ Flickable {
     // null. Only when it's dragged on its own: a whole group moving over one never goes in. Nor when that one's fan
     // would then hold more than maxFanned, counting the ones fanned behind this one, which go with it.
     function mergeTargetFor(frame) {
-        if (!manualGrouping || dragGroup.length !== 1)
+        if (!dropToFan || dragGroup.length !== 1)
             return null
         for (const other of frames()) {
             if (other === frame || !other.contains(other.mapFromItem(null, frame.dragPoint.x, frame.dragPoint.y)))
@@ -1234,7 +1236,7 @@ Flickable {
                     hoverAllowed: !workspace.hoverQuiet
                     shownTitle: workspace.componentTitle(frame)
 
-                    dragAllowed: workspace.manualGrouping || !fanned
+                    dragAllowed: workspace.dragOutOfFan || !fanned
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
                     // Pressed, dragged and let go: SnapManager lifts it, moves it and snaps it
