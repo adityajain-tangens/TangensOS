@@ -51,7 +51,7 @@ ApplicationWindow {
             enabled: maximizedView.frames.length === 0
             popupOpen: askPopup.visible
             barTyping: searchBar.typing
-            onComponentClicked: (frame) => maximizedView.show(frame)
+            onComponentClicked: (frame) => maximizedView.open(frame)
             onAskAbout: (context, scenePosition) => askPopup.ask(context, scenePosition)
             // A web page that closed itself, like a sign-in page once it's done: its component is deleted. If it's the only
             // one maximized, they shrink back first, and it's deleted once it's back on the workspace.

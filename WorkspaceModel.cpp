@@ -126,6 +126,14 @@ void WorkspaceModel::setGroupNames(const QVariantList &names)
     emit groupNamesChanged();
 }
 
+void WorkspaceModel::setSideBySide(const QVariantList &sets)
+{
+    if (m_sideBySide == sets)
+        return;
+    m_sideBySide = sets;
+    emit sideBySideChanged();
+}
+
 void WorkspaceModel::setStackedOn(int component, const QString &host, int x, int y)
 {
     const QString id = m_ids.at(component);

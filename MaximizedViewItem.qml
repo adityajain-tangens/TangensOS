@@ -254,6 +254,7 @@ Item {
                 flipped = false
             }
         })
+        keepSideBySide()
     }
 
     // The one room is made for (its name and colour, on its placeholder)
@@ -381,6 +382,42 @@ Item {
             flyToFirst()
         }
         glideTo(frameSlots())
+        if (frames.length > 1)
+            keepSideBySide()
+    }
+
+    // Shows a component clicked on the workspace, and the ones it was last side by side with (WorkspaceModel.h
+    // sideBySide), as they were. Going back out keeps them together; one put back or deleted isn't any more.
+    function open(component) {
+        show(component)
+        showPartners()
+    }
+    // Shows the ones the only one shown was side by side with, on the sides they were on
+    function showPartners() {
+        const only = frames[0], set = workspace.components.sideBySide.find(s => s.ids.includes(only.componentId))
+        if (frames.length !== 1 || !set)
+            return
+        // Copied, as showing each one changes what's remembered
+        const ids = Array.from(set.ids), share = set.share
+        // Those that are still there, and not in a fan
+        const partners = (some) => some.map(id => workspace.allFrames().find(f => f.componentId === id && !f.fanned)).filter(f => f)
+        const at = ids.indexOf(only.componentId)
+        // From the middle out: each goes at the end of its side
+        for (const partner of partners(ids.slice(0, at)).reverse())
+            show(partner, undefined, 0)
+        for (const partner of partners(ids.slice(at + 1)))
+            show(partner, undefined, 1)
+        splitShare = share
+        glideTo(frameSlots())
+        keepSideBySide()
+    }
+    // Remembers the ones shown now as side by side, instead of what each was with before. With one shown, only forgets that.
+    function keepSideBySide() {
+        const ids = frames.map(f => f.componentId)
+        const sets = workspace.components.sideBySide.filter(set => !set.ids.some(id => ids.includes(id)))
+        if (ids.length > 1)
+            sets.push({ ids: ids, share: splitShare })
+        workspace.components.sideBySide = sets
     }
 
     // The workspace flies to the first one shown, its place there ending up exactly where it's shown here on its own.
@@ -415,6 +452,7 @@ Item {
         aspects = left
         resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
         glideTo(frameSlots(), true)
+        keepSideBySide()
         return true
     }
 
@@ -576,6 +614,7 @@ Item {
             // Follow the window's size from now on, as when grown
             view.followLayout()
             view.switched()
+            view.showPartners()
         }
     }
 
@@ -1031,7 +1070,12 @@ Item {
             cursorShape: Qt.SplitHCursor
             // The share when the drag started; then it's that, moved by as far as the pointer has gone
             property real startShare
-            onActiveChanged: if (active) startShare = view.splitShare
+            onActiveChanged: {
+                if (active)
+                    startShare = view.splitShare
+                else
+                    view.keepSideBySide()
+            }
             onActiveTranslationChanged: if (active) {
                 const all = splitHandle.place.width - MaximizedSize.splitGap
                 view.splitShare = view.allowedShare(startShare + activeTranslation.x / Math.max(1, all))
