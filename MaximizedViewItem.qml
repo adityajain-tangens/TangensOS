@@ -134,12 +134,12 @@ Item {
     }
 
     // Real apps' windows (AppSnapshotItem) can't move along smoothly, so they're hidden while the columns are scrolled, or
-    // the shown ones slide to other places, and come back once that stops. Not those of columns all the way out of the
-    // window: macOS would keep a strip of them on screen.
+    // the shown ones slide to other places, and come back once that stops. Only those of columns that are all on screen:
+    // one that's just peeking in shows its picture.
     readonly property bool moving: scroller.moving || outside.swiping || pager.running || sliding && glide.running
     onMovingChanged: hideWindows()
     function hideWindows() {
-        frames.forEach((frame, i) => frame.windowHidden = moving || strip && Math.abs(stripOut(i)) === 1)
+        frames.forEach((frame, i) => frame.windowHidden = moving || strip && Math.abs(stripOut(i)) > 0.001)
     }
 
     // The space left above each one for its tab, with its X button (MaximizedSize.qml)
