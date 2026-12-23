@@ -13,13 +13,27 @@ Item {
 
     // The things to do (Workspace.qml addActions)
     required property var actions
+    // Gives the same for each window open on this Mac now (Workspace.qml windowAction())
+    required property var windowActions
     // Shown while it's empty
     property string hint
     // True while it's being typed in
     readonly property bool typing: field.activeFocus
-    onTypingChanged: if (!typing) making = false
-    // True once the plus button is clicked: the row then has everything that can be made, not only from what's typed
-    property bool making: false
+    onTypingChanged: if (!typing) way = ""
+    // What the row above the field has: what can be made from what's typed (""), everything that can be made ("make", the
+    // plus button), or the open windows ("apps", the apps button)
+    property string way: ""
+    readonly property var row: way === "apps" ? windowActions()
+                                              : actions.filter(action => action.item !== "AppSnapshotItem" && (way === "make" || "start" in action))
+    // One of the two buttons clicked: shows its row, or closes if it's shown already
+    function toggle(which) {
+        if (way === which) {
+            field.focus = false
+            return
+        }
+        way = which
+        field.forceActiveFocus()
+    }
     // Sent when something is picked, with its action and what's been typed so far
     signal picked(var action, string text)
 
@@ -71,51 +85,76 @@ Item {
             onWheel: {}
         }
 
-        // The things to do: each a round icon with its name under it. The one Enter does is highlighted.
-        Row {
-            x: 10
+        // The things to do: each a round icon with its name under it. The one Enter does is highlighted. An open window has
+        // its app's icon instead. It scrolls sideways when there's more than fits.
+        ListView {
+            id: list
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: 10
             y: 14
+            height: 84
+            orientation: ListView.Horizontal
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+            model: bar.row
 
-            Repeater {
-                model: bar.actions.filter(action => action.item !== "AppSnapshotItem" && (bar.making || "start" in action))
+            delegate: AbstractButton {
+                id: button
+                required property var modelData
+                readonly property bool chosen: (modelData.asks ?? false) && field.text.trim() !== ""
 
-                AbstractButton {
-                    id: button
-                    required property var modelData
-                    readonly property bool chosen: (modelData.asks ?? false) && field.text.trim() !== ""
+                width: 94
+                height: list.height
+                // Clicking it leaves the focus in the field
+                focusPolicy: Qt.NoFocus
+                onClicked: bar.picked(modelData, field.text)
 
-                    width: 94
-                    height: 76
-                    // Clicking it leaves the focus in the field
-                    focusPolicy: Qt.NoFocus
-                    onClicked: bar.picked(modelData, field.text)
+                Rectangle {
+                    id: circle
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 48
+                    height: 48
+                    radius: button.modelData.picture ? 14 : 24
+                    color: button.down ? "#4c52d7" : button.hovered ? "#c1c5fd" : button.chosen ? "#d8dbfd" : "white"
 
-                    Rectangle {
-                        id: circle
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 48
-                        height: 48
-                        radius: 24
-                        color: button.down ? "#4c52d7" : button.hovered ? "#c1c5fd" : button.chosen ? "#d8dbfd" : "white"
-
-                        ComponentIcon {
-                            anchors.centerIn: parent
-                            width: 21
-                            height: 21
-                            item: button.modelData.asks ? "ask" : button.modelData.item
-                            color: button.down ? "white" : button.hovered || button.chosen ? "#4c52d7" : "#1d1d1f"
-                        }
+                    ComponentIcon {
+                        anchors.centerIn: parent
+                        width: 21
+                        height: 21
+                        visible: !button.modelData.picture
+                        item: button.modelData.asks ? "ask" : button.modelData.item
+                        color: button.down ? "white" : button.hovered || button.chosen ? "#4c52d7" : "#1d1d1f"
                     }
-                    Text {
-                        anchors.top: circle.bottom
-                        anchors.topMargin: 6
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        text: button.modelData.title
-                        color: "#1d1d1f"
-                        font.pixelSize: 12
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        source: button.modelData.picture ?? ""
+                        mipmap: true
                     }
                 }
+                Text {
+                    anchors.top: circle.bottom
+                    anchors.topMargin: 6
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 86
+                    horizontalAlignment: Text.AlignHCenter
+                    text: button.modelData.title
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    color: "#1d1d1f"
+                    font.pixelSize: 12
+                }
+            }
+
+            Text {
+                anchors.centerIn: parent
+                visible: list.count === 0
+                text: "No open windows"
+                color: "#6e6e73"
+                font.pixelSize: 12
             }
         }
     }
@@ -141,6 +180,8 @@ Item {
             placeholderText: bar.hint
             placeholderTextColor: "#6e6e73"
             font.pixelSize: 14
+            // Typed in, the row is again what can be made from that
+            onTextEdited: bar.way = ""
             onAccepted: bar.send()
             Keys.onEscapePressed: focus = false
         }
@@ -198,21 +239,12 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 12
 
-        // Shows everything that can be made. Clicked again, it closes.
         GlassButton {
-            onClicked: {
-                if (bar.making) {
-                    field.focus = false
-                    return
-                }
-                bar.making = true
-                field.forceActiveFocus()
-            }
+            onClicked: bar.toggle("make")
             ButtonIcon { item: "plus" }
         }
-        // Adds an app: a component to choose one of the open windows in
         GlassButton {
-            onClicked: bar.picked(bar.actions.find(action => action.item === "AppSnapshotItem"), "")
+            onClicked: bar.toggle("apps")
             ButtonIcon { item: "apps" }
         }
     }

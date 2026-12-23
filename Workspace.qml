@@ -804,6 +804,12 @@ Flickable {
         // A picture of an open app's window, once one is chosen
         { icon: "🧩", title: "App", item: "AppSnapshotItem" }
     ]
+    // The same for one of the windows open on this Mac (AppWindows openWindows()), with its app's icon (`picture`): the
+    // component starts with that window chosen, as it's saved (AppSnapshotItem text)
+    function windowAction(window) {
+        return { picture: window.icon, title: window.title, item: "AppSnapshotItem",
+                 start: () => JSON.stringify({ pid: window.pid, id: window.windowId, app: window.app }) }
+    }
 
     // Notes hold rich text, so what was typed is escaped to stay exactly as it is
     function escaped(text) {
