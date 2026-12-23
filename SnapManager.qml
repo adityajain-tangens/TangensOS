@@ -261,7 +261,7 @@ QtObject {
             const g = workspace.components.componentGap
             const others = workspace.frames().filter(f => !group.includes(f))
             const overlaps = group.some(m => others.some(o => workspace.gapX(m.area, o.area) < g && workspace.gapY(m.area, o.area) < g
-                                                              || !workspace.manualGrouping && workspace.touching(m.area, o.area)))
+                                                              || workspace.grouping && !workspace.manualGrouping && workspace.touching(m.area, o.area)))
             if (overlaps) {
                 if (snap !== null)
                     snap.member.unsnap()

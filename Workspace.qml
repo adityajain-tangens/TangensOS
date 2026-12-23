@@ -46,6 +46,10 @@ Flickable {
     // another.
     readonly property bool manualGrouping: false
 
+    // True to make components that are side by side a group (groupOf()): one title, one glow colour, moving together.
+    // False: each is on its own, and the groups there were are fanned, once (fanGroups()).
+    readonly property bool grouping: false
+
     // The most components that can be fanned behind one
     readonly property int maxFanned: 10
 
@@ -240,13 +244,12 @@ Flickable {
     // the right or the bottom, the first that's free. The top when none is.
     function fanSideOf(host) {
         const taken = []
-        for (const group of groups)
-            for (const other of group) {
-                if (other === host || !touching(host.area, other.area))
-                    continue
-                const a = host.area, b = other.area
-                taken.push(gapX(a, b) >= gapY(a, b) ? (b.x < a.x ? "left" : "right") : (b.y < a.y ? "top" : "bottom"))
-            }
+        for (const other of frames()) {
+            if (other === host || !touching(host.area, other.area))
+                continue
+            const a = host.area, b = other.area
+            taken.push(gapX(a, b) >= gapY(a, b) ? (b.x < a.x ? "left" : "right") : (b.y < a.y ? "top" : "bottom"))
+        }
         return ["top", "left", "right", "bottom"].find(side => !taken.includes(side)) ?? "top"
     }
 
@@ -424,10 +427,10 @@ Flickable {
 
     // A group is a component and everything joined to it (touching()), and everything joined to those, and so on.
     // This component and every component in its group: among those on the workspace, or those given (`all`)
-    // A fanned one is in no group: it's on its own.
-    function groupOf(frame, all = frames()) {
+    // A fanned one is in no group: it's on its own. So is every one without `grouped`.
+    function groupOf(frame, all = frames(), grouped = grouping) {
         const group = [frame]
-        if (frame.fanned)
+        if (frame.fanned || !grouped)
             return group
         // The list grows while it's walked, so the ones joined to newly added ones are found too
         for (let i = 0; i < group.length; ++i)
@@ -439,17 +442,42 @@ Flickable {
 
     // Every group on the workspace, each a list of its components. A component on its own is a group of one.
     // Among those on the workspace, or those given (`all`).
-    function allGroups(all = frames()) {
+    function allGroups(all = frames(), grouped = grouping) {
         const groups = []
         const done = []
         for (const frame of all) {
             if (done.includes(frame))
                 continue
-            const group = groupOf(frame, all)
+            const group = groupOf(frame, all, grouped)
             groups.push(group)
             done.push(...group)
         }
         return groups
+    }
+
+    // Without grouping: fans each group of the saved workspace behind its biggest component, which stays where it is.
+    // Only once, so components put side by side later stay as they are: the workspace as it was is kept next to the
+    // saved one first (SaveManager keepGrouped()), and once that's there, this does nothing.
+    // A group too big for one fan (maxFanned) becomes a few. The bigger ones come first, then as they're read.
+    function fanGroups() {
+        if (grouping || !SaveManager.keepGrouped())
+            return
+        const size = (f) => f.area.width * f.area.height
+        for (const group of allGroups(frames(), true)) {
+            let host = null, count = 0
+            for (const frame of group.sort((a, b) => size(b) - size(a) || a.area.y - b.area.y || a.area.x - b.area.x)) {
+                // The ones already fanned behind it go with it
+                const own = fannedBehind(frame).length
+                if (host === null || count + 1 + own > maxFanned) {
+                    host = frame
+                    count = own
+                } else {
+                    components.setStackedOn(frame.index, host.componentId)
+                    count += 1 + own
+                }
+            }
+        }
+        arrangeFans()
     }
 
     // Every group, a component on its own included. Updates by itself whenever a component is added, removed,
@@ -561,6 +589,9 @@ Flickable {
     // one is kept as it was, to name its part again once they're apart. Once no two of a name's components are
     // together any more, the group is gone, and so is its name.
     function syncGroupNames() {
+        // Without groups, the names are kept for when they're back
+        if (!grouping)
+            return
         const entries = components.groupNames
         if (entries.length === 0)
             return
@@ -701,7 +732,10 @@ Flickable {
     Component.onCompleted: showFirstComponents()
     Connections {
         target: SaveManager
-        function onLoadedChanged() { workspace.showFirstComponents() }
+        function onLoadedChanged() {
+            workspace.fanGroups()
+            workspace.showFirstComponents()
+        }
     }
     flickableDirection: Flickable.HorizontalAndVerticalFlick
     boundsBehavior: Flickable.StopAtBounds
