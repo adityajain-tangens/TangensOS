@@ -1384,6 +1384,25 @@ Item {
         }
     }
 
+    // The one the bar at the bottom asks the AI about (Main.qml): the one last clicked, its tab included, or else the first.
+    // Null when none is shown.
+    readonly property ComponentFrame askedFrame: frames.includes(lastClicked) ? lastClicked : frames[0] ?? null
+    property ComponentFrame lastClicked: null
+    // In front of everything else here, to notice each press before what's pressed takes it. It only notices.
+    Item {
+        z: 10
+        anchors.fill: parent
+        PointHandler {
+            onActiveChanged: {
+                if (!active)
+                    return
+                const p = point.pressPosition
+                view.lastClicked = view.frames.find(f => p.x >= f.x && p.x <= f.x + f.width
+                                                    && p.y >= f.y - view.tabSpace(f) && p.y <= f.y + f.height) ?? view.lastClicked
+            }
+        }
+    }
+
     // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile. While the bar
     // at the bottom is being typed in, a click only leaves that, like on the workspace.
     // Behind everything else here.

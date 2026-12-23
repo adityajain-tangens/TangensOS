@@ -99,22 +99,35 @@ ApplicationWindow {
 
     // The bar at the bottom to ask the AI or add something, behind the lens so the large one covers it (SearchBarItem.qml).
     // What's added goes in the middle of the workspace's view. With a component maximized, it's shown maximized too, after
-    // the ones shown: beside one, or under two.
+    // the ones shown: beside one, or under two. The AI is then asked about the one last clicked (askedFrame).
     SearchBarItem {
         id: searchBar
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 32
         actions: workspace.addActions
+        // Says what the AI is asked about, when it's something it can be given
+        hint: ["WebViewItem", "TextFieldItem", "ImageItem"].includes(maximizedView.askedFrame?.item)
+              ? "Ask about " + (workspace.componentTitle(maximizedView.askedFrame) || "this") + "…" : "Ask or add anything…"
         onPicked: (action, text) => {
             // Nothing can be shown beside them while they're shrinking back or changing
             if (maximizedView.shrinking || maximizedView.switching)
                 return
-            const last = maximizedView.frames[maximizedView.frames.length - 1]
-            const added = last ? workspace.addInRow(action, text, last.area.x, last.area.y) : workspace.addInView(action, text)
+            // What's in it is read before the answer's note opens beside it, as that changes what can be seen of it.
+            // Not at any spot in it, unlike a right click, so no image on a web page or in a grid.
+            const about = maximizedView.askedFrame?.loadedItem ?? null
+            if (action.asks && about !== null && "askContext" in about)
+                about.askContext(Qt.point(-1, -1), (found) => add(action, text, found))
+            else
+                add(action, text)
+        }
+        function add(action, text, context) {
+            const beside = maximizedView.askedFrame
+            const added = beside !== null ? workspace.addInRow(action, text, beside.area.x, beside.area.y, context)
+                                          : workspace.addInView(action, text)
             if (added === null)
                 return
-            if (last)
+            if (beside !== null)
                 maximizedView.show(added, undefined, 1)
             finish()
         }

@@ -13,7 +13,7 @@ static const char *modelName = "openai/gpt-oss-120b";
 static const char *visionModel = "qwen/qwen3.8-27b";
 static const char *systemPrompt = "Answer briefly, in plain text with no markdown. Search the web when it needs current facts.";
 
-void AIClient::ask(const QString &prompt, const QUrl &image)
+void AIClient::ask(const QString &question, const QVariantMap &context)
 {
     const QByteArray key = qgetenv("GROQ_API_KEY");
     if (key.isEmpty()) {
@@ -21,7 +21,15 @@ void AIClient::ask(const QString &prompt, const QUrl &image)
         return;
     }
 
+    // The text it's about, if any, goes before the question
+    const QString selected = context["selected"].toString(), around = context["around"].toString();
+    QString prompt = question;
+    if (!around.isEmpty())
+        prompt = (selected.isEmpty() ? "The text:\n" : "The selected part:\n" + selected + "\n\nThe text around it:\n")
+                 + around + "\n\nQuestion: " + question;
+
     // With an image, the prompt goes with it. One on this computer is sent as data, one on the web by its address.
+    const QUrl image(context["image"].toString());
     QJsonValue content = prompt;
     if (!image.isEmpty()) {
         QString imageUrl = image.toString();

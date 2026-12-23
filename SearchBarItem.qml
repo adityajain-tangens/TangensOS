@@ -9,6 +9,8 @@ Column {
 
     // The things to do, one for each button (Workspace.qml addActions)
     required property var actions
+    // Shown while it's empty
+    property string hint
     // True while it's being typed in
     readonly property bool typing: field.activeFocus
     // Sent when a button is clicked or Enter is pressed, with its action and what's been typed so far
@@ -33,7 +35,7 @@ Column {
         id: field
         anchors.horizontalCenter: parent.horizontalCenter
         width: 480
-        placeholderText: "Ask or add anything…"
+        placeholderText: bar.hint
         onAccepted: bar.picked(bar.actions.find(action => action.asks), text)
         Keys.onEscapePressed: focus = false
     }

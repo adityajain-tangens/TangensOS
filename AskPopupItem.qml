@@ -32,11 +32,7 @@ Popup {
         if (input.text.trim() === "")
             return
         question = input.text.trim()
-        const selected = context.selected ?? "", around = context.around ?? ""
-        let text = "Question: " + question
-        if (around !== "")
-            text = (selected !== "" ? "The selected part:\n" + selected + "\n\nThe text around it:\n" : "The text:\n") + around + "\n\n" + text
-        ai.ask(text, context.image ?? "")
+        ai.ask(question, context)
     }
 
     AIClient {

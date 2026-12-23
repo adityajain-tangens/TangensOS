@@ -812,26 +812,27 @@ Flickable {
 
     // Does one of addActions with what was typed, at this spot or the nearest free one to it. Returns the new component's
     // frame, or null if nothing was added: the spot is on a component, or there's no question to ask.
-    function add(action, typed, x, y) {
+    // `context`: what the question is about, if anything (AIClient.h)
+    function add(action, typed, x, y, context = {}) {
         const question = typed.trim()
         if (action.asks && question === "" || !components.addComponent(action.item, "", x, y, action.start(typed)))
             return null
         const frame = newestFrame()
         if (action.asks)
-            answerMaker.createObject(workspace, { noteId: frame.componentId }).ask(question)
+            answerMaker.createObject(workspace, { noteId: frame.componentId }).ask(question, context)
         return frame
     }
 
     // The same, but when this spot is on a component, in a row to the right of it. The maximized ones count too: their
     // places on the workspace are kept for them.
-    function addInRow(action, typed, x, y) {
+    function addInRow(action, typed, x, y, context) {
         const placed = allFrames().filter(f => !f.fanned)
         let under
         while (under = placed.find(f => x >= f.area.x && x < f.area.x + f.area.width && y >= f.area.y && y < f.area.y + f.area.height)) {
             x = under.area.x + under.area.width + components.componentGap
             y = under.area.y
         }
-        return add(action, typed, x, y)
+        return add(action, typed, x, y, context)
     }
 
     // The same, in the middle of the view, and the view glides to it
