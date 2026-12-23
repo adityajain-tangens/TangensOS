@@ -14,7 +14,7 @@ import QtQuick.Effects
 // placed like on the workspace: higher ones in higher rows, left ones on the left,
 // as big as fits in nearly the whole window (MaximizedSize.qml area()), each keeping its shape (two side by side: halves).
 // Their corners resize them, like on the workspace. Above each, at the right, a glass button
-// shrinks them back, like clicking outside them, and a glass X button deletes that one.
+// puts that one back (minimize()), and a glass X button deletes it.
 // Clicking outside them shrinks them all back to their places and hands them back to the workspace, while the
 // workspace flies back out to where it was. Being the
 // same frames, they keep everything done to them, like a note's edits or the page a web view is on.
@@ -347,7 +347,7 @@ Item {
     // its thumbnail, or where it's drawn on the workspace when not given
     // Put beside one shown, `side` says where: 0 on its left, 1 on its right; not given, by their places on the workspace.
     function show(component, from, side) {
-        if (shrinking || switching || carrying)
+        if (shrinking || switching || carrying || component === goingBack)
             return
         roomSide = -1
         splitShare = 0.5
@@ -374,15 +374,20 @@ Item {
         const known = new Map(Array.from(frames).map((f, i) => [f, aspects[i]]))
         aspects = ordered.map(f => known.get(f) ?? f.aspect)
         frames = ordered
-        // The first one: the workspace flies in with it, its place there ending up exactly where it's shown here
+        // The first one: the workspace flies in with it
         if (frames.length === 1) {
             viewZoom = workspace.zoom
             viewScroll = Qt.point(workspace.contentX, workspace.contentY)
-            const to = layout[0]
-            workspace.fitRect(component.area, to.width / component.area.width,
-                              Qt.point(to.x + to.width / 2, to.y + to.height / 2))
+            flyToFirst()
         }
         glideTo(frameSlots())
+    }
+
+    // The workspace flies to the first one shown, its place there ending up exactly where it's shown here on its own.
+    // `duration` and `curve`: Workspace.qml fitRect()
+    function flyToFirst(duration, curve) {
+        const area = frames[0].area, to = layoutOf([aspects[0]])[0]
+        workspace.fitRect(area, to.width / area.width, Qt.point(to.x + to.width / 2, to.y + to.height / 2), duration, curve)
     }
 
     // Gives a shown component this shape (width divided by height), here and back on the workspace. An item asks for the
@@ -397,7 +402,8 @@ Item {
         glideTo(frameSlots())
     }
 
-    // Stops showing one of several shown, which is about to be deleted; the others slide to fill its place
+    // Stops showing one of several shown, which then goes back to the workspace (minimize()) or is deleted (Main.qml); the
+    // others slide to fill its place
     function drop(frame) {
         const i = frames.indexOf(frame)
         if (i < 0 || frames.length < 2 || shrinking || switching)
@@ -410,6 +416,48 @@ Item {
         resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
         glideTo(frameSlots(), true)
         return true
+    }
+
+    // Puts one back on the workspace. The others stay and slide to fill its place, and along with that, the workspace flies
+    // to them and this one shrinks to its place on it (onGlidedChanged), behind them. The only one shown: it shrinks back.
+    // The one shrinking to its place, until it's there, and where it was
+    property ComponentFrame goingBack: null
+    property rect goingBackFrom
+    Binding {
+        target: view.goingBack
+        property: "z"
+        value: -1
+        when: view.goingBack !== null
+    }
+    // Its corners ease to the ones it has on the workspace, as they're drawn there now
+    Binding {
+        target: view.goingBack
+        property: "radius"
+        value: view.goingBack === null ? 0 : view.goingBack.maximizedRadius
+               + (view.goingBack.workspaceRadius * workspace.zoom - view.goingBack.maximizedRadius) * view.glided
+        when: view.goingBack !== null
+    }
+    function minimize(frame) {
+        if (frames.length === 1) {
+            hide()
+            return
+        }
+        const resized = resizedFrames.includes(frame), from = Qt.rect(frame.x, frame.y, frame.width, frame.height)
+        if (!drop(frame))
+            return
+        frame.heldLayout = Qt.size(0, 0)
+        if (resized)
+            workspace.reshape(frame, frame.aspect)
+        goingBackFrom = from
+        goingBack = frame
+        flyToFirst(slideDuration, slideCurve)
+    }
+    // It's there, or something else starts moving: the workspace has it again
+    function endGoingBack() {
+        const frame = goingBack
+        goingBack = null
+        if (frame !== null)
+            workspace.takeBack(frame)
     }
 
     function hide() {
@@ -451,7 +499,7 @@ Item {
     readonly property list<real> flightCurve: [0.55, 0, 0.3, 1]
     readonly property int flightDuration: 1050
     function switchTo(component) {
-        if (shrinking || switching || frames.length === 0 || frames.includes(component))
+        if (shrinking || switching || frames.length === 0 || frames.includes(component) || component === goingBack)
             return
         glide.stop()
         roomSide = -1
@@ -539,16 +587,18 @@ Item {
     property list<rect> glideEnds
     property real glided: 0
     property bool sliding: false
+    readonly property int slideDuration: 420
+    readonly property list<real> slideCurve: [0.22, 0.8, 0.24, 1]
     function glideTo(rects, slide) {
         glide.stop()
         // Any layout held for a slide before is let go (a slide holds them again, right after this)
         for (const frame of frames)
             frame.heldLayout = Qt.size(0, 0)
         sliding = slide === true
-        glide.duration = sliding ? 420 : 300
+        glide.duration = sliding ? slideDuration : 300
         if (sliding) {
             glide.easing.type = Easing.BezierSpline
-            glide.easing.bezierCurve = [0.22, 0.8, 0.24, 1, 1, 1]
+            glide.easing.bezierCurve = slideCurve.concat([1, 1])
         } else {
             glide.easing.type = Easing.OutCubic
         }
@@ -562,16 +612,21 @@ Item {
         glide.start()
     }
     onGlidedChanged: {
-        frames.forEach((frame, i) => {
-            // In the hand, it follows the pointer instead (carry())
-            if (carrying && frame === carriedFrame)
-                return
-            const from = glideStarts[i], to = glideEnds[i]
+        const move = (frame, from, to) => {
             frame.x = from.x + (to.x - from.x) * glided
             frame.y = from.y + (to.y - from.y) * glided
             frame.width = from.width + (to.width - from.width) * glided
             frame.height = from.height + (to.height - from.height) * glided
+        }
+        frames.forEach((frame, i) => {
+            // In the hand, it follows the pointer instead (carry())
+            if (carrying && frame === carriedFrame)
+                return
+            move(frame, glideStarts[i], glideEnds[i])
         })
+        // To its place on the workspace, wherever that's drawn now, as the workspace is flying
+        if (goingBack !== null)
+            move(goingBack, goingBackFrom, workspace.areaIn(goingBack, view))
     }
 
     NumberAnimation {
@@ -585,6 +640,8 @@ Item {
         duration: 300
         easing.type: Easing.OutCubic
 
+        // Finished, or stopped on the way
+        onStopped: view.endGoingBack()
         onFinished: {
             // Only the other one has slid to its half: the one in the hand does once it's let go
             if (view.carrying)
@@ -1324,7 +1381,7 @@ Item {
                 visible: opacity > 0
 
                 GlassButton {
-                    onClicked: view.hide()
+                    onClicked: view.minimize(watcher.modelData)
 
                     MaximizeIcon { maximized: true }
                 }
