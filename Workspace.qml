@@ -791,18 +791,18 @@ Flickable {
     }
 
     // What can be added from what's typed, on an empty spot (EmptySpacePromptItem) or in the bar (SearchBarItem): each
-    // one's button, the item the new component holds, and the text that item starts with, made from what was typed.
-    // With `asks`, what was typed is also asked to the AI, and its answer goes under it.
+    // one's button, the item the new component holds, and for those that use what was typed, the text that item starts with
+    // (`start`). With `asks`, what was typed is also asked to the AI, and its answer goes under it.
     readonly property var addActions: [
-        // Searching for what was typed, or opening it if it's an address
-        { icon: "🔍", title: "Search on the web", item: "WebViewItem", start: (typed) => typed },
-        // A spot to drop an image, video or PDF onto
-        { icon: "🖼️", title: "Add an image/video", item: "DropZoneItem", start: () => "" },
-        { icon: "📝", title: "Add a note", item: "TextFieldItem", start: (typed) => escaped(typed) },
-        // A picture of an open app's window, once one is chosen
-        { icon: "🧩", title: "Add an app", item: "AppSnapshotItem", start: () => "" },
         // A note with the question in bold
-        { icon: "✨", title: "Ask AI", item: "TextFieldItem", start: (typed) => "<b>" + escaped(typed.trim()) + "</b>", asks: true }
+        { icon: "✨", title: "Ask AI", item: "TextFieldItem", start: (typed) => "<b>" + escaped(typed.trim()) + "</b>", asks: true },
+        // Searching for what was typed, or opening it if it's an address
+        { icon: "🔍", title: "Web search", item: "WebViewItem", start: (typed) => typed },
+        { icon: "📝", title: "Note", item: "TextFieldItem", start: (typed) => escaped(typed) },
+        // A spot to drop an image, video or PDF onto
+        { icon: "🖼️", title: "Image or video", item: "DropZoneItem" },
+        // A picture of an open app's window, once one is chosen
+        { icon: "🧩", title: "App", item: "AppSnapshotItem" }
     ]
 
     // Notes hold rich text, so what was typed is escaped to stay exactly as it is
@@ -815,7 +815,7 @@ Flickable {
     // `context`: what the question is about, if anything (AIClient.h)
     function add(action, typed, x, y, context = {}) {
         const question = typed.trim()
-        if (action.asks && question === "" || !components.addComponent(action.item, "", x, y, action.start(typed)))
+        if (action.asks && question === "" || !components.addComponent(action.item, "", x, y, action.start?.(typed) ?? ""))
             return null
         const frame = newestFrame()
         if (action.asks)

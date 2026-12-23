@@ -104,11 +104,12 @@ ApplicationWindow {
         id: searchBar
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 32
+        // Level with undo and redo (TopMostViewItem.qml)
+        anchors.bottomMargin: 19
         actions: workspace.addActions
         // Says what the AI is asked about, when it's something it can be given
         hint: ["WebViewItem", "TextFieldItem", "ImageItem"].includes(maximizedView.askedFrame?.item)
-              ? "Ask about " + (workspace.componentTitle(maximizedView.askedFrame) || "this") + "…" : "Ask or add anything…"
+              ? "Ask about " + (workspace.componentTitle(maximizedView.askedFrame) || "this") + "…" : "Type to create…"
         onPicked: (action, text) => {
             // Nothing can be shown beside them while they're shrinking back or changing
             if (maximizedView.shrinking || maximizedView.switching)
