@@ -446,12 +446,13 @@ Item {
         if (i < 0 || frames.length < 2 || shrinking || switching)
             return false
         frame.leaving = true
-        frames = Array.from(frames).filter(f => f !== frame)
-        const left = Array.from(aspects)
-        left.splice(i, 1)
-        aspects = left
-        resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
-        glideTo(frameSlots(), true)
+        slideAfter(() => {
+            frames = Array.from(frames).filter(f => f !== frame)
+            const left = Array.from(aspects)
+            left.splice(i, 1)
+            aspects = left
+            resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
+        })
         keepSideBySide()
         return true
     }
