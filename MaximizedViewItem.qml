@@ -446,20 +446,38 @@ Item {
         }
     }
 
+    // What's shown for these: for a copy (CopyItem), the one it's a copy of, from the copy's place and back to it
+    // (ComponentFrame openedFrom). Each only once: one that's among these itself is shown from its own place.
+    function toShow(components) {
+        const all = []
+        for (const component of components) {
+            const real = component.original ?? component
+            if (all.includes(real) || real === goingBack || real !== component && components.includes(real))
+                continue
+            if (real !== component && !frames.includes(real))
+                real.openedFrom = component
+            all.push(real)
+        }
+        return all
+    }
+
     // Shows this component here too, growing from `from` in this item's coordinates:
     // its thumbnail, or where it's drawn on the workspace when not given
     // Put beside one shown, `side` says where: 0 on its left, 1 on its right; not given, by their places on the workspace.
-    function show(component, from, side) {
-        if (shrinking || switching || carrying || component === goingBack)
+    function show(wanted, from, side) {
+        if (shrinking || switching || carrying)
             return
         // The ones fanned behind it come with it, each from where it's drawn in the fan
         if (maximizeFan && frames.length === 0) {
-            const fan = workspace.fannedBehind(component)
+            const fan = workspace.fannedBehind(wanted)
             if (fan.length > 0) {
-                showFan(component, fan)
+                showFan(wanted, fan)
                 return
             }
         }
+        const component = toShow([wanted])[0]
+        if (!component || frames.includes(component))
+            return
         // Beside others in columns: last, the others sliding over to make room, scrolled to it
         if (maximizeFan && frames.length > 1) {
             const at = from ?? workspace.areaIn(workspace.homeOf(component), view)
@@ -481,7 +499,7 @@ Item {
         if (side === 0 || side === 1) {
             ordered = side === 0 ? [component].concat(Array.from(frames)) : Array.from(frames).concat([component])
         } else {
-            const middle = (f) => Qt.point(f.area.x + f.area.width / 2, f.area.y + f.area.height / 2)
+            const middle = (f) => Qt.point(f.place.area.x + f.place.area.width / 2, f.place.area.y + f.place.area.height / 2)
             const byHeight = frames.concat([component]).sort((a, b) => middle(a).y - middle(b).y)
             for (let i = 0; i < byHeight.length; i += 2)
                 ordered.push(...byHeight.slice(i, i + 2).sort((a, b) => middle(a).x - middle(b).x))
@@ -513,26 +531,27 @@ Item {
     function flyIn(component, to) {
         viewZoom = workspace.zoom
         viewScroll = Qt.point(workspace.contentX, workspace.contentY)
-        workspace.fitRect(component.area, to.width / component.area.width,
+        const area = component.place.area
+        workspace.fitRect(area, to.width / area.width,
                           Qt.point(to.x + to.width / 2, to.y + to.height / 2))
     }
     // Shows this component and the ones fanned behind it, in the order they're in the fan
-    function showFan(host, fan) {
+    function showFan(front, behind) {
+        const all = toShow([front].concat(behind)), host = all[0], fan = all.slice(1)
         roomSide = -1
         splitShare = 0.5
         scroller.contentX = 0
         // Where each is drawn now: all of them before any is moved, as the fanned ones move with the one in front
         const places = fan.map(f => {
-            const middle = f.mapToItem(view, f.width / 2, f.height / 2)
-            const w = f.width * workspace.zoom, h = f.height * workspace.zoom
+            const from = f.place, middle = from.mapToItem(view, from.width / 2, from.height / 2)
+            const w = from.width * workspace.zoom, h = from.height * workspace.zoom
             return Qt.rect(middle.x - w / 2, middle.y - h / 2, w, h)
         })
-        lift(host, workspace.areaIn(host, view))
+        lift(host, workspace.areaIn(host.place, view))
         fan.forEach((f, i) => {
             f.betweenFan = true
             lift(f, places[i])
         })
-        const all = [host].concat(fan)
         aspects = all.map(f => f.area.width / Math.max(1, f.area.height))
         frames = all
         flyIn(host, frameSlot(0))
@@ -549,12 +568,12 @@ Item {
     // behind it
     function showPartners() {
         const shown = Array.from(frames)
-        const set = workspace.components.sideBySide.find(s => shown.some(f => !f.fanned && s.ids.includes(f.componentId)))
+        const set = workspace.components.sideBySide.find(s => shown.some(f => !f.place.fanned && s.ids.includes(f.place.componentId)))
         if (!set)
             return
         // Those that are still there, and not in a fan
         const partners = set.ids.map(id => workspace.allFrames().find(f => f.componentId === id && !f.fanned)).filter(f => f)
-        const all = [].concat(...partners.map(f => [f].concat(workspace.fannedBehind(f))))
+        const all = toShow([].concat(...partners.map(f => [f].concat(workspace.fannedBehind(f)))))
         const added = all.filter(f => !shown.includes(f))
         if (added.length === 0)
             return
@@ -562,7 +581,7 @@ Item {
         // Where each is drawn now: all of them before any is moved, as the fanned ones move with the one in front
         const places = added.map(f => workspace.areaIn(workspace.homeOf(f), view))
         added.forEach((f, i) => {
-            f.betweenFan = f.fanned
+            f.betweenFan = f.place.fanned
             lift(f, places[i])
         })
         aspects = all.map(f => known.get(f) ?? f.area.width / Math.max(1, f.area.height))
@@ -576,8 +595,8 @@ Item {
     // Remembers the ones shown now as side by side, instead of what each was with before. With one shown, only forgets
     // that. Fanned ones aren't in it: they come with the one they're fanned behind.
     function keepSideBySide() {
-        const shown = frames.map(f => f.componentId)
-        const ids = Array.from(frames).filter(f => !f.fanned).map(f => f.componentId)
+        const shown = frames.map(f => f.place.componentId)
+        const ids = Array.from(frames).filter(f => !f.place.fanned).map(f => f.place.componentId)
         const sets = workspace.components.sideBySide.filter(set => !set.ids.some(id => shown.includes(id)))
         if (ids.length > 1)
             sets.push({ ids: ids, share: splitShare })
@@ -587,7 +606,7 @@ Item {
     // The workspace flies to the first one shown, its place there ending up exactly where it's shown here on its own.
     // `duration` and `curve`: Workspace.qml fitRect()
     function flyToFirst(duration, curve) {
-        const area = frames[0].area, to = layoutOf([aspects[0]])[0]
+        const area = frames[0].place.area, to = layoutOf([aspects[0]])[0]
         workspace.fitRect(area, to.width / area.width, Qt.point(to.x + to.width / 2, to.y + to.height / 2), duration, curve)
     }
 
@@ -597,8 +616,8 @@ Item {
     function reshape(frame, aspect) {
         // In columns, the column gives it its shape: only its place on the workspace takes it
         if (strip) {
-            if (!frame.fanned)
-                workspace.reshape(frame, aspect)
+            if (!frame.place.fanned)
+                workspace.reshape(frame.place, aspect)
             return
         }
         const changed = Array.from(aspects)
@@ -659,8 +678,8 @@ Item {
         if (!drop(frame))
             return
         frame.heldLayout = Qt.size(0, 0)
-        if (resized && !frame.fanned)
-            workspace.reshape(frame, frame.aspect)
+        if (resized && !frame.place.fanned)
+            workspace.reshape(frame.place, frame.aspect)
         // Into its fan, if it's in one
         frame.rotation = workspace.homeOf(frame).angle
         goingBackFrom = from
@@ -685,16 +704,16 @@ Item {
         pager.stop()
         for (const frame of frames) {
             frame.leaving = true
-            frame.betweenFan = frame.fanned
+            frame.betweenFan = frame.place.fanned
         }
         // (A fanned one's shape isn't changed: it'd push the others on the workspace out of its way)
         for (const frame of resizedFrames)
-            if (!frame.fanned)
-                workspace.reshape(frame, frame.aspect)
+            if (!frame.place.fanned)
+                workspace.reshape(frame.place, frame.aspect)
         // The workspace flies back out to its view from before, and each one shrinks to where it's drawn there
         const zoom = viewZoom, scroll = viewScroll
         const drawn = (r) => Qt.rect(r.x * zoom - scroll.x, r.y * zoom - scroll.y, r.width * zoom, r.height * zoom)
-        const front = Array.from(frames).find(f => !f.fanned) ?? frames[0]
+        const front = (Array.from(frames).find(f => !f.place.fanned) ?? frames[0]).place
         const first = drawn(front.area)
         workspace.fitRect(front.area, zoom, Qt.point(first.x + first.width / 2, first.y + first.height / 2))
         // Each to where it's drawn there: a fanned one, into its fan again

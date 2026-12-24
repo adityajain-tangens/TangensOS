@@ -34,6 +34,13 @@ Rectangle {
     required property string stackedOn
     required property int stackOrder
     readonly property bool fanned: stackedOn !== ""
+    // For a copy (CopyItem), the one it's a copy of; null for the others (Workspace.qml fills it in)
+    property ComponentFrame original: null
+    // While maximized from a copy of it: that copy. Its place on the workspace is the copy's then.
+    property ComponentFrame openedFrom: null
+    readonly property ComponentFrame place: openedFrom ?? frame
+    // What it holds, or for a copy, what the one it's a copy of holds
+    readonly property string kind: original?.item ?? item
     // Its place among the others fanned behind the same one: the later ones over the earlier ones
     property real fanZ: -1
     // True while the ones fanned behind it are laid out side by side next to it (Workspace.qml openFan), and the space
@@ -176,7 +183,7 @@ Rectangle {
     // they look on the workspace at that size, until they reach 24, and stay there; shrinking back, the same the other
     // way. A picture's small corners ease over to 24 as it nears its full size, and back as it shrinks. So nothing
     // jumps: each starts maximizing exactly as it looked on the workspace, and comes back that way.
-    readonly property bool isPicture: item === "ImageItem"
+    readonly property bool isPicture: kind === "ImageItem"
     readonly property real workspaceRadius: isPicture ? 10 : 32
     readonly property real maximizedRadius: 24
     // While maximized (where it's sized in screen pixels): how many screen pixels each of its workspace pixels takes
@@ -903,6 +910,7 @@ Rectangle {
                         item.text = frame.text
                         item.textChanged.connect(() => frame.textEdited(item.text))
                     }
+                    if ("original" in item) item.original = Qt.binding(() => frame.original)
                     if ("scroll" in item) {
                         if (frame.scroll !== undefined)
                             item.scrollTo(frame.scroll)
@@ -1014,7 +1022,7 @@ Rectangle {
                         ComponentIcon {
                             anchors.fill: parent
                             visible: ownIcon.status !== Image.Ready
-                            item: frame.item
+                            item: frame.kind
                             color: "white"
                         }
                     }

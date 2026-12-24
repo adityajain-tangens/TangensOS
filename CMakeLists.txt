@@ -55,6 +55,7 @@ qt_add_qml_module(appTangens
         OverlayView.qml
         MaximizedViewItem.qml
         ComponentSnapshotItem.qml
+        CopyItem.qml
         WebProfile.qml
         MaximizedSize.qml
         ComponentColors.qml

@@ -393,8 +393,10 @@ Flickable {
         }
     }
 
-    // Where a component is drawn on the workspace, at full size, and how it's turned: its place, or its place in its fan
-    function homeOf(frame) {
+    // Where a component is drawn on the workspace, at full size, and how it's turned: its place, or its place in its fan.
+    // For one opened from a copy, the copy's.
+    function homeOf(opened) {
+        const frame = opened.place
         const host = frame.fanned ? allFrames().find(f => f.componentId === frame.stackedOn) ?? null : null
         if (host === null)
             return { area: frame.area, angle: 0 }
@@ -511,6 +513,8 @@ Flickable {
     function componentTitle(frame) {
         if (frame.customName !== "")
             return frame.customName
+        if (frame.item === "CopyItem")
+            return frame.original !== null ? componentTitle(frame.original) : ""
         if (frame.title !== "")
             return frame.title
         if (frame.file !== "")
@@ -902,6 +906,25 @@ Flickable {
         return frame
     }
 
+    // Puts a copy (CopyItem) of a component in the fan of one shown maximized (`shown`), and returns the copy, to show it
+    // from. If that fan has it or a copy of it already, returns that; if it's full, the component itself, not added to it.
+    function copyInto(frame, shown) {
+        const host = allFrames().find(f => f.componentId === shown.place.stackedOn) ?? shown.place
+        const fanned = fannedBehind(host)
+        const there = [host].concat(fanned).find(f => f === frame || f.original === frame)
+        if (there)
+            return there
+        // Added past the right edge of everything, where it can take the size of the one it's a copy of, then fanned
+        if (fanned.length >= maxFanned || !components.addComponent("CopyItem", "", components.bounds.x + components.bounds.width
+                                                                   + components.componentGap, components.bounds.y, frame.componentId))
+            return frame
+        const copy = newestFrame()
+        components.startChange()
+        components.resizeComponent(copy.index, false, false, frame.area.width - copy.area.width, frame.area.height - copy.area.height)
+        fan(copy, host)
+        return copy
+    }
+
     // The component added last: its frame is the last one. Its item is already loaded (ComponentFrame loadedItem).
     function newestFrame() {
         return frameRepeater.itemAt(frameRepeater.count - 1) as ComponentFrame
@@ -910,18 +933,22 @@ Flickable {
     // Adds a component holding this item next to `frame`, on its right, and returns the new one's frame.
     // If another component is already right there, it goes past the right edge of all of them instead.
     function addBeside(frame, item) {
-        if (!components.addComponent(item, "", frame.area.x + frame.area.width + 12, frame.area.y))
-            components.addComponent(item, "", components.bounds.x + components.bounds.width + 12, frame.area.y)
+        const area = frame.place.area
+        if (!components.addComponent(item, "", area.x + area.width + 12, area.y))
+            components.addComponent(item, "", components.bounds.x + components.bounds.width + 12, area.y)
         return newestFrame()
     }
 
-    // Deletes a component
-    function remove(frame) {
+    // Deletes a component. For one opened from a copy, only the copy: it goes back to its own place.
+    function remove(opened) {
+        const frame = opened.place, wasMaximized = opened.maximized
+        if (frame !== opened)
+            takeBack(opened)
         for (let i = 0; i < frameRepeater.count; i++) {
             if (frameRepeater.itemAt(i) !== frame)
                 continue
             // Maximized with the ones fanned behind it: the first of them takes its place, so they stay a fan
-            const next = frame.maximized ? fannedBehind(frame)[0] : undefined
+            const next = wasMaximized ? fannedBehind(frame)[0] : undefined
             if (next !== undefined) {
                 const old = Qt.rect(frame.area.x, frame.area.y, frame.area.width, frame.area.height)
                 components.bringToFront(next.index)
@@ -938,6 +965,7 @@ Flickable {
         frame.parent = componentLayer
         followArea(frame)
         frame.maximized = false
+        frame.openedFrom = null
         frame.betweenFan = false
         frame.opacity = 1
         // Into its fan again; or out of one it was in, if it took the place of the one it was behind meanwhile
@@ -1343,6 +1371,7 @@ Flickable {
                     labelAmount: (1 - workspace.zoom) / (1 - workspace.zoomedOut)
                     hoverAllowed: !workspace.hoverQuiet
                     shownTitle: workspace.componentTitle(frame)
+                    original: item === "CopyItem" ? workspace.allFrames().find(f => f.componentId === text) ?? null : null
 
                     dragAllowed: workspace.dragOutOfFan || !fanned
                     // Part of what's being dragged: follows the pointer exactly, without gliding

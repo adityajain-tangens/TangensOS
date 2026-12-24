@@ -58,7 +58,7 @@ ApplicationWindow {
                 if (!frame.maximized || maximizedView.drop(frame))
                     workspace.remove(frame)
                 else {
-                    closeAfterHide.frame = frame
+                    closeAfterHide.frame = frame.place
                     maximizedView.hide()
                 }
             }
@@ -128,17 +128,17 @@ ApplicationWindow {
                 add(action, text)
         }
         // One that's on the workspace already: opened like when it's clicked there, with the one it's fanned behind; or
-        // beside the ones shown
+        // beside the ones shown, from a copy of it that joins their fan
         function openFound(frame) {
             if (maximizedView.frames.length > 0)
-                maximizedView.show(frame, undefined, 1)
+                maximizedView.show(workspace.copyInto(frame, maximizedView.askedFrame), undefined, 1)
             else
                 maximizedView.open(frame.fanned ? workspace.allFrames().find(f => f.componentId === frame.stackedOn) : frame)
             finish()
         }
         function add(action, text, context) {
             const beside = maximizedView.askedFrame
-            const added = beside !== null ? workspace.addInRow(action, text, beside.area.x, beside.area.y, context)
+            const added = beside !== null ? workspace.addInRow(action, text, beside.place.area.x, beside.place.area.y, context)
                                           : workspace.addInView(action, text)
             if (added === null)
                 return
