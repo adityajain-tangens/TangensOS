@@ -110,7 +110,7 @@ Item {
     property real rightGlintY: 24
     property real mouseFollowX: 0.6
     property real mouseFollowY: 0.6
-    property real maxMove: 72
+    property real maxMove: 5
     property real followSpeed: 14
     property real outsideReach: 29
     property real outsideFollowSpeed: 5
