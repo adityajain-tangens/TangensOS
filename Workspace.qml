@@ -1226,10 +1226,12 @@ Flickable {
 
         // Each group's title above it. No box around a group: like the prototype, its members' glows will show they
         // belong together. Clicking a title edits it (in front of clickArea, so it doesn't zoom out).
+        // In front of the components, so the ones fanned behind another don't cover it.
         Repeater {
             model: workspace.groups
             Item {
                 id: groupView
+                z: 1
                 required property var modelData
                 // What it covers, and how far past that its title reaches on the left and right, and sits above it: for
                 // a group of two or more, where its box used to reach, so the titles stay where they were
@@ -1256,6 +1258,15 @@ Flickable {
                     opacity: !activeFocus && groupView.modelData.some(f => f.barShown
                              && f.area.y - f.barSpace / workspace.zoom < y + height) ? 0 : 1
                     Behavior on opacity { NumberAnimation { duration: 150 } }
+                    // Hidden, it leaves clicks to that tab
+                    enabled: opacity === 1
+                    // Only its text takes clicks, not the empty space after it, which may be over a component
+                    containmentMask: QtObject {
+                        function contains(point: point): bool {
+                            const right = title.activeFocus ? title.width : Math.min(title.width, title.contentWidth)
+                            return point.x >= 0 && point.x < right && point.y >= 0 && point.y < title.height
+                        }
+                    }
                     // It swings with its components, round the same point (ComponentFrame.qml swing)
                     readonly property ComponentFrame swingBy: groupView.modelData[0].swingBy
                     // Pressed, it lifts with them, from its bottom once the top side of the one under it lifts
@@ -1499,6 +1510,8 @@ Flickable {
         // The prompts typed onto empty spots, in front of the components
         Item {
             id: promptLayer
+            // In front of the titles too
+            z: 1
         }
     }
 }
