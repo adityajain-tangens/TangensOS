@@ -1714,7 +1714,8 @@ Item {
         }
     }
 
-    // The scrollbar, just above the bar at the bottom (SearchBarItem.qml, 19 pixels from the window's bottom and 40 tall):
+    // The scrollbar, 24 pixels above the bar at the bottom (SearchBarItem.qml, 19 pixels from the window's bottom and 40
+    // tall), and as far under the components (MaximizedSize.qml bottomMargin):
     // how much of the columns is in view, and where. Dragged, it scrolls them; a click beside the thumb scrolls there. Let
     // go, they come to rest at the nearest stop. With nothing to scroll, the thumb fills it.
     MouseArea {
@@ -1724,7 +1725,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(620, parent.width - 2 * MaximizedSize.sideMargin)
         // A little taller than it's drawn, to be easier to press
-        y: parent.height - 81
+        y: parent.height - 96
         height: 18
         opacity: view.arrived && !view.shrinking && view.filledFrame === null ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 150 } }

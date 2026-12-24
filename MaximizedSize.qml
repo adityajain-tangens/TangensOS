@@ -6,10 +6,11 @@ import QtQuick
 // maximized on its own (single()), so that's the size it's shown at there. Change the size here and both follow.
 Item {
     // Where maximized components go in the window, their tabs included, like the prototype's (config.js FOCUS): nearly
-    // all of it, 24 pixels in from the left and right, 39 from the top, and ending 96 above the bottom (room for the lens)
+    // all of it, 24 pixels in from the left and right, 39 from the top, and ending 115 above the bottom (room for the
+    // scrollbar and the bar at the bottom, 24 pixels between each)
     readonly property real sideMargin: 24
     readonly property real topMargin: 39
-    readonly property real bottomMargin: 96
+    readonly property real bottomMargin: 115
     // Two side by side: this far apart (config.js SPLIT GAP)
     readonly property real splitGap: 12
     // That place, in a window this size
