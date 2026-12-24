@@ -47,7 +47,7 @@ Item {
     // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
 
-    // True to maximize the ones fanned behind a component with it. False: just it.
+    // True to maximize a component's whole group with it, or the ones fanned behind it. False: just it.
     readonly property bool maximizeFan: true
     // True while they're shown in columns, side by side, scrolled sideways: more than two of them. (Two are halves, as
     // always, which is the same two columns.) The first has a column of its own, the others share theirs two by two, one
@@ -454,11 +454,11 @@ Item {
     function show(component, from, side) {
         if (shrinking || switching || carrying)
             return
-        // The ones fanned behind it come with it, each from where it's drawn in the fan
+        // Its group comes with it, or the ones fanned behind it, each from where it's drawn
         if (maximizeFan && frames.length === 0) {
-            const fan = workspace.fannedBehind(component)
-            if (fan.length > 0) {
-                showFan(component, fan)
+            const all = workspace.shownWith(component)
+            if (all.length > 1) {
+                showGroup(component, all)
                 return
             }
         }
@@ -513,28 +513,28 @@ Item {
         workspace.fitRect(component.area, to.width / component.area.width,
                           Qt.point(to.x + to.width / 2, to.y + to.height / 2))
     }
-    // Shows this component and the ones fanned behind it, in the order they're in the fan
-    function showFan(host, fan) {
+    // Shows all of these, in this order, scrolled to where this one of them is seen
+    function showGroup(component, all) {
         roomSide = -1
         splitShare = 0.5
-        scroller.contentX = 0
         // Where each is drawn now: all of them before any is moved, as the fanned ones move with the one in front
-        const places = fan.map(f => {
+        const places = all.map(f => {
             const middle = f.mapToItem(view, f.width / 2, f.height / 2)
             const w = f.width * workspace.zoom, h = f.height * workspace.zoom
             return Qt.rect(middle.x - w / 2, middle.y - h / 2, w, h)
         })
-        lift(host, workspace.areaIn(host, view))
-        fan.forEach((f, i) => {
-            f.betweenFan = true
+        all.forEach((f, i) => {
+            f.betweenFan = f.fanned
             lift(f, places[i])
-            // It straightens on the way
+            // A fanned one straightens on the way
             f.rotation = 0
         })
-        const all = [host].concat(fan)
         aspects = all.map(f => f.area.width / Math.max(1, f.area.height))
         frames = all
-        flyIn(host, frameSlot(0))
+        // Its column on the right of the two that show; the first two columns when it's in one of them
+        const at = all.indexOf(component)
+        scroller.contentX = strip ? stops[Math.max(0, Math.ceil(at / 2) - 1)] : 0
+        flyIn(component, frameSlot(at))
         glideTo(frameSlots())
     }
 

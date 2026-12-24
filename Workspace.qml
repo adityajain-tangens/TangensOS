@@ -6,9 +6,9 @@ import QtQuick
 // and is dragged to scroll in every direction. There's always some empty space around the
 // components on every side. Its layout doesn't depend on the window's size.
 // There are two zoom levels: full size, and half size. Pinching the trackpad or turning the mouse wheel goes from one to
-// the other around the pointer (see stepZoom()). Clicking a component at half size goes to full size the same way, and
-// clicking an empty spot at full size goes to half size; a right click there adds a component instead. At
-// full size, clicking a component shows it maximized, where what's in it can be used.
+// the other around the pointer (see stepZoom()). Clicking an empty spot at full
+// size goes to half size; a right click there adds a component instead. At either, clicking a component shows its whole
+// group (or fan) maximized, where what's in them can be used.
 // At half size, components can be fanned behind another. Going to full size, each fan spreads out into a group snapped
 // together, where they can be pulled apart and snapped to other groups; going back, each group folds into a fan
 // (spreadFans(), foldGroups()).
@@ -23,7 +23,7 @@ Flickable {
     // How many window pixels one of its pixels takes in the lens's large sphere (LensItem.qml camScale), for what's the same
     // size there however far it's zoomed: the marks on those pictures
     property real lensScale: 1
-    // Sent when a component is clicked at full size, without dragging it. Main.qml shows it maximized
+    // Sent when a component is clicked, without dragging it. Main.qml shows it maximized
     // (MaximizedViewItem), which takes it off the workspace until it hands it back with takeBack().
     signal componentClicked(ComponentFrame frame)
     // Sent when a component is right-clicked on something to ask the AI about. Main.qml opens AskPopupItem.
@@ -569,24 +569,33 @@ Flickable {
         return Qt.point(best.x, best.y)
     }
 
-    // Going to half size: each group is fanned behind one of it: the one in front before, if most of its fan is still with
-    // it, else the biggest. A group too big for one fan (maxFanned) becomes a few.
-    function foldGroups() {
-        const starts = new Map(frames().map(f => [f, drawnAt(f)]))
+    // A group in the order it's fanned: the one that goes in front, then the others. In front is the one that was before,
+    // if most of its fan is still with it, else the biggest.
+    function fanOrder(group) {
         const size = (f) => f.area.width * f.area.height
         const asRead = (a, b) => a.area.y - b.area.y || a.area.x - b.area.x
+        const kept = (f) => {
+            const cards = spreadFronts.get(f.componentId)?.cards ?? []
+            return group.filter(other => cards.includes(other.componentId)).length
+        }
+        const front = group.slice().sort((a, b) => kept(b) - kept(a) || size(b) - size(a) || asRead(a, b))[0]
+        return [front].concat(group.filter(f => f !== front).sort((a, b) => a.stackOrder - b.stackOrder || asRead(a, b)))
+    }
+
+    // What's maximized with this component, it included, in order: its group at full size, its fan at half size
+    function shownWith(frame) {
+        return grouping ? fanOrder(groupOf(frame)) : [frame].concat(fannedBehind(frame))
+    }
+
+    // Going to half size: each group is fanned behind one of it (fanOrder()). A group too big for one fan (maxFanned) becomes a few.
+    function foldGroups() {
+        const starts = new Map(frames().map(f => [f, drawnAt(f)]))
         const fronts = []
         const all = allGroups(frames(), true)
         refolding = true
         grouping = false
         for (const group of all) {
-            const kept = (f) => {
-                const cards = spreadFronts.get(f.componentId)?.cards ?? []
-                return group.filter(other => cards.includes(other.componentId)).length
-            }
-            const front = group.slice().sort((a, b) => kept(b) - kept(a) || size(b) - size(a) || asRead(a, b))[0]
-            const cards = group.filter(f => f !== front).sort((a, b) => a.stackOrder - b.stackOrder || asRead(a, b))
-            for (const [i, f] of [front].concat(cards).entries()) {
+            for (const [i, f] of fanOrder(group).entries()) {
                 if (i % (maxFanned + 1) === 0)
                     fronts.push(f)
                 else
@@ -744,9 +753,7 @@ Flickable {
 
     // One step in or out around the spot under the fingers (in window coordinates): to full size, or to half size.
     // Nothing when it's already there.
-    // With a component (`frame`), all of it ends up in view, and its group if there's room, with its tab above it and 16
-    // pixels around them, moved over no more than that takes. One too big for the window shows its top left.
-    function stepZoom(inward, inWindow, frame) {
+    function stepZoom(inward, inWindow) {
         if (onlyZoomedOut || movingFrame !== null)
             return
         // Where the view is, or is gliding to
@@ -765,15 +772,8 @@ Flickable {
         contentX = view.x
         contentY = view.y
         const scroll = (at, before, after, size) => Math.max(-before * level, Math.min(at, after * level - size))
-        let x = scroll(spot.x * level - inWindow.x, spaceLeft, spaceRight, width)
-        let y = scroll(spot.y * level - inWindow.y, spaceTop, spaceBottom, height)
-        if (frame) {
-            const reveal = (at, start, end, size) => Math.min(start, Math.max(at, end - size))
-            for (const r of [groupOf(frame).map(f => f.area).reduce(unite), frame.area]) {
-                x = reveal(x, r.x * level - 16, (r.x + r.width) * level + 16, width)
-                y = reveal(y, r.y * level - frame.barSpace - 16, (r.y + r.height) * level + 16, height)
-            }
-        }
+        const x = scroll(spot.x * level - inWindow.x, spaceLeft, spaceRight, width)
+        const y = scroll(spot.y * level - inWindow.y, spaceTop, spaceBottom, height)
         fitRect(Qt.rect(spot.x, spot.y, 0, 0), level, Qt.point(spot.x * level - x, spot.y * level - y))
     }
 
@@ -1396,13 +1396,10 @@ Flickable {
                     onMaximizeClicked: if (!fitGlide.running) workspace.componentClicked(frame)
                     onTextEdited: (text) => workspace.components.setText(index, text)
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
-                    // A fanned one swaps places with the one it's behind, at either zoom level.
-                    // Zoomed out, another zooms in around the pointer, like pinching there, but with all of it in view.
+                    // A fanned one swaps places with the one it's behind. Another is maximized, with its whole group.
                     onClicked: (scenePosition) => {
                         if (frame.fanned)
                             workspace.bringToFront(frame)
-                        else if (workspace.zoom < 1 && !workspace.onlyZoomedOut)
-                            workspace.stepZoom(true, workspace.mapFromItem(null, scenePosition.x, scenePosition.y), frame)
                         // Not while gliding to a zoom level: going back out would return to a zoom between the two
                         else if (!fitGlide.running)
                             workspace.componentClicked(frame)
