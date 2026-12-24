@@ -559,6 +559,8 @@ Item {
     // Moving one to another column, by its tab, or the empty part beside it: it follows the pointer, and the others make room
     // for it as it goes. Only their heights change, to fill
     // their columns (filled()), and go back as it moves on.
+    // In the hand it shrinks to half its size, toward the pointer, and swings like one dragged on the workspace
+    // (ComponentFrame.qml swing). Let go, it grows into its place.
     // The one carried (or carried last), true while it's in the hand, where it was picked up, how far
     // it was moved from there, and where the pointer is
     property ComponentFrame carriedFrame: null
@@ -566,6 +568,31 @@ Item {
     property point carriedFrom
     property point carriedBy
     property point carriedAt
+    // How much of its size it has in the hand
+    property real carriedScale: 1
+    NumberAnimation {
+        id: carriedShrink
+        target: view
+        property: "carriedScale"
+        from: 1
+        to: 0.5
+        duration: 200
+        easing.type: Easing.OutCubic
+    }
+    Binding {
+        target: view.carriedFrame
+        property: "carried"
+        value: view.carrying
+        when: view.carriedFrame !== null
+    }
+    // Turns what's drawn with a component, like its tab, along with it as it swings, round the same point
+    component SwingWith: Rotation {
+        required property ComponentFrame frame
+        required property Item item
+        origin.x: frame.x + frame.swingOrigin.x - item.x
+        origin.y: frame.y + frame.swingOrigin.y - item.y
+        angle: frame.swingShown
+    }
     // The columns when it was picked up, and how much further than those the ones shown now are scrolled. Where it goes is
     // always worked out from where the others were then, so they don't get away from the pointer as they make room, and
     // they go back as it moves on.
@@ -644,14 +671,23 @@ Item {
         carriedAt = at
         carriedStart = columns
         carriedShift = 0
-        carrying = true
-        // It follows the pointer instead of its slot, at the size it has. (Set to where it already is, it'd go on following
+        carriedShrink.stop()
+        carriedScale = 1
+        // It follows the pointer instead of its slot, shrinking toward it. (Set to where it already is, it'd go on following
         // its slot: slideAfter().)
-        const size = Qt.size(frame.width, frame.height)
-        frame.x = Qt.binding(() => view.carriedFrom.x + view.carriedBy.x)
-        frame.y = Qt.binding(() => view.carriedFrom.y + view.carriedBy.y)
-        frame.width = Qt.binding(() => size.width)
-        frame.height = Qt.binding(() => size.height)
+        const size = Qt.size(frame.width, frame.height), grab = Qt.point(at.x - frame.x, at.y - frame.y)
+        frame.x = Qt.binding(() => view.carriedFrom.x + view.carriedBy.x + grab.x * (1 - view.carriedScale))
+        frame.y = Qt.binding(() => view.carriedFrom.y + view.carriedBy.y + grab.y * (1 - view.carriedScale))
+        frame.width = Qt.binding(() => size.width * view.carriedScale)
+        frame.height = Qt.binding(() => size.height * view.carriedScale)
+        // It swings on its own, round where it's held, whatever was last dragged with it on the workspace
+        for (const f of frames)
+            f.swingLeader = null
+        frame.swingGroup = []
+        frame.swingPivot = Qt.binding(() => Qt.point(frame.width * grab.x / size.width, frame.height * grab.y / size.height))
+        frame.startSwing()
+        carrying = true
+        carriedShrink.start()
         frame.heldLayout = Qt.size(frame.heldLayout.width, frame.heldLayout.height)
         frame.opacity = Qt.binding(() => 0.85)
     }
@@ -666,6 +702,7 @@ Item {
     function letGo() {
         if (!carrying)
             return
+        carriedShrink.stop()
         slideAfter(() => {
             carrying = false
             scroller.contentX = stopFor(carriedFrame)
@@ -1680,6 +1717,20 @@ Item {
             y: modelData.y - height
             width: modelData.width
             height: view.tabSpace(modelData) * view.scaleOf(modelData)
+            transform: SwingWith { frame: row.modelData; item: row }
+            // The soft shadow under it while it's in the hand, over the others
+            RectangularShadow {
+                y: row.height
+                width: row.width
+                height: row.modelData.height
+                radius: row.modelData.radius
+                offset.y: 8
+                blur: 60
+                color: Qt.rgba(0, 0, 0, 0.3)
+                opacity: view.carrying && row.modelData === view.carriedFrame ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 200 } }
+                visible: opacity > 0
+            }
             DragHandler {
                 target: null
                 enabled: view.strip && view.arrived && !view.switching && !view.shrinking
@@ -1706,6 +1757,7 @@ Item {
             readonly property real shrunk: view.scaleOf(modelData)
             scale: shrunk
             transformOrigin: Item.TopLeft
+            transform: SwingWith { frame: navigation.modelData; item: navigation }
             width: modelData.width / shrunk
             height: modelData.height / shrunk + view.tabSpace(modelData)
             topSpace: view.closeSpace
@@ -1998,8 +2050,10 @@ Item {
             // The button that puts it back on the workspace, and the X button, which deletes it: above its top right corner, 10 pixels clear
             // of it. Shown once they've grown, and on it while it slides.
             Row {
+                id: buttons
                 scale: view.scaleOf(watcher.modelData)
                 transformOrigin: Item.TopRight
+                transform: SwingWith { frame: watcher.modelData; item: buttons }
                 x: watcher.modelData.x + watcher.modelData.width - width
                 y: watcher.modelData.y - view.tabSpace(watcher.modelData) * scale
                 spacing: MaximizedSize.buttonGap

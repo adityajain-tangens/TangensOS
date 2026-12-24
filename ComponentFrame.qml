@@ -445,20 +445,32 @@ Rectangle {
     property real swingVx: 0
     property real swingVy: 0
     property point swingLast
+    // True while MaximizedViewItem carries it to another column: it swings then too
+    property bool carried: false
+    readonly property bool swinging: dragging || carried
+    // Starts it, held at swingPivot
+    function startSwing() {
+        swingLast = Qt.point(x + swingPivot.x, y + swingPivot.y)
+        swingVx = 0
+        swingVy = 0
+    }
     FrameAnimation {
-        running: frame.dragging || Math.abs(frame.swing) > 0.01 || Math.abs(frame.swingSpeed) > 0.01
+        running: frame.swinging || Math.abs(frame.swing) > 0.01 || Math.abs(frame.swingSpeed) > 0.01
         onTriggered: {
             const dt = Math.min(frameTime, 0.05)
             if (dt <= 0)
                 return
             let target = 0
             const group = frame.swingGroup.length > 0 ? frame.swingGroup : [frame]
-            if (frame.dragging && !group.some(f => f.snappedNow)) {
-                // Its own speed on screen (not the pointer's: snapped, it stays put), smoothed over a few frames
+            if (frame.swinging && !group.some(f => f.snappedNow)) {
+                // The held point's speed on screen, by where the frame is (not the pointer's: snapped, it stays put),
+                // smoothed over a few frames. Maximized, it's in screen pixels already.
+                const zoom = frame.maximized ? 1 : frame.workspaceZoom
+                const heldX = frame.x + frame.swingPivot.x, heldY = frame.y + frame.swingPivot.y
                 const k = 1 - Math.exp(-dt / 0.06)
-                frame.swingVx += ((frame.x - frame.swingLast.x) * frame.workspaceZoom / dt - frame.swingVx) * k
-                frame.swingVy += ((frame.y - frame.swingLast.y) * frame.workspaceZoom / dt - frame.swingVy) * k
-                frame.swingLast = Qt.point(frame.x, frame.y)
+                frame.swingVx += ((heldX - frame.swingLast.x) * zoom / dt - frame.swingVx) * k
+                frame.swingVy += ((heldY - frame.swingLast.y) * zoom / dt - frame.swingVy) * k
+                frame.swingLast = Qt.point(heldX, heldY)
                 // From the held point to the middle of all that's dragged, as a share of half its size
                 const left = Math.min(...group.map(f => f.x)), top = Math.min(...group.map(f => f.y))
                 const w = Math.max(...group.map(f => f.x + f.width)) - left
@@ -777,9 +789,7 @@ Rectangle {
         if (dragging) {
             forceActiveFocus()
             swingPivot = holdArea.inFrame(grab.centroid.pressPosition)
-            swingLast = Qt.point(x, y)
-            swingVx = 0
-            swingVy = 0
+            startSwing()
         } else {
             hoverBlocked = true
         }
