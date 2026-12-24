@@ -596,8 +596,10 @@ Item {
         slideAfter(() => {
             const scrolled = scroller.contentX - carriedShift
             columns = cols
-            // Its column comes where the one it's over was, under the pointer. (A full one's only trades places: it's there.)
-            carriedShift = full ? 0 : columnX(placeIn(columns, carriedFrame).c) - columnX(to.c, start)
+            // Its column comes where the one it's over was, under the pointer, or last, where they ended. (A full one's only
+            // trades places: it's there.)
+            const at = placeIn(columns, carriedFrame).c, end = columnX(start.length, start) - stripGap
+            carriedShift = full ? 0 : columnX(at) - Math.min(columnX(to.c, start), end - columnSpan(at))
             scroller.contentX = scrolled + carriedShift
         })
     }
@@ -670,14 +672,28 @@ Item {
         })
         saveColumns()
     }
-    // Held near the left or right of the window, the columns scroll on, one at a time
-    Timer {
-        readonly property int way: !view.carrying ? 0 : view.carriedAt.x < 60 ? -1 : view.carriedAt.x > view.width - 60 ? 1 : 0
-        running: way !== 0
-        interval: 700
-        repeat: true
-        onTriggered: view.scrollToStop(view.nextStop(scroller.contentX, way))
+    // Carried to the left or right of the window, the columns scroll on that way for as long as it's held there: with the
+    // pointer near that side, or the component past it, wherever it's held by. Faster the further it is.
+    FrameAnimation {
+        // How fast: 0 not at all, 1 the fastest to the right, -1 to the left
+        readonly property real push: {
+            if (!view.carrying || view.carriedBy.x === 0)
+                return 0
+            const right = view.carriedBy.x > 0, frame = view.carriedFrame
+            const pointer = right ? view.width - view.carriedAt.x : view.carriedAt.x
+            const past = right ? frame.x + frame.width - view.width : -frame.x
+            return (right ? 1 : -1) * Math.max(0, Math.min(1, Math.max((80 - pointer) / 60, (past - 40) / 300)))
+        }
+        running: push !== 0
+        onTriggered: {
+            // At most 1200 pixels a second, as far as the columns went when it was picked up
+            const last = view.columnX(view.carriedStart.length, view.carriedStart) - view.stripGap + MaximizedSize.sideMargin - view.width
+            const at = scroller.contentX - view.carriedShift
+            scroller.contentX = view.carriedShift + Math.max(Math.min(0, at), Math.min(Math.max(last, at, 0), at + push * 1200 * Math.min(frameTime, 0.05)))
+            view.makeRoom()
+        }
     }
+
     // The one room is made for (its name and colour, on its placeholder)
     property ComponentFrame roomFrame: null
     // The lens says the one it carried was let go, its picture at `from` in this view: with room made for it, it's
