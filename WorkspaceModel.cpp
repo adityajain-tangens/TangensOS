@@ -126,6 +126,14 @@ void WorkspaceModel::setGroupNames(const QVariantList &names)
     emit groupNamesChanged();
 }
 
+void WorkspaceModel::setMaximizedColumns(const QVariantList &columns)
+{
+    if (m_maximizedColumns == columns)
+        return;
+    m_maximizedColumns = columns;
+    emit maximizedColumnsChanged();
+}
+
 void WorkspaceModel::setStackedOn(int component, const QString &host, int x, int y)
 {
     const QString id = m_ids.at(component);

@@ -11,10 +11,9 @@ import QtQuick.Effects
 // The workspace behind flies in with the first one, as if the camera went to it (like the prototype): its place on the
 // workspace grows and slides exactly as it does here, so the two stay together and the others move out of the way.
 // The other components are shown small around them (MaximizedComponentsViewItem). Tapping one of those shows
-// it here too. They're laid out in rows of two, the last one in the middle when there's an odd number,
-// placed like on the workspace: higher ones in higher rows, left ones on the left,
-// as big as fits in nearly the whole window (MaximizedSize.qml area()), each keeping its shape (two side by side: halves).
-// Their corners resize them, like on the workspace. Above each, at the right, a glass button
+// it here too. One on its own is as big as fits in nearly the whole window (MaximizedSize.qml area()), and its corners
+// resize it, like on the workspace. Several are in columns, one or two in each (columns): bars between them resize them,
+// and dragged by its tab, one goes to another column. How they're left is kept with the workspace. Above each, at the right, a glass button
 // shrinks them back, like clicking outside them, and a glass X button deletes that one.
 // Clicking outside them shrinks them all back to their places and hands them back to the workspace, while the
 // workspace flies back out to where it was. Being the
@@ -49,34 +48,233 @@ Item {
 
     // True to maximize a component's whole group with it, or the ones fanned behind it. False: just it.
     readonly property bool maximizeFan: true
-    // True while they're shown in columns, side by side, scrolled sideways: more than two of them. (Two are halves, as
-    // always, which is the same two columns.) The first has a column of its own, the others share theirs two by two, one
-    // above the other.
-    readonly property bool strip: maximizeFan && frames.length > 2
-    readonly property int stripColumns: 1 + Math.ceil((frames.length - 1) / 2)
+    // Several are shown in columns, side by side, scrolled sideways: one in each, or two, one above the other. Each is
+    // { width: in columnWidths, frames: the one or two in it, from the top, heights: how much of the height each takes,
+    // 0..1 }. Resized by the bars between them (handles), and moved by their tabs (pickUp()). Two in a column fill it; one
+    // on its own does too, unless it was moved there smaller. Empty while only one is shown.
+    property var columns: []
+    readonly property bool strip: columns.length > 0 && frames.length > 1
+    readonly property int stripColumns: columns.length
     readonly property real stripGap: 24
     // The space kept on each side, for the next and previous columns to peek in, when there are more than two
     readonly property real stripInset: stripColumns > 2 ? 80 : MaximizedSize.sideMargin
-    // Two columns fill the window, less that
+    // Two columns this wide fill the window, less that
     readonly property real columnWidth: Math.max(1, Math.round((width - 2 * stripInset - stripGap) / 2))
-    readonly property real stripWidth: 2 * MaximizedSize.sideMargin + stripColumns * (columnWidth + stripGap) - stripGap
+    readonly property real stripWidth: columnX(stripColumns) - stripGap + MaximizedSize.sideMargin
+    // The least a component can be made: a share of the height, its tab included, and in columnWidths
+    readonly property real leastHeight: Math.min(0.4, 200 / stripHeight)
+    readonly property real leastWidth: Math.min(0.9, 300 / columnWidth)
+    // The height two in a column share
+    readonly property real stripHeight: Math.max(1, MaximizedSize.area(width, height).height - stripGap)
+
+    // A column's left side, before scrolling, and its width. One on its own is as wide as the window.
+    function columnX(c) {
+        let x = MaximizedSize.sideMargin
+        for (let i = 0; i < c; i++)
+            x += columnSpan(i) + stripGap
+        return x
+    }
+    function columnSpan(c) {
+        return columns.length === 1 ? MaximizedSize.area(width, height).width : Math.round(columns[c].width * columnWidth)
+    }
+    // Which column of these a component is in (c), and its place there from the top (r); null when it's in none
+    function placeIn(cols, frame) {
+        const c = cols.findIndex(col => col.frames.includes(frame))
+        return c < 0 ? null : { c: c, r: cols[c].frames.indexOf(frame) }
+    }
     // Where the one at this place in frames goes in the columns, its tab included, before scrolling
     function stripCard(i) {
-        const place = MaximizedSize.area(width, height)
-        const column = Math.ceil(i / 2), half = Math.round((place.height - stripGap) / 2)
-        return Qt.rect(place.x + column * (columnWidth + stripGap), i > 0 && i % 2 === 0 ? place.y + half + stripGap : place.y,
-                       columnWidth, i === 0 ? place.height : half)
+        const at = placeIn(columns, frames[i])
+        if (at === null)
+            return Qt.rect(0, 0, 1, 1)
+        const place = MaximizedSize.area(width, height), col = columns[at.c]
+        const height0 = col.heights[at.r] === 1 ? place.height : Math.round(col.heights[at.r] * stripHeight)
+        // At the bottom: the second one, or one being made smaller from its top
+        return Qt.rect(columnX(at.c), at.r === 1 || col.atBottom ? place.y + place.height - height0 : place.y, columnSpan(at.c), height0)
     }
+
+    // The columns these are shown in: as they were left the last time (WorkspaceModel maximizedColumns), new ones two by
+    // two after those. The first time, the first has a column of its own.
+    function columnsFor(all) {
+        const pairs = (list) => {
+            const out = []
+            for (let i = 0; i < list.length; i += 2)
+                out.push({ width: 1, frames: list.slice(i, i + 2), heights: i + 1 < list.length ? [0.5, 0.5] : [1] })
+            return out
+        }
+        const saved = savedColumns(id => all.some(f => f.componentId === id))
+            .map(col => ({ width: col.width, frames: col.ids.map(id => all.find(f => f.componentId === id)), heights: col.heights }))
+        const left = all.filter(f => placeIn(saved, f) === null)
+        return settle(saved.length > 0 ? saved.concat(pairs(left)) : pairs(left.slice(0, 1)).concat(pairs(left.slice(1))))
+    }
+    // The saved columns, with only the components whose id passes `wanted`
+    function savedColumns(wanted) {
+        const out = []
+        for (const col of workspace.components.maximizedColumns) {
+            const ids = Array.from(col.ids), kept = ids.filter(wanted)
+            if (kept.length > 0)
+                out.push({ width: col.width, ids: kept, heights: kept.length < ids.length ? [1] : Array.from(col.heights) })
+        }
+        return out
+    }
+    function saveColumns() {
+        // Everything else's stay, except those of deleted ones
+        const others = workspace.allFrames().filter(f => !frames.includes(f)).map(f => f.componentId)
+        workspace.components.maximizedColumns = savedColumns(id => others.includes(id)).concat(
+            columns.map(col => ({ width: col.width, ids: col.frames.map(f => f.componentId), heights: col.heights })))
+    }
+
+    // These columns after a change: none empty, and wide enough together to fill the window, by widening one that
+    // `keep` isn't in. Just two always fill it exactly.
+    function settle(cols, keep) {
+        const out = cols.filter(col => col.frames.length > 0)
+        const kept = out.find(col => col.frames.includes(keep)) ?? out[0]
+        const other = out.filter(col => col !== kept).pop()
+        if (out.length === 1) {
+            kept.width = 1
+        } else if (out.length === 2) {
+            kept.width = Math.min(kept.width, 2 - leastWidth)
+            other.width = 2 - kept.width
+        } else if (out.length > 2) {
+            other.width += Math.max(0, 2 - out.reduce((sum, col) => sum + col.width, 0))
+        }
+        return out
+    }
+    function copyOf(cols) {
+        return cols.map(col => ({ width: col.width, frames: col.frames.slice(), heights: col.heights.slice() }))
+    }
+    // Takes a component out of its column; the one left there fills it. (An empty column stays until settle().)
+    function takeOut(cols, frame) {
+        const at = placeIn(cols, frame), col = cols[at.c]
+        col.frames.splice(at.r, 1)
+        col.heights = col.frames.map(() => 1)
+    }
+    // Puts a component with no room in its column at the top of this one, the next. The second one there, if any, goes on
+    // to the one after, and so on; past the last, in a new one.
+    function pushInto(cols, c, frame, height) {
+        if (c >= cols.length)
+            cols.push({ width: 1, frames: [], heights: [] })
+        const col = cols[c], second = col.frames[1], secondHeight = col.heights[1]
+        const h = Math.max(leastHeight, Math.min(height, 1 - leastHeight))
+        col.heights = col.frames.length > 0 ? [h, 1 - h] : [1]
+        col.frames = [frame].concat(col.frames.slice(0, 1))
+        if (second !== undefined)
+            pushInto(cols, c + 1, second, secondHeight)
+    }
+
+    // Changes the columns: the components follow at once, or slide over when any goes to another place
+    function setColumns(cols) {
+        const order = (all) => all.map(col => col.frames.map(f => f.componentId).join()).join("|")
+        if (order(cols) === order(columns)) {
+            columns = cols
+            return
+        }
+        slideAfter(() => {
+            columns = cols
+            scroller.contentX = nearestStop(scroller.contentX)
+        })
+    }
+
+    // The bars they're resized by: between each two columns ("width"), between the two in a column ("between"), and over and
+    // under one on its own in its column ("top", "bottom"). Not made again while one is dragged, which would end the drag.
+    property bool handling: false
+    property var handles: []
+    function updateHandles() {
+        if (handling)
+            return
+        const out = []
+        columns.forEach((col, c) => {
+            if (c + 1 < columns.length)
+                out.push({ kind: "width", c: c })
+            for (const kind of col.frames.length === 2 ? ["between"] : ["top", "bottom"])
+                out.push({ kind: kind, c: c })
+        })
+        handles = out
+    }
+    onColumnsChanged: updateHandles()
+    // The middle of a bar, before scrolling
+    function handlePoint(handle) {
+        const c = handle.c, col = columns[c]
+        if (col === undefined)
+            return Qt.point(0, 0)
+        const place = MaximizedSize.area(width, height)
+        if (handle.kind === "width")
+            return Qt.point(columnX(c) + columnSpan(c) + stripGap / 2, place.y + place.height / 2)
+        return Qt.point(columnX(c) + columnSpan(c) / 2, handle.kind === "top" ? place.y - stripGap / 2
+            : place.y + (col.heights[0] === 1 ? place.height : col.heights[0] * stripHeight) + stripGap / 2)
+    }
+    // The columns `start`, with this bar dragged this far. Sideways, one of the columns beside it grows as the other shrinks.
+    // Up or down, so do the two components; one made too small goes to the next column, and the other fills this one. One on
+    // its own shrinks, and once there's room beside it, the nearest one from the next column comes in there (from the
+    // previous one, over it), or from the other side when there's none.
+    function resized(start, handle, dx, dy) {
+        const cols = copyOf(start), c = handle.c, col = cols[c]
+        if (handle.kind === "width") {
+            const next = cols[c + 1], both = col.width + next.width
+            const least = Math.min(leastWidth, both / 2)
+            col.width = Math.max(least, Math.min(col.width + dx / columnWidth, both - least))
+            next.width = both - col.width
+            return cols
+        }
+        if (handle.kind === "between") {
+            const h = col.heights[0] + dy / stripHeight
+            if (h >= leastHeight && h <= 1 - leastHeight) {
+                col.heights = [h, 1 - h]
+            } else {
+                const out = col.frames[h < leastHeight ? 0 : 1]
+                takeOut(cols, out)
+                pushInto(cols, c + 1, out, 0.5)
+            }
+            return settle(cols)
+        }
+        const under = handle.kind === "bottom", was = col.heights[0]
+        const h = Math.max(leastHeight, Math.min(1, was + (under ? dy : -dy) / stripHeight))
+        col.heights = [h]
+        col.atBottom = !under && h < was
+        if (h < was && 1 - h >= leastHeight) {
+            const next = cols[c + 1]?.frames[0], previous = cols[c - 1]?.frames.slice(-1)[0]
+            const other = under ? next ?? previous : previous ?? next
+            takeOut(cols, other)
+            col.frames = under ? [col.frames[0], other] : [other, col.frames[0]]
+            col.heights = under ? [h, 1 - h] : [1 - h, h]
+            col.atBottom = false
+        }
+        return settle(cols)
+    }
+    // The bar let go: one on its own that nothing came in beside fills its column again
+    function endResize() {
+        handling = false
+        const cols = copyOf(columns)
+        for (const col of cols)
+            if (col.frames.length === 1 && col.heights[0] > 1 - leastHeight)
+                col.heights = [1]
+        slideAfter(() => {
+            columns = cols
+            scroller.contentX = nearestStop(scroller.contentX)
+        })
+        saveColumns()
+    }
+
     // True for the columns to scroll page by page: they only come to rest with whole columns showing, the next and previous
     // ones peeking in. Each scroll goes one column on, so one that was only peeking in is all there. A longer drag goes on
     // as many as it went past. False: they rest wherever they're let go.
     readonly property bool paged: true
-    // The places they rest at: the first two columns at the left edge, the last two at the right one, two others in the middle
+    // The places they rest at: each column at the left, the previous one peeking in, as far as the last one at the right edge
     readonly property list<real> stops: {
         const all = [0], last = Math.max(0, stripWidth - width)
-        for (let i = 1; i < stripColumns - 2; i++)
-            all.push(i * (columnWidth + stripGap) + MaximizedSize.sideMargin - stripInset)
+        for (let c = 1; c < stripColumns; c++) {
+            const x = columnX(c) - stripInset
+            if (x > 0 && x < last - 1)
+                all.push(x)
+        }
         return last > 0 ? all.concat([last]) : all
+    }
+    // The nearest one where all of this component is seen
+    function stopFor(frame) {
+        const c = placeIn(columns, frame).c, left = columnX(c), right = left + columnSpan(c)
+        const near = (all) => all.reduce((best, stop) => Math.abs(stop - scroller.contentX) < Math.abs(best - scroller.contentX) ? stop : best)
+        const seen = Array.from(stops).filter(stop => left >= stop && right <= stop + width)
+        return seen.length > 0 ? near(seen) : nearestStop(left - stripInset)
     }
     function nearestStop(x) {
         return stops.reduce((best, stop) => Math.abs(stop - x) < Math.abs(best - x) ? stop : best, 0)
@@ -102,8 +300,8 @@ Item {
     }
     // How much of its column is scrolled past the left of the window (below 0) or the right (above 0), -1..1
     function stripOut(i) {
-        const x = stripCard(i).x - scroller.contentX
-        return Math.max(-1, Math.min(0, x / columnWidth)) + Math.min(1, Math.max(0, (x + columnWidth - width) / columnWidth))
+        const card = stripCard(i), x = card.x - scroller.contentX
+        return Math.max(-1, Math.min(0, x / card.width)) + Math.min(1, Math.max(0, (x + card.width - width) / card.width))
     }
     // The size of the component itself there, at full size
     function stripSize(i) {
@@ -136,7 +334,7 @@ Item {
     // Real apps' windows (AppSnapshotItem) can't move along smoothly, so they're hidden while the columns are scrolled, or
     // the shown ones slide to other places, and come back once that stops. Only those of columns that are all on screen:
     // one that's just peeking in shows its picture.
-    readonly property bool moving: scroller.moving || outside.swiping || pager.running || sliding && glide.running
+    readonly property bool moving: scroller.moving || outside.swiping || pager.running || sliding && glide.running || handling || carrying
     onMovingChanged: hideWindows()
     function hideWindows() {
         frames.forEach((frame, i) => frame.windowHidden = moving || strip && Math.abs(stripOut(i)) > 0.001)
@@ -163,8 +361,7 @@ Item {
         const place = MaximizedSize.area(width, height)
         if (aspects.length === 2) {
             const split = MaximizedSize.splitGap
-            // The left one takes leftShare of the width (splitShare), the right one the rest
-            const leftWidth = (place.width - split) * leftShare, halfHeight = place.height - closeSpace
+            const leftWidth = (place.width - split) / 2, halfHeight = place.height - closeSpace
             const top = place.y + closeSpace
             return aspects.map((aspect, i) => {
                 const x = i === 0 ? place.x : place.x + leftWidth + split
@@ -198,19 +395,6 @@ Item {
         return rects
     }
 
-    // Two side by side: how much of the width the first in frames takes, 0..1. The handle between them changes it
-    // (splitHandle). Each new pair starts at halves (show()).
-    property real splitShare: 0.5
-    // ... and how much the one on the left takes: the first's, or while they've traded halves, the other's, each still at
-    // least 220 pixels wide if the window gets narrower. With one shown and room made beside it, halves.
-    readonly property real leftShare: frames.length !== 2 ? 0.5 : allowedShare(flipped ? 1 - splitShare : splitShare)
-    // The share that leaves each at least 220 pixels wide (the prototype's), closest to `share`
-    function allowedShare(share) {
-        const all = MaximizedSize.area(width, height).width - MaximizedSize.splitGap
-        const least = Math.min(0.5, 220 / Math.max(1, all))
-        return Math.min(1 - least, Math.max(least, share))
-    }
-
     // Room for one more beside the one shown, while one is carried out of the lens over this view, like the prototype's
     // (renderer.js sideAt(), setPreview()): over the left half of where maximized components go (MaximizedSize.qml:
     // nearly the whole window, area()), room on the left; over the right half, on the right; elsewhere (the margins round
@@ -227,18 +411,16 @@ Item {
         const all = Array.from(aspects)
         if (roomSide >= 0)
             all.splice(roomSide, 0, roomAspect)
-        return flipped ? all.reverse() : all
+        return all
     }
     readonly property var slotKeeps: {
         const all = frames.map(f => f.isPicture)
         if (roomSide >= 0)
             all.splice(roomSide, 0, roomKeeps)
-        return flipped ? all.reverse() : all
+        return all
     }
-    // The slot of the shown one at this place in frames: after the room, one further along; flipped, the other one's
+    // The slot of the shown one at this place in frames: after the room, one further along
     function slotOf(i) {
-        if (flipped)
-            return 1 - i
         return roomSide >= 0 && i >= roomSide ? i + 1 : i
     }
     // True when a component this wide is too narrow for its tab's items on one row: the ones that can go on a second
@@ -317,16 +499,54 @@ Item {
             frames.forEach((frame, i) => frame.heldLayout = frame.layoutFor(slots[i].width, slots[i].height))
     }
 
-    // Swapping two side by side, like the prototype's (renderer.js dragSides()): one is carried by the row above it (its
-    // tab, or the empty part), in front of the other. Each time the pointer crosses the middle, the other slides to the
-    // half left free. Let go, the one carried slides into its half.
-    // The one carried (or carried last), true while it's in the hand, and where it was picked up
+    // Moving one to another column, by its tab, or the empty part beside it: it follows the pointer, at the size it has,
+    // and a grey mark shows where it'll go (dropAt). Nothing else moves until it's let go.
+    // The one carried (or carried last), true while it's in the hand, where it was picked up, and where the pointer is
     property ComponentFrame carriedFrame: null
     property bool carrying: false
     property point carriedFrom
-    // True while the two have traded halves but it's still in the hand. Their order in frames only changes once it's let
-    // go (letGo()): that makes their tabs anew, which would end the drag.
-    property bool flipped: false
+    property point carriedAt
+    // Where it goes if let go now: { c, r }: in this column, at the top or bottom; { c, fresh: true }: in a new column
+    // before this one; or null: back where it was. Near the sides of a column, or too tall to share one, it's a new one.
+    readonly property var dropAt: {
+        if (!carrying)
+            return null
+        const from = placeIn(columns, carriedFrame)
+        if (from === null)
+            return null
+        const x = carriedAt.x + scroller.contentX
+        let c = 0
+        while (c + 1 < columns.length && x >= columnX(c + 1) - stripGap / 2)
+            c++
+        const across = (x - columnX(c)) / columnSpan(c), side = columns[from.c].heights[from.r] <= 1 - leastHeight ? 0.15 : 0.5
+        const alone = columns[from.c].frames.length === 1
+        if (across < side || across >= 1 - side) {
+            const at = across < side ? c : c + 1
+            return alone && (at === from.c || at === from.c + 1) ? null : { c: at, fresh: true }
+        }
+        const place = MaximizedSize.area(width, height), r = carriedAt.y < place.y + place.height / 2 ? 0 : 1
+        return c === from.c && (alone || r === from.r) ? null : { c: c, r: r }
+    }
+    // These columns with a component moved there. It keeps its size: the column takes its width, and the one it shares it
+    // with takes the rest of the height. One that was in its place goes to the next column (pushInto()).
+    function moved(start, frame, to) {
+        const cols = copyOf(start), from = placeIn(cols, frame)
+        const width = cols[from.c].width, h = cols[from.c].heights[from.r]
+        takeOut(cols, frame)
+        if (to.fresh) {
+            cols.splice(to.c, 0, { width: width, frames: [frame], heights: [h] })
+            return settle(cols, frame)
+        }
+        const col = cols[to.c], two = col.frames.length === 2
+        const out = two ? col.frames[to.r] : undefined, outHeight = col.heights[to.r]
+        const other = col.frames[two ? 1 - to.r : 0]
+        col.width = width
+        col.frames = to.r === 0 ? [frame, other] : [other, frame]
+        col.heights = to.r === 0 ? [h, 1 - h] : [1 - h, h]
+        if (out !== undefined)
+            pushInto(cols, to.c + 1, out, outHeight)
+        return settle(cols, frame)
+    }
     // The one in front of the other: the one carried, until it has slid into its half
     readonly property ComponentFrame frontFrame: carrying || glide.running ? carriedFrame : null
     Binding {
@@ -335,30 +555,61 @@ Item {
         value: 3
         when: view.frontFrame !== null
     }
-    function pickUp(frame) {
+    function pickUp(frame, at) {
+        if (glide.running || pager.running)
+            return
         carriedFrame = frame
         carriedFrom = Qt.point(frame.x, frame.y)
+        carriedAt = at
         carrying = true
+        // It no longer follows its slot
+        frame.x = carriedFrom.x
+        frame.y = carriedFrom.y
+        frame.opacity = 0.85
     }
-    // Moved this far from where it was picked up, the pointer now at `pointerX`. Up and down, it only follows a quarter
-    // of the way, so it stays about level.
-    function carry(dx, dy, pointerX) {
+    // Moved this far from where it was picked up, the pointer now at `at`
+    function carry(dx, dy, at) {
+        if (!carrying)
+            return
         carriedFrame.x = carriedFrom.x + dx
-        carriedFrame.y = carriedFrom.y + dy / 4
-        if ((pointerX < width / 2 ? 0 : 1) !== slotOf(frames.indexOf(carriedFrame)))
-            slideAfter(() => flipped = !flipped)
+        carriedFrame.y = carriedFrom.y + dy
+        carriedAt = at
     }
     function letGo() {
+        if (!carrying)
+            return
+        const to = dropAt
         slideAfter(() => {
             carrying = false
-            if (flipped) {
-                frames = Array.from(frames).reverse()
-                aspects = Array.from(aspects).reverse()
-                // Each keeps its width
-                splitShare = 1 - splitShare
-                flipped = false
-            }
+            if (to === null)
+                return
+            columns = moved(columns, carriedFrame, to)
+            scroller.contentX = stopFor(carriedFrame)
         })
+        if (to !== null)
+            saveColumns()
+    }
+    // Held near the left or right of the window, the columns scroll on, one at a time
+    Timer {
+        readonly property int way: !view.carrying ? 0 : view.carriedAt.x < 60 ? -1 : view.carriedAt.x > view.width - 60 ? 1 : 0
+        running: way !== 0
+        interval: 700
+        repeat: true
+        onTriggered: view.scrollToStop(view.nextStop(scroller.contentX, way))
+    }
+    // Where the carried one will go: the place it'll take, or a line where its new column will be
+    Rectangle {
+        z: 2
+        readonly property rect place: MaximizedSize.area(view.width, view.height)
+        readonly property var to: view.dropAt
+        readonly property var from: to !== null ? view.placeIn(view.columns, view.carriedFrame) : null
+        visible: to !== null
+        x: to === null ? 0 : view.columnX(to.c) - scroller.contentX - (to.fresh ? (view.stripGap + width) / 2 : 0)
+        y: to === null || to.fresh || to.r === 0 ? place.y : place.y + place.height - height
+        width: to === null || to.fresh ? 10 : view.columnSpan(to.c)
+        height: to === null || to.fresh ? place.height : view.columns[from.c].heights[from.r] * view.stripHeight
+        radius: to === null || to.fresh ? width / 2 : 24
+        color: Qt.rgba(0.5, 0.5, 0.5, 0.35)
     }
 
     // The one room is made for (its name and colour, on its placeholder)
@@ -462,19 +713,23 @@ Item {
                 return
             }
         }
-        // Beside others in columns: last, the others sliding over to make room, scrolled to it
-        if (maximizeFan && frames.length > 1) {
+        // Beside others: in a column of its own, last (or first, on the left of the one shown), the others sliding over to
+        // make room, scrolled to it
+        if (maximizeFan && frames.length > 0) {
             const at = from ?? workspace.areaIn(component, view)
             slideAfter(() => {
+                roomSide = -1
                 lift(component, at)
+                const added = [{ width: 1, frames: [component], heights: [1] }]
+                const cols = strip ? copyOf(columns) : [{ width: 1, frames: [frames[0]], heights: [1] }]
                 aspects = Array.from(aspects).concat([component.aspect])
                 frames = Array.from(frames).concat([component])
-                scroller.contentX = Math.max(0, stripWidth - width)
+                columns = settle(side === 0 ? added.concat(cols) : cols.concat(added))
+                scroller.contentX = stopFor(component)
             })
             return
         }
         roomSide = -1
-        splitShare = 0.5
         lift(component, from ?? workspace.areaIn(component, view))
         // Placed on the side given; or like on the workspace: the higher ones in the higher rows, and in each row, left
         // to right
@@ -513,10 +768,9 @@ Item {
         workspace.fitRect(component.area, to.width / component.area.width,
                           Qt.point(to.x + to.width / 2, to.y + to.height / 2))
     }
-    // Shows all of these, in this order, scrolled to where this one of them is seen
+    // Shows all of these, in their columns, scrolled to where this one of them is seen
     function showGroup(component, all) {
         roomSide = -1
-        splitShare = 0.5
         // Where each is drawn now: all of them before any is moved, as the fanned ones move with the one in front
         const places = all.map(f => {
             const middle = f.mapToItem(view, f.width / 2, f.height / 2)
@@ -531,10 +785,10 @@ Item {
         })
         aspects = all.map(f => f.area.width / Math.max(1, f.area.height))
         frames = all
-        // Its column on the right of the two that show; the first two columns when it's in one of them
-        const at = all.indexOf(component)
-        scroller.contentX = strip ? stops[Math.max(0, Math.ceil(at / 2) - 1)] : 0
-        flyIn(component, frameSlot(at))
+        columns = columnsFor(all)
+        scroller.contentX = 0
+        scroller.contentX = stopFor(component)
+        flyIn(component, frameSlot(all.indexOf(component)))
         glideTo(frameSlots())
     }
 
@@ -562,7 +816,13 @@ Item {
         if (i < 0 || frames.length < 2 || shrinking || switching)
             return false
         frame.leaving = true
+        carrying = false
         const change = () => {
+            if (strip) {
+                const cols = copyOf(columns)
+                takeOut(cols, frame)
+                columns = frames.length > 2 ? settle(cols) : []
+            }
             frames = Array.from(frames).filter(f => f !== frame)
             const left = Array.from(aspects)
             left.splice(i, 1)
@@ -586,6 +846,7 @@ Item {
         if (frames.length === 0 || shrinking || switching)
             return
         roomSide = -1
+        carrying = false
         shrinking = true
         arrived = false
         scroller.cancelFlick()
@@ -707,6 +968,7 @@ Item {
                 view.workspace.takeBack(frame)
             const shown = view.frames.filter(f => !view.leaving.includes(f))
             view.leaving = []
+            view.columns = []
             view.frames = shown
             view.aspects = shown.map(f => f.aspect)
             view.switching = false
@@ -756,7 +1018,8 @@ Item {
             // In the hand, it follows the pointer instead (carry())
             if (carrying && frame === carriedFrame)
                 return
-            const from = glideStarts[i], to = glideEnds[i]
+            // In columns, to where it goes now: a bar can still be dragged as they slide
+            const from = glideStarts[i], to = strip && sliding ? frameSlot(i) : glideEnds[i]
             frame.x = from.x + (to.x - from.x) * glided
             frame.y = from.y + (to.y - from.y) * glided
             frame.width = from.width + (to.width - from.width) * glided
@@ -793,6 +1056,7 @@ Item {
                 for (const frame of view.frames)
                     view.workspace.takeBack(frame)
                 view.frames = []
+                view.columns = []
                 view.resizedFrames = []
                 view.shrinking = false
             } else {
@@ -1145,48 +1409,60 @@ Item {
         popup.margins: 8
     }
 
-    // Two side by side: the gap between them, and a little of each one's inner edge, is a handle, like the prototype's
-    // (split-size.js, style.css .split-bar). Dragged left or right, the edge they share moves: one grows as the other
-    // shrinks. Over it, a small grey bar shows in the middle of the gap.
-    Item {
-        id: splitHandle
-        z: 2
-        visible: view.frames.length === 2 && !view.strip && view.arrived && !view.carrying && !view.switching && !view.shrinking
-        // The gap, and 8 pixels into each side
-        readonly property rect place: MaximizedSize.area(view.width, view.height)
-        width: MaximizedSize.splitGap + 2 * 8
-        height: place.height - view.closeSpace
-        x: place.x + (place.width - MaximizedSize.splitGap) * view.leftShare + MaximizedSize.splitGap / 2 - width / 2
-        y: place.y + view.closeSpace
+    // In columns: the bars they're resized by (handles), see-through grey, shown while the pointer is on them. Each only goes
+    // one way: sideways, or up and down.
+    Repeater {
+        model: view.handles
+        Item {
+            id: handle
+            required property var modelData
+            readonly property bool sideways: modelData.kind === "width"
+            readonly property point at: view.handlePoint(modelData)
+            // Up and down, it goes with the pointer, as what it's between can change as it's dragged
+            property point pressedAt
+            z: 2
+            visible: view.strip && view.arrived && !view.carrying && !view.switching && !view.shrinking
+            width: sideways ? view.stripGap : 140
+            height: sideways ? 140 : view.stripGap
+            x: (barDrag.active && !sideways ? pressedAt.x : at.x - scroller.contentX) - width / 2
+            y: (barDrag.active && !sideways ? pressedAt.y + barDrag.activeTranslation.y : at.y) - height / 2
 
-        HoverHandler {
-            id: splitHover
-            cursorShape: Qt.SplitHCursor
-        }
-        DragHandler {
-            id: splitDrag
-            target: null
-            cursorShape: Qt.SplitHCursor
-            // The share when the drag started; then it's that, moved by as far as the pointer has gone
-            property real startShare
-            onActiveChanged: if (active) startShare = view.splitShare
-            onActiveTranslationChanged: if (active) {
-                const all = splitHandle.place.width - MaximizedSize.splitGap
-                view.splitShare = view.allowedShare(startShare + activeTranslation.x / Math.max(1, all))
+            HoverHandler {
+                id: barHover
+                cursorShape: handle.sideways ? Qt.SplitHCursor : Qt.SplitVCursor
             }
-        }
-        Rectangle {
-            anchors.centerIn: parent
-            width: 4
-            height: 44
-            radius: 2
-            color: "#1d1d1f"
-            opacity: splitHover.hovered || splitDrag.active ? 0.25 : 0
-            Behavior on opacity { NumberAnimation { duration: 150 } }
+            DragHandler {
+                id: barDrag
+                target: null
+                cursorShape: handle.sideways ? Qt.SplitHCursor : Qt.SplitVCursor
+                // The columns as they were when the drag started: always worked out from them, so dragging back undoes it
+                property var start
+                onActiveChanged: {
+                    if (active) {
+                        handle.pressedAt = Qt.point(handle.at.x - scroller.contentX, handle.at.y)
+                        start = view.columns
+                        view.handling = true
+                    } else {
+                        // Later, as it makes this bar anew
+                        Qt.callLater(view.endResize)
+                    }
+                }
+                onActiveTranslationChanged: if (active)
+                    view.setColumns(view.resized(start, handle.modelData, activeTranslation.x, activeTranslation.y))
+            }
+            Rectangle {
+                anchors.centerIn: parent
+                width: handle.sideways ? 10 : 114
+                height: handle.sideways ? 114 : 10
+                radius: 5
+                color: "#808080"
+                opacity: barHover.hovered || barDrag.active ? 0.5 : 0
+                Behavior on opacity { NumberAnimation { duration: 150 } }
+            }
         }
     }
 
-    // Two side by side: the whole row above each is what it's carried by, to swap them (pickUp()). Behind its tab, so clicks
+    // In columns: the whole row above each is what it's carried by, to move it (pickUp()). Behind its tab, so clicks
     // on the buttons there, and selecting in a field, work as usual.
     Repeater {
         model: view.frames
@@ -1195,17 +1471,16 @@ Item {
             required property ComponentFrame modelData
             z: modelData === view.frontFrame ? 2 : -1
             x: modelData.x
-            y: modelData.y - view.closeSpace
+            y: modelData.y - height
             width: modelData.width
-            height: view.closeSpace
+            height: view.tabSpace(modelData) * view.scaleOf(modelData)
             DragHandler {
                 target: null
-                enabled: view.frames.length === 2 && view.arrived && !view.switching
-                // Let go a moment later, once this is done: it can make this row anew
-                onActiveChanged: active ? view.pickUp(row.modelData) : Qt.callLater(view.letGo)
+                enabled: view.strip && view.arrived && !view.switching && !view.shrinking
+                onActiveChanged: active ? view.pickUp(row.modelData, view.mapFromItem(null, centroid.scenePosition)) : view.letGo()
                 onCentroidChanged: if (active) view.carry(centroid.scenePosition.x - centroid.scenePressPosition.x,
                                                           centroid.scenePosition.y - centroid.scenePressPosition.y,
-                                                          centroid.scenePosition.x)
+                                                          view.mapFromItem(null, centroid.scenePosition))
             }
         }
     }

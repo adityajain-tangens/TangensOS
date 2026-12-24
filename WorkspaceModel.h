@@ -22,6 +22,9 @@ class WorkspaceModel : public QAbstractListModel
     // [{ "name": "Video chat", "ids": ["1b4e…", "9c2f…"] }]. Groups aren't kept here (they're worked out from where
     // components are), so Workspace.qml decides which group each name belongs to, and keeps this up to date.
     Q_PROPERTY(QVariantList groupNames READ groupNames WRITE setGroupNames NOTIFY groupNamesChanged)
+    // The columns components were last put in while maximized, like [{ "width": 1, "ids": ["1b4e…", "9c2f…"], "heights":
+    // [0.5, 0.5] }], in order (MaximizedViewItem.qml columns). Those of all groups together: each shows its own.
+    Q_PROPERTY(QVariantList maximizedColumns READ maximizedColumns WRITE setMaximizedColumns NOTIFY maximizedColumnsChanged)
 
 public:
     enum Role { AreaRole = Qt::UserRole, ItemRole, FileRole, TextRole, ScrollRole, IdRole, NameRole, StackedOnRole, StackOrderRole };
@@ -73,6 +76,8 @@ public:
 
     QVariantList groupNames() const { return m_groupNames; }
     void setGroupNames(const QVariantList &names);
+    QVariantList maximizedColumns() const { return m_maximizedColumns; }
+    void setMaximizedColumns(const QVariantList &columns);
 
     QRect bounds() const;
     int componentGap() const { return gap; }
@@ -81,6 +86,7 @@ public:
 signals:
     void boundsChanged();
     void groupNamesChanged();
+    void maximizedColumnsChanged();
     void componentGapChanged();
 
 private:
@@ -131,4 +137,5 @@ private:
     // The places of the components not fanned behind another, the ones that take space on the workspace
     QList<QRect> laidOut() const;
     QVariantList m_groupNames;
+    QVariantList m_maximizedColumns;
 };
