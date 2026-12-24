@@ -4,14 +4,13 @@ import QtQuick.Effects
 import "LiftKeyframes.js" as LiftKeyframes
 
 // The frame every component sits in. Drag it from anywhere to move it, or a corner to resize it.
-// What sits inside is a ComponentItem, named in the model (see WorkspaceModel.cpp). On the workspace at full size it can be
-// used, and the component is then dragged and clicked by its tab (hoverBar). Zoomed out it's only shown: it's turned off,
-// so clicks, typing and the scroll wheel never reach it.
-// Clicking it sends clicked(), and MaximizedViewItem shows it maximized, where it can be used (zoomed out, it zooms in
-// first: Workspace.qml).
-// Everything in it (its margins, what's inside) is laid out at the size it has when maximized on its own, or on the
-// workspace 0.7 times that (previewLayout), whatever size it's shown at, and shrunk as one to fit (shrink). So it looks the
-// same at every zoom, just smaller, and zooming lays nothing out again: only how much it's shrunk changes.
+// What sits inside is a ComponentItem, named in the model (see WorkspaceModel.cpp). On the workspace it's only
+// shown: hovering, clicks, typing and the scroll wheel never reach it, but it looks the same as when it can be used.
+// Clicking it, or its tab (hoverBar), sends clicked(), and MaximizedViewItem shows it maximized, where it can be used
+// (zoomed out, it zooms in first: Workspace.qml).
+// Everything in it (its margins, what's inside) is laid out at the size it has when maximized on its own,
+// whatever size it's shown at, and shrunk as one to fit (shrink). So it looks the same everywhere, just smaller, and
+// maximizing it or zooming lays nothing out again: only how much it's shrunk changes.
 Rectangle {
     id: frame
 
@@ -84,16 +83,6 @@ Rectangle {
     // True while it's shown big in MaximizedViewItem: what's inside can be used,
     // and it can't be dragged or deleted
     property bool maximized: false
-    // True while what's inside can be used on the workspace, and while something is moving there, or in front of it, that
-    // an app's window would be in the way of (AppSnapshotItem). Workspace.qml fills them in.
-    property bool usable: false
-    property bool appsAway: false
-    // True when presses on it are for what's inside, not for dragging or clicking the component. Not for what has nothing
-    // to use in it, like an image.
-    readonly property bool contentUsed: usable && !["", "ImageItem", "DropZoneItem"].includes(item)
-                                        && !(content.item?.previewOnly ?? false)
-    // True while the mouse is pressed on what's inside, for the workspace not to be dragged by it
-    property bool contentPressed: false
     // True from when it starts going back to the workspace, until it's there and no longer maximized
     property bool leaving: false
 
@@ -139,13 +128,10 @@ Rectangle {
     // (MaximizedSize.qml). Before it's in a window, its own size. While its layout is held (heldLayout), that one.
     readonly property real layoutWidth: layoutHeld ? heldLayout.width : layoutFor(width, height).width
     readonly property real layoutHeight: layoutHeld ? heldLayout.height : layoutFor(width, height).height
-    // On the workspace, how big it's laid out against the size it has when maximized: smaller, so what's in it looks bigger
-    readonly property real previewLayout: 0.7
     // The size it's laid out at when it's shown at this size
     function layoutFor(shownWidth, shownHeight) {
         const w = Window.width > 0
-            ? Math.max(1, Math.round(MaximizedSize.single(Window.width, Window.height, shownWidth / Math.max(1, shownHeight)).width
-                                     * (maximized ? 1 : previewLayout)))
+            ? Math.max(1, Math.round(MaximizedSize.single(Window.width, Window.height, shownWidth / Math.max(1, shownHeight)).width))
             : Math.max(1, shownWidth)
         return Qt.size(w, Math.max(1, Math.round(w * shownHeight / Math.max(1, shownWidth))))
     }
@@ -570,14 +556,7 @@ Rectangle {
     property bool hoverAllowed: true
     property bool hoverBlocked: false
     // The pointer is on it, or in the space above it where its tab is (hoverBar)
-    readonly property bool pointerOver: hoverDetector.hovered || barHovered || pointed
-    // The same, as Workspace.qml looks it up: what can be used inside keeps the hovering to itself, and an app's window is
-    // in front of it
-    property bool pointed: false
-    // Whether this point, in its own coordinates, is on it, or in the space above it while its tab is there
-    function reaches(p) {
-        return p.x >= 0 && p.x <= width && p.y >= (barShown ? hoverBar.y : 0) && p.y <= height
-    }
+    readonly property bool pointerOver: hoverDetector.hovered || barHovered
     onPointerOverChanged: if (!pointerOver) hoverBlocked = false
     readonly property bool hovered: pointerOver && hoverAllowed && !hoverBlocked && !maximized
     // How hovered its glow is: 0 not at all, 1 fully. Eased like the prototype's (config.js LIGHT): waking over
@@ -612,11 +591,6 @@ Rectangle {
         target: frame
         property: "heldAmount"
         easing.type: Easing.BezierSpline
-    }
-
-    // Only notices the pointer: clicks, drags and hovering still reach everything in it
-    HoverHandler {
-        id: hoverDetector
     }
 
     // Hovered on the workspace, the tab it has when maximized shows above it, with only its title on it, and an X button
@@ -802,8 +776,7 @@ Rectangle {
         }
     }
 
-    // Hold anywhere on the frame, or on its glass tab (hoverBar), to drag it; only on the tab while what's inside is used
-    // (contentUsed). Behind what's inside, so in a GridItem a
+    // Hold anywhere on the frame, or on its glass tab (hoverBar), to drag it. Behind what's inside, so in a GridItem a
     // press on a file drags the file.
     Item {
         id: holdArea
@@ -814,7 +787,7 @@ Rectangle {
         // Where presses count: the frame, and the tab above it, but not the empty space beside the tab
         containmentMask: QtObject {
             function contains(point: point): bool {
-                const right = point.y >= holdArea.above ? (frame.contentUsed ? 0 : frame.width)
+                const right = point.y >= holdArea.above ? frame.width
                             : frame.barShown ? (hoverBar.item?.tabWidth ?? 0) * hoverBar.scale : 0
                 return point.x >= 0 && point.x < right && point.y >= 0 && point.y <= holdArea.height
             }
@@ -884,18 +857,28 @@ Rectangle {
             height: frame.layoutHeight
             transform: Scale { xScale: frame.shrink; yScale: frame.shrinkDown }
 
+            SystemPalette { id: activeColors; colorGroup: SystemPalette.Active }
+
             // What's inside: loads the file the model names, like TextFieldItem.qml
             Loader {
                 id: content
                 // Right to the frame's edges: no margin around it
                 anchors.fill: parent
                 source: frame.item === "" ? "" : frame.item + ".qml"
-                // Turned off, so it gets no clicks, typing, hovering or scrolling: a web page can't be used.
+                // Turned off, so it gets no clicks, typing or scrolling: a web page can't be used. Hovering is kept from it by
+                // hoverDetector, as Qt still gives it to items that are turned off.
                 // Items whose files can be dragged out, like GridItem, stay on so their files can be dragged.
                 // They turn off everything else in them themselves.
-                // When maximized, or on the workspace at full size, it's on and can be used.
+                // When maximized, it's on and can be used.
                 // Fanned, nothing in it can be used or dragged out.
-                enabled: frame.maximized || frame.usable || !frame.fanned && item !== null && "draggedOut" in item
+                enabled: frame.maximized || !frame.fanned && item !== null && "draggedOut" in item
+                // Turned off, it looks the same as on, not grayed out
+                palette.disabled {
+                    text: Qt.alpha(activeColors.text, 1)
+                    buttonText: activeColors.buttonText
+                    highlight: activeColors.highlight
+                    highlightedText: Qt.alpha(activeColors.highlightedText, 1)
+                }
                 // Items that show a file, like ImageItem, follow this component's file. It's a binding, not a
                 // one-time copy, because when a DropZoneItem is swapped for one (WorkspaceModel::replaceItem),
                 // the new item loads before the file arrives.
@@ -921,9 +904,7 @@ Rectangle {
                     if ("draggedOut" in item) item.draggedOut.connect(frame.fileDraggedOut)
                     if ("shaped" in item) item.shaped.connect(frame.reshapeWanted)
                     if ("screenAreaWanted" in item) item.screenAreaWanted.connect(frame.areaFor)
-                    if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized || frame.usable)
-                    if ("usable" in item) item.usable = Qt.binding(() => frame.usable)
-                    if ("away" in item) item.away = Qt.binding(() => frame.appsAway)
+                    if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized)
                     if ("leaving" in item) item.leaving = Qt.binding(() => frame.leaving)
                     if ("maximized" in item) item.maximized = Qt.binding(() => frame.maximized)
                     if ("shrink" in item) item.shrink = Qt.binding(() => frame.shrink)
@@ -944,20 +925,15 @@ Rectangle {
 
             // A right click asks the AI about what's inside. Items that have something to ask about give it with
             // askContext(), like TextFieldItem, for the spot that was clicked in them.
-            // In front of what's inside, so a note or web page doesn't open its own menu instead: it takes the press
-            // for itself (WithinBounds). A TapHandler rather than a MouseArea, which would set an arrow cursor over
-            // everything inside, hiding a note's text cursor or a web page's own.
+            // In front of what's inside, so a note doesn't open its own menu instead: it takes the press for itself
+            // (WithinBounds). Not for a web page, which opens its own menu, or the site's. A TapHandler rather than a
+            // MouseArea, which would set an arrow cursor over everything inside, hiding a note's text cursor or a web
+            // page's own.
             Item {
                 id: rightClick
                 anchors.fill: parent
-                // Only notices the press (contentPressed)
-                PointHandler {
-                    enabled: frame.contentUsed
-                    acceptedButtons: Qt.LeftButton
-                    onActiveChanged: frame.contentPressed = active
-                }
                 TapHandler {
-                    enabled: !frame.fanned
+                    enabled: !frame.fanned && frame.item !== "WebViewItem"
                     acceptedButtons: Qt.RightButton
                     gesturePolicy: TapHandler.WithinBounds
                     onPressedChanged: if (pressed) {
@@ -1048,6 +1024,17 @@ Rectangle {
                     }
                 }
             }
+        }
+    }
+
+    // Notices the pointer, and keeps hovering from what's inside, which turning it off doesn't. Clicks and drags go through.
+    Item {
+        anchors.fill: parent
+        HoverHandler {
+            id: hoverDetector
+            enabled: !frame.maximized
+            blocking: true
+            cursorShape: Qt.ArrowCursor
         }
     }
 

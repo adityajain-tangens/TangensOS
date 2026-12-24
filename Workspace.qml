@@ -8,7 +8,7 @@ import QtQuick
 // There are two zoom levels: full size, and half size. Pinching the trackpad or turning the mouse wheel goes from one to
 // the other around the pointer (see stepZoom()). Clicking a component at half size goes to full size the same way, and
 // clicking an empty spot at full size goes to half size; a right click there adds a component instead. At
-// full size, what's in the components can be used, and clicking a component's tab shows it maximized.
+// full size, clicking a component shows it maximized, where what's in it can be used.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
     id: workspace
@@ -53,50 +53,16 @@ Flickable {
     // components would slide out from under the pointer.
     property rect boundsAtDragStart
 
-    // True while what's in the components can be used: at full size, with none maximized
-    readonly property bool usable: enabled && zoom === 1 && !fitGlide.running
-    // True while apps' windows can't be in front of their components (AppSnapshotItem): something is moving, or a popup of
-    // ours is open (popupOpen, Main.qml fills it in)
-    property bool popupOpen: false
     // True while the bar at the bottom is being typed in (SearchBarItem, Main.qml fills it in)
     property bool barTyping: false
-    property bool resizing: false
-    readonly property bool appsAway: movingFrame !== null || moving || scrollKeeper.active || resizing || popupOpen
-    // Not dragged by a press on what's in a component, like selecting text
-    property bool contentPressed: false
-    interactive: !contentPressed
-
-    // A scroll that's moving the workspace keeps moving it, whatever comes under the pointer
-    ScrollKeeper {
-        id: scrollKeeper
-        flickable: workspace
-    }
-
-    // The component under the pointer while they can be used, looked up a few times a second (ComponentFrame pointed).
-    // It stays the same one while the pointer goes over its tab, though that's in front of the one above.
-    property ComponentFrame pointedFrame: null
-    onUsableChanged: if (!usable) pointedFrame = null
-    Timer {
-        interval: 100
-        repeat: true
-        running: workspace.usable
-        onTriggered: {
-            const at = MousePosition.position()
-            const p = workspace.mapFromGlobal(at.x, at.y)
-            const under = (frame) => frame.reaches(frame.mapFromItem(workspace, p.x, p.y))
-            // An open fan is in front of the components under it
-            if (!workspace.contains(p) || workspace.pointedFan !== null)
-                workspace.pointedFrame = null
-            else if (workspace.pointedFrame === null || !under(workspace.pointedFrame))
-                workspace.pointedFrame = workspace.frames().find(under) ?? null
-        }
-    }
 
     // How big everything is drawn: 1 is full size, 0.5 half size, as if seen from farther back.
     // It rests at one of these two, and glides between them (see fitRect()). Only showing a component maximized
     // (MaximizedViewItem) takes it elsewhere meanwhile.
-    property real zoom: 1
+    property real zoom: onlyZoomedOut ? zoomedOut : 1
     readonly property real zoomedOut: 0.5
+    // True to always stay at half size, without the full size level
+    readonly property bool onlyZoomedOut: false
     // While zooming: the spot that stays put on screen, in the workspace at full size and in the window
     property point zoomSpot
     property point zoomSpotInWindow
@@ -488,8 +454,8 @@ Flickable {
     // moved or resized, as it reads them all.
     readonly property var groups: allGroups()
     // True while hovering a component doesn't wake its glow: while something is dragged, or the workspace is zooming
-    // (ComponentFrame.qml hoverAllowed), like the prototype's
-    readonly property bool hoverQuiet: movingFrame !== null || fitGlide.running
+    // (ComponentFrame.qml hoverAllowed), like the prototype's, or a component is maximized in front of it
+    readonly property bool hoverQuiet: movingFrame !== null || fitGlide.running || maximizedFrames.length > 0
 
     // The same, the maximized ones counted in their places, for the groups' glow colours: a group keeps its colour
     // while one of it is maximized
@@ -619,6 +585,8 @@ Flickable {
     // With a component (`frame`), all of it ends up in view, with its tab above it and 16 pixels around them, moved over
     // no more than that takes. One too big for the window shows its top left.
     function stepZoom(inward, inWindow, frame) {
+        if (onlyZoomedOut)
+            return
         // Where the view is, or is gliding to
         const now = fitGlide.running ? zoomGlide.to : zoom
         const level = inward ? 1 : zoomedOut
@@ -686,8 +654,7 @@ Flickable {
     onZoomSpotInWindowChanged: applySpot()
 
     // Pinching the trackpad: apart steps in, together steps out, around the fingers, after a small pinch (10%).
-    // Turning back steps the other way after a small pinch again. At full size, what's in the component under the fingers
-    // may keep the pinch to itself, like a web page.
+    // Turning back steps the other way after a small pinch again.
     PinchHandler {
         target: null
         // Not the mouse: the first click after a pinch would wake it, with a scale that makes no sense
@@ -726,8 +693,8 @@ Flickable {
     // for the tab shown above them while they're hovered (ComponentFrame hoverBar)
     // The saved components arrive a moment after start (SaveManager reads them in the background), so do it again then
     function showFirstComponents() {
-        contentX = components.bounds.x - 16
-        contentY = components.bounds.y - 46
+        contentX = components.bounds.x * zoom - 16
+        contentY = components.bounds.y * zoom - 46
     }
     Component.onCompleted: showFirstComponents()
     Connections {
@@ -1275,11 +1242,6 @@ Flickable {
                     labelAmount: (1 - workspace.zoom) / (1 - workspace.zoomedOut)
                     hoverAllowed: !workspace.hoverQuiet
                     shownTitle: workspace.componentTitle(frame)
-                    usable: workspace.usable && !fanned
-                    appsAway: workspace.appsAway
-                    pointed: workspace.pointedFrame === frame
-                    onContentPressedChanged: workspace.contentPressed = contentPressed
-                    onResizingChanged: workspace.resizing = resizing
 
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
@@ -1315,7 +1277,7 @@ Flickable {
                     onClicked: (scenePosition) => {
                         if (frame.fanned)
                             workspace.bringToFront(frame)
-                        else if (workspace.zoom < 1)
+                        else if (workspace.zoom < 1 && !workspace.onlyZoomedOut)
                             workspace.stepZoom(true, workspace.mapFromItem(null, scenePosition.x, scenePosition.y), frame)
                         // Not while gliding to a zoom level: going back out would return to a zoom between the two
                         else if (!fitGlide.running)

@@ -49,7 +49,6 @@ ApplicationWindow {
             lensScale: lens.camScale
             // Gets no clicks, drags, pinches or wheel turns while a component is maximized
             enabled: maximizedView.frames.length === 0
-            popupOpen: askPopup.visible
             barTyping: searchBar.typing
             onComponentClicked: (frame) => maximizedView.open(frame)
             onAskAbout: (context, scenePosition) => askPopup.ask(context, scenePosition)
