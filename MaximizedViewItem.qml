@@ -41,6 +41,15 @@ Item {
     // It fills the window like this does, so a place here is the same place there.
     required property Item clearLayer
 
+    // What's behind everything here, for the glass of the tabs and buttons to bend: the workspace, or in columns what covers it
+    readonly property Item glassBackdrop: plain.opacity === 1 ? plain : workspace
+    // What's behind this one's tab: that, and for the one in the hand, the others and their tabs too, which it's carried
+    // over. The others don't have it in theirs, as each would be in the other's picture.
+    function behindTab(frame) {
+        const others = frame === frontFrame ? frames.filter(f => f !== frame) : []
+        return [glassBackdrop, ...others.map(f => f.tabItem), ...others]
+    }
+
     // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
 
@@ -1761,6 +1770,10 @@ Item {
             width: modelData.width / shrunk
             height: modelData.height / shrunk + view.tabSpace(modelData)
             topSpace: view.closeSpace
+            readonly property bool inHand: view.carrying && modelData === view.carriedFrame
+            backdrop: view.behindTab(modelData)
+            // In the hand, the colour stays behind every item on it, so they can be read over what it's carried over
+            highlightHovered: !inHand
             wrapped: view.twoTabRows(modelData, width)
             barColor: modelData.tabColor
             // How wide it needs to be for one row, so its slot leaves room for a second one when it's narrower
@@ -1771,10 +1784,19 @@ Item {
                 // The tabs are made anew when which are shown changes: an old one going mustn't undo what the new one set
                 restoreMode: Binding.RestoreNone
             }
+            Binding {
+                target: navigation.modelData
+                property: "tabItem"
+                value: navigation
+                restoreMode: Binding.RestoreNone
+            }
             // Hidden while they grow or shrink back; it stays on it while it slides (view.sliding). Only by opacity, never
             // `visible`: hidden, its items would all count as hidden, and it'd lose how wide one row needs to be
             // (oneRowWidth). Turned off meanwhile, so it takes no hovering or clicks.
-            opacity: (!glide.running || view.sliding) && !view.shrinking ? modelData.opacity : 0
+            // In the hand, it isn't faded like its component: its glass shows what's behind it already, bent, and that would
+            // show through it again, not bent.
+            opacity: (!glide.running || view.sliding) && !view.shrinking
+                     ? inHand ? 1 : modelData.opacity : 0
             Behavior on opacity { NumberAnimation { duration: 150 } }
             enabled: opacity > 0
 
@@ -2062,11 +2084,14 @@ Item {
                 visible: opacity > 0
 
                 GlassButton {
+                    id: minimizeButton
+                    backdrop: [...view.behindTab(watcher.modelData), watcher.modelData.tabItem, watcher.modelData]
                     onClicked: view.minimize(watcher.modelData)
 
                     MaximizeIcon { maximized: true }
                 }
                 GlassButton {
+                    backdrop: [...minimizeButton.backdrop, minimizeButton]
                     // Not while going over to another one: hide() does nothing then, and it'd be deleted at the next one
                     onClicked: if (!view.switching) view.workspace.closeWanted(watcher.modelData)
 
@@ -2235,6 +2260,7 @@ Item {
 
     // Behind the columns, plain, in the workspace's colour, so what's on it doesn't show between them
     Rectangle {
+        id: plain
         z: -3
         anchors.fill: parent
         color: "#ebeef0"

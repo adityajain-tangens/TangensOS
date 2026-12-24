@@ -69,6 +69,8 @@ Rectangle {
     // (ExpandedNavigationContainerItem oneRowWidth); 0 when none of them can go on a second row. Narrower, the ones
     // marked secondRow go on a second row under the tab, and it's moved down to make room (MaximizedViewItem).
     property real oneRowTabWidth: 0
+    // Its tab when maximized (MaximizedViewItem fills it in), for the glass of the buttons there to bend
+    property Item tabItem: null
     function updateTabColor() {
         if (content.item === null || content.width <= 0 || content.height <= 0)
             return
@@ -626,6 +628,10 @@ Rectangle {
     property bool barHovered: false
     // How tall that space is, in screen pixels: the tab's height. Smaller than when maximized (MaximizedSize closeSpace).
     readonly property real barSpace: 30
+    // True while they're there at all, fading included
+    readonly property alias barActive: hoverBar.active
+    // What's under all the components (Workspace.qml fills it in), for the glass of the two buttons to bend
+    property Item surfaceLayer: null
     Loader {
         id: hoverBar
         // Behind the component, which covers the tab's bottom, and in front of the ones fanned behind it
@@ -665,6 +671,7 @@ Rectangle {
                 height: bar.height / scale
                 topSpace: MaximizedSize.closeSpace
                 highlightHovered: false
+                backdrop: bar.behindTab
                 // How wide the title can be without reaching the buttons, 5 pixels clear of them. No tab without a title, or room for one.
                 readonly property real room: width - 2 * glass.tabPadding - (bar.width - maximizeButton.x + 5) / scale
                 visible: frame.shownTitle !== "" && room > 24
@@ -683,8 +690,21 @@ Rectangle {
                 }
             }
 
+            // What's behind the tab, for its glass to bend: the surface, and the components it may lean over. Not the
+            // workspace's own layers, which have the tab in them; nor a component with its own tab showing, as each would
+            // be in the other's picture. The two buttons have the tab behind them too.
+            readonly property list<Item> behindTab: {
+                const room = 24 * hoverBar.scale, top = frame.y + hoverBar.y - room
+                const near = Array.from(frame.parent.children).filter(f => f instanceof ComponentFrame && f !== frame && f.visible
+                    && !f.fanned && !f.barActive && f.x < frame.x + frame.width + room && f.x + f.width > frame.x - room
+                    && f.y < frame.y + room && f.y + f.height > top)
+                return [frame.surfaceLayer, ...near]
+            }
+            readonly property list<Item> behindButtons: [...behindTab, ...(tab.visible ? [tab] : [])]
+
             GlassButton {
                 id: maximizeButton
+                backdrop: bar.behindButtons
                 orbSize: 25
                 anchors.right: closeButton.left
                 anchors.rightMargin: 6
@@ -695,6 +715,7 @@ Rectangle {
 
             GlassButton {
                 id: closeButton
+                backdrop: [...bar.behindButtons, maximizeButton]
                 orbSize: 25
                 anchors.right: parent.right
                 onClicked: frame.closeClicked()

@@ -4,7 +4,8 @@ import QtQuick
 // content; it's drawn a little smaller than the orb, and the orb magnifies and bends it (GlassOrb.frag).
 // The content's orbHovered() is called when the mouse comes over the button and leaves it, and its orbPressed()
 // when the button is pressed and let go.
-// Where the orb looks past the content, it's see-through. The orb leans toward the mouse.
+// Where the orb looks past the content, it bends what's behind the button too (backdrop), or is see-through without one.
+// The orb leans toward the mouse.
 //
 // The look is set by the properties between the "glass-tool" lines. For the ones with an X and a Y,
 // see paddingPixels and the lines after it for how they're combined.
@@ -20,6 +21,21 @@ Item {
         content.anchors.fill = contentHolder
     }
     signal clicked()
+
+    // What's behind the button, for the glass to bend: every item that may be there, the ones in front last, wherever they
+    // are. Never one the button is in, or one that has this button among its own. Empty: the glass is see-through instead.
+    property list<Item> backdrop
+    readonly property var behindItems: Array.from(backdrop).filter(item => item !== null)
+    // True while what's behind may be seen through the glass: hovered, leaning, or just after, or always round a
+    // clear edge (edgeClear). Otherwise the content covers it all, so no pictures of it are taken, which would draw those
+    // items once more each frame.
+    readonly property bool seesThrough: behindItems.length > 0 && visible && (edgeClear > 0 || uncovered || settling.running)
+    readonly property bool uncovered: hoverAmount > 0 || mouseNear || Math.abs(moveX) > 0.05 || Math.abs(moveY) > 0.05
+    onUncoveredChanged: if (!uncovered) settling.restart()
+    Timer {
+        id: settling
+        interval: 1000
+    }
 
     // True to turn it off: it doesn't click, hover or lean toward the mouse, and the content is told (GlassContent's
     // `disabled`), which picks its own grays. Use this, not `enabled`: with that false, clicks would go through to
@@ -58,6 +74,7 @@ Item {
     property real centerBulgeHover: 0.3
     property real edgeMirror: 0
     property real mirrorWidth: 10
+    property real edgeClear: 0
     property real colorFringeX: 0.03
     property real colorFringeY: 0.03
     property real blurAmount: 0
@@ -279,6 +296,45 @@ Item {
         visible: false
     }
 
+    // What's behind the orb, and a little round it, as the bending can look past the orb's edge: a picture of that part of
+    // each item in the backdrop, one over the other. Only the glass shows it.
+    Item {
+        id: behindOrb
+        readonly property real margin: Math.min(button.width, button.height) / 4
+        x: orb.x - margin
+        y: orb.y - margin
+        width: orb.width + 2 * margin
+        height: orb.height + 2 * margin
+        scale: orb.scale
+        visible: button.seesThrough
+
+        Repeater {
+            model: button.seesThrough ? button.behindItems : []
+            ShaderEffectSource {
+                id: picture
+                required property Item modelData
+                anchors.fill: parent
+                sourceItem: modelData
+                textureSize: Qt.size(Math.ceil(behindOrb.width * Screen.devicePixelRatio), Math.ceil(behindOrb.height * Screen.devicePixelRatio))
+                function follow() {
+                    sourceRect = modelData.mapFromItem(behindOrb, 0, 0, behindOrb.width, behindOrb.height)
+                }
+                Component.onCompleted: follow()
+                // Before each frame is drawn, as either may have moved, by themselves or with what they're in
+                Connections {
+                    target: button.Window.window
+                    function onAfterAnimating() { picture.follow() }
+                }
+            }
+        }
+    }
+    ShaderEffectSource {
+        id: backdropTexture
+        sourceItem: button.seesThrough ? behindOrb : null
+        hideSource: true
+        visible: false
+    }
+
     ShaderEffect {
         id: orb
         x: (button.width - width) / 2 + button.moveX
@@ -292,6 +348,9 @@ Item {
         fragmentShader: "qrc:/GlassOrb.frag.qsb"
 
         property variant source: contentTexture
+        property variant behind: backdropTexture
+        property real backdropOn: button.seesThrough ? 1 : 0
+        property real backdropMargin: behindOrb.margin
         property size orbSize: Qt.size(width, height)
         property point contentOrigin: Qt.point(contentHolder.x - x, contentHolder.y - y)
         property size contentSize: Qt.size(contentHolder.width, contentHolder.height)
@@ -302,6 +361,7 @@ Item {
         property real centerBulge: button.centerBulgeAmount
         property real edgeMirror: button.edgeMirror
         property real mirrorWidth: button.mirrorWidth
+        property real edgeClear: button.edgeClear
         property real distortionWidth: button.distortionWidthPixels
         property real colorFringe: button.colorFringe
         property real blurAmount: button.blurAmount

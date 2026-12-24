@@ -5,6 +5,7 @@ import "LiftKeyframes.js" as LiftKeyframes
 // The app's only window. It always fills the whole screen below the menu bar, but without macOS's own full screen: that has
 // a desktop of its own, where other apps' windows can't come, so using one (AppSnapshotItem.qml) would switch to another desktop.
 ApplicationWindow {
+    id: window
     x: Screen.virtualX
     y: Screen.virtualY + menuBarHeight
     width: Screen.width
@@ -29,6 +30,7 @@ ApplicationWindow {
     // Everything behind the lens. While the lens is large, it's all drawn as one picture, blurred a little and made paler
     // (shaders/veil.frag), more and more as the lens grows, so it steps back. The rest of the time it's drawn as usual.
     Item {
+        id: behindLens
         anchors.fill: parent
         // Not yet while the lens only swells under the pointer: there's none to see then
         layer.enabled: lens.sphere.veil > 0.001
@@ -90,6 +92,9 @@ ApplicationWindow {
         }
     }
 
+    // What the glass buttons in front of all that bend. Nothing while it's veiled: they'd show it without its veil.
+    readonly property Item glassBackdrop: behindLens.layer.enabled ? null : behindLens
+
     // In front of that, clear: the placeholder for a component carried out of the lens (MaximizedViewItem.qml puts it here)
     Item {
         id: clearLayer
@@ -101,6 +106,7 @@ ApplicationWindow {
     // the ones shown: beside one, or under two. The AI is then asked about the one last clicked (askedFrame).
     SearchBarItem {
         id: searchBar
+        backdrop: window.glassBackdrop
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         // Level with undo and redo (TopMostViewItem.qml)
@@ -145,6 +151,7 @@ ApplicationWindow {
     // Undo and redo, in front of everything, even the maximized components (TopMostViewItem.qml)
     TopMostViewItem {
         anchors.fill: parent
+        backdrop: window.glassBackdrop
     }
 
     // Cmd+T while a web page is maximized, like a new tab: a new web page next to it on the workspace, shown maximized too.

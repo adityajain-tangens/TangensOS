@@ -1054,59 +1054,67 @@ Flickable {
         width: Math.max(1, workspace.areaX + workspace.areaWidth)
         height: Math.max(1, workspace.areaY + workspace.areaHeight)
 
-        // The background, drawn behind everything: the prototype's cool light grey (style.css --base)
-        Rectangle {
-            x: workspace.areaX
-            y: workspace.areaY
-            width: workspace.areaWidth
-            height: workspace.areaHeight
-            color: "#ebeef0"
-        }
-
-        // The glows under the components (ComponentFrame.qml): on the surface, under all of them, so no component's glow
-        // covers a neighbour. Each component puts its own here.
+        // Everything under the components. As one, so the glass of the buttons above a component can bend it
+        // (ComponentFrame.qml surfaceLayer). As big as the zoom layer: Qt takes no picture of an item with no size.
         Item {
-            id: glows
+            id: surface
+            width: zoomLayer.width
+            height: zoomLayer.height
 
-            // Each group's glow colour, given to each of its components: like the prototype's (renderer.js toneOf()),
-            // the colour the group shows the most of, as a glow (ComponentColors glowOf()). Here, the tab colour
-            // (ComponentFrame tabColor) its components have the most of, by area: white only when none has a colour.
-            // Worked out again whenever the groups change, or a component's colour does.
-            Repeater {
-                model: workspace.glowGroups
-                Item {
-                    id: glowGroup
-                    required property var modelData
-                    readonly property color glowColor: {
-                        let best = ComponentColors.white
-                        let bestArea = 0
-                        const areas = {}
-                        for (const frame of modelData) {
-                            if (Qt.colorEqual(frame.tabColor, ComponentColors.white))
-                                continue
-                            const key = frame.tabColor.toString()
-                            areas[key] = (areas[key] ?? 0) + frame.area.width * frame.area.height
-                            if (areas[key] > bestArea) {
-                                bestArea = areas[key]
-                                best = frame.tabColor
+            // The background, drawn behind everything: the prototype's cool light grey (style.css --base)
+            Rectangle {
+                x: workspace.areaX
+                y: workspace.areaY
+                width: workspace.areaWidth
+                height: workspace.areaHeight
+                color: "#ebeef0"
+            }
+
+            // The glows under the components (ComponentFrame.qml): on the surface, under all of them, so no component's glow
+            // covers a neighbour. Each component puts its own here.
+            Item {
+                id: glows
+
+                // Each group's glow colour, given to each of its components: like the prototype's (renderer.js toneOf()),
+                // the colour the group shows the most of, as a glow (ComponentColors glowOf()). Here, the tab colour
+                // (ComponentFrame tabColor) its components have the most of, by area: white only when none has a colour.
+                // Worked out again whenever the groups change, or a component's colour does.
+                Repeater {
+                    model: workspace.glowGroups
+                    Item {
+                        id: glowGroup
+                        required property var modelData
+                        readonly property color glowColor: {
+                            let best = ComponentColors.white
+                            let bestArea = 0
+                            const areas = {}
+                            for (const frame of modelData) {
+                                if (Qt.colorEqual(frame.tabColor, ComponentColors.white))
+                                    continue
+                                const key = frame.tabColor.toString()
+                                areas[key] = (areas[key] ?? 0) + frame.area.width * frame.area.height
+                                if (areas[key] > bestArea) {
+                                    bestArea = areas[key]
+                                    best = frame.tabColor
+                                }
                             }
+                            return ComponentColors.glowOf(best)
                         }
-                        return ComponentColors.glowOf(best)
+                        function giveColor() {
+                            for (const frame of modelData)
+                                frame.glowColor = glowColor
+                        }
+                        onGlowColorChanged: giveColor()
+                        Component.onCompleted: giveColor()
                     }
-                    function giveColor() {
-                        for (const frame of modelData)
-                            frame.glowColor = glowColor
-                    }
-                    onGlowColorChanged: giveColor()
-                    Component.onCompleted: giveColor()
                 }
             }
-        }
 
-        // The black shadows under the components as they lift (ComponentFrame.qml): above the glows, under all the
-        // components, so no component's shadow covers a neighbour. Each component puts its own here.
-        Item {
-            id: shadows
+            // The black shadows under the components as they lift (ComponentFrame.qml): above the glows, under all the
+            // components, so no component's shadow covers a neighbour. Each component puts its own here.
+            Item {
+                id: shadows
+            }
         }
 
         // Dropping an image, video or PDF file on an empty spot adds a component that shows it
@@ -1443,6 +1451,7 @@ Flickable {
                     // Its glow and shadow go in their layers, under all the components; its glow knows the zoom
                     glowLayer: glows
                     shadowLayer: shadows
+                    surfaceLayer: surface
                     workspaceZoom: workspace.zoom
                     // Its label fades in as it's zoomed out, and away as it's zoomed in
                     labelAmount: (1 - workspace.zoom) / (1 - workspace.zoomedOut)

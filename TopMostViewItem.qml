@@ -9,6 +9,8 @@ Item {
     // history yet, so they stay false; whatever keeps it sets them (Main.qml).
     property bool canUndo: false
     property bool canRedo: false
+    // What's behind the buttons, for their glass to bend (GlassButton)
+    property Item backdrop: null
     signal undoClicked()
     signal redoClicked()
 
@@ -20,12 +22,15 @@ Item {
         spacing: 10
 
         GlassButton {
+            id: undo
+            backdrop: [topMost.backdrop]
             disabled: !topMost.canUndo
             onClicked: topMost.undoClicked()
 
             UndoIcon {}
         }
         GlassButton {
+            backdrop: topMost.backdrop ? [topMost.backdrop, undo] : []
             disabled: !topMost.canRedo
             onClicked: topMost.redoClicked()
 

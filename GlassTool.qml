@@ -53,6 +53,7 @@ ApplicationWindow {
         { group: "Orb glass", name: "centerBulgeHover", type: "real", from: 0, to: 0.9, step: 0.01 },
         { group: "Orb glass", name: "edgeMirror", type: "real", from: 0, to: 1, step: 0.01 },
         { group: "Orb glass", name: "mirrorWidth", type: "real", from: 0, to: 40, step: 0.5 },
+        { group: "Orb glass", name: "edgeClear", type: "real", from: 0, to: 1, step: 0.01 },
         { group: "Orb glass", name: "colorFringeX", pair: "colorFringeY", type: "real", from: 0, to: 0.15, step: 0.001 },
         { group: "Orb glass", name: "colorFringeY", pair: "colorFringeX", type: "real", from: 0, to: 0.15, step: 0.001 },
         { group: "Orb glass", name: "blurAmount", type: "real", from: 0, to: 6, step: 0.1 },
@@ -200,36 +201,44 @@ ApplicationWindow {
             clip: true
             color: ["#101418", "white", "white", "white"][backgroundChoice.currentIndex]
 
-            // Colourful
+            // The background, as one for the glass to bend
             Rectangle {
+                id: background
                 anchors.fill: parent
-                visible: backgroundChoice.currentIndex === 2
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0; color: "#ff5f6d" }
-                    GradientStop { position: 0.5; color: "#7b5cff" }
-                    GradientStop { position: 1; color: "#00c2a8" }
+                color: preview.color
+
+                // Colourful
+                Rectangle {
+                    anchors.fill: parent
+                    visible: backgroundChoice.currentIndex === 2
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: "#ff5f6d" }
+                        GradientStop { position: 0.5; color: "#7b5cff" }
+                        GradientStop { position: 1; color: "#00c2a8" }
+                    }
                 }
-            }
-            // Checkerboard, to see where the orb is see-through
-            Grid {
-                anchors.fill: parent
-                visible: backgroundChoice.currentIndex === 3
-                columns: Math.ceil(width / 20)
-                Repeater {
-                    model: Math.ceil(preview.width / 20) * Math.ceil(preview.height / 20)
-                    Rectangle {
-                        required property int index
-                        readonly property int columns: Math.ceil(preview.width / 20)
-                        width: 20
-                        height: 20
-                        color: (index % columns + Math.floor(index / columns)) % 2 ? "#d0d0d0" : "white"
+                // Checkerboard, to see where the orb is see-through
+                Grid {
+                    anchors.fill: parent
+                    visible: backgroundChoice.currentIndex === 3
+                    columns: Math.ceil(width / 20)
+                    Repeater {
+                        model: Math.ceil(preview.width / 20) * Math.ceil(preview.height / 20)
+                        Rectangle {
+                            required property int index
+                            readonly property int columns: Math.ceil(preview.width / 20)
+                            width: 20
+                            height: 20
+                            color: (index % columns + Math.floor(index / columns)) % 2 ? "#d0d0d0" : "white"
+                        }
                     }
                 }
             }
 
             GlassButton {
                 id: glass
+                backdrop: [background]
                 visible: tool.page === 0
                 anchors.centerIn: parent
                 // The preview-only size, when it's on; never saved to GlassButton.qml
@@ -271,6 +280,7 @@ ApplicationWindow {
 
                 ExpandedNavigationContainerItem {
                     id: navigation
+                    backdrop: [background]
                     y: -stand.closeSpace
                     width: stand.width
                     height: stand.height + stand.closeSpace
@@ -293,6 +303,7 @@ ApplicationWindow {
 
                 // The component, in front of the glass
                 Rectangle {
+                    id: standIn
                     anchors.fill: parent
                     radius: 12
                     color: "#2a62d6"
@@ -300,6 +311,7 @@ ApplicationWindow {
 
                 GlassButton {
                     id: close
+                    backdrop: [background, navigation, standIn]
                     x: stand.width - width
                     y: -stand.closeSpace
                     CloseIcon {}

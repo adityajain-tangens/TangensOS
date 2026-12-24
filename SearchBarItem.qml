@@ -11,6 +11,8 @@ import QtQuick.Effects
 Item {
     id: bar
 
+    // What's behind the bar, for the glass of its two buttons to bend (GlassButton)
+    property Item backdrop: null
     // The things to do (Workspace.qml addActions)
     required property var actions
     // Gives the same for each window open on this Mac now (Workspace.qml windowAction())
@@ -235,15 +237,20 @@ Item {
 
     Row {
         id: buttons
+        // What's behind them: the window, and the panel while it's there
+        readonly property var behind: [bar.backdrop, panel.visible ? panel : null].filter(item => item !== null)
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         spacing: 12
 
         GlassButton {
+            id: plusButton
+            backdrop: buttons.behind
             onClicked: bar.toggle("make")
             ButtonIcon { item: "plus" }
         }
         GlassButton {
+            backdrop: buttons.behind.length > 0 ? [...buttons.behind, plusButton] : []
             onClicked: bar.toggle("apps")
             ButtonIcon { item: "apps" }
         }

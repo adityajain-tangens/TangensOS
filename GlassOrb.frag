@@ -4,7 +4,8 @@
 // Given a tab size, it's instead a rectangle with a tab on top at the left, like ExpandedNavigationContainerItem's.
 // The middle is magnified, the rim stretches and bends it outward (or shows it flipped, edgeMirror), and the
 // colours split slightly near the edge.
-// Wherever the bending looks past the content, it's see-through, so what's behind the button shows.
+// Wherever the bending looks past the content, it shows what's behind the button, bent the same way (behind), or is
+// see-through when it isn't given that.
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -55,17 +56,28 @@ layout(std140, binding = 0) uniform buf {
     float edgeMirror;       // 0 to 1: how much the rim shows a flipped copy of the content just inside it, like the
                             // edge of a thick pane of glass, instead of only stretching it. 0 is off.
     float mirrorWidth;      // in pixels in from the edge: how deep the flipped copy reaches
+    float backdropOn;       // 1 when there's a picture of what's behind the button, 0 for see-through
+    float backdropMargin;   // in pixels: how far that picture reaches past the orb on every side
+    float edgeClear;        // 0 to 1: how much the content clears away toward the edge, across the bending rim, so
+                            // what's behind is seen bent there
 };
 
 layout(binding = 1) uniform sampler2D source;
+layout(binding = 2) uniform sampler2D behind;
 
-// The content at a point given in orb pixels; clear outside the content
-vec4 content(vec2 orbPixel)
+// The content at a point given in orb pixels, over what's behind the button; clear outside the content without that.
+// `keep` is how much of the content there is: 1 all of it, 0 none.
+vec4 content(vec2 orbPixel, float keep)
 {
     vec2 uv = (orbPixel - contentOrigin) / contentSize;
+    vec4 c = texture(source, uv);
     if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)
-        return vec4(0.0);
-    return texture(source, uv);
+        c = vec4(0.0);
+    // Tint the content only
+    c.rgb = mix(c.rgb, tint.rgb * c.a, tintOpacity);
+    c *= keep;
+    vec2 behindUv = (orbPixel + backdropMargin) / (orbSize + 2.0 * backdropMargin);
+    return c + texture(behind, clamp(behindUv, 0.0, 1.0)) * backdropOn * (1.0 - c.a);
 }
 
 // How far a point is outside a rounded box, in pixels; negative inside
@@ -79,15 +91,20 @@ float roundedBox(vec2 point, vec2 topLeft, vec2 size, float radius)
 float fromEdgeAt(vec2 point)
 {
     if (tabSize.x > 0.0) {
-        // The tab shape: the body below the tab, the tab (reaching down into the body, so its bottom corners are
-        // hidden), and the inward curve where the tab's right side meets the body's top. Each piece reaches into
-        // the ones next to it, so where they meet isn't taken for an edge (it would get the border).
+        // The tab shape: a tab on a wider body, with an inward curve where the tab's right side meets the body's top,
+        // round `middle`. Level with the tab's straight side it's the tab's own edge that's near, past the curve the
+        // body's, and in between the curve. So it's the true distance everywhere, with no creases in the bending.
         float c = max(cornerRadius, 0.5);
-        float body = roundedBox(point, vec2(0.0, tabSize.y), vec2(orbSize.x, orbSize.y - tabSize.y), c);
-        float tab = roundedBox(point, vec2(0.0), vec2(tabSize.x, tabSize.y + 2.0 * c), c);
-        float curve = max(roundedBox(point, vec2(tabSize.x - c, tabSize.y - c), vec2(2.0 * c, 2.0 * c), 0.0),
-                          c - length(point - vec2(tabSize.x + c, tabSize.y - c)));
-        return -min(min(body, tab), curve);
+        vec2 middle = vec2(tabSize.x + c, tabSize.y - c);
+        float tab = -roundedBox(point, vec2(0.0), vec2(tabSize.x, orbSize.y), c);
+        // Its corner is less round when there's little room for it right of the curve
+        float body = -roundedBox(point, vec2(0.0, tabSize.y), vec2(orbSize.x, orbSize.y - tabSize.y),
+                                 clamp(orbSize.x - middle.x, 0.5, c));
+        if (point.y <= middle.y)
+            return point.x >= middle.x ? max(tab, body) : tab;
+        if (point.x >= middle.x)
+            return body;
+        return min(length(point - middle) - c, -roundedBox(point, vec2(0.0), orbSize, c));
     }
     // A rounded rectangle whose corners are as round as they can be: a circle when square
     return -roundedBox(point, vec2(0.0), orbSize, min(orbSize.x, orbSize.y) * 0.5);
@@ -110,14 +127,14 @@ float glintAt(vec2 point, float fromEdge, vec2 middle, float len, float width, f
     return across * along;
 }
 
-vec4 blurred(vec2 orbPixel)
+vec4 blurred(vec2 orbPixel, float keep)
 {
     if (blurAmount <= 0.0)
-        return content(orbPixel);
-    vec4 sum = content(orbPixel);
+        return content(orbPixel, keep);
+    vec4 sum = content(orbPixel, keep);
     for (int i = 0; i < 8; i++) {
         float a = float(i) * 0.785398;
-        sum += content(orbPixel + vec2(cos(a), sin(a)) * blurAmount);
+        sum += content(orbPixel + vec2(cos(a), sin(a)) * blurAmount, keep);
     }
     return sum / 9.0;
 }
@@ -135,10 +152,15 @@ void main()
     float r = clamp(1.0 - fromEdge / radius, 0.0, 1.0);
 
     // How far into the bending rim this point is: 0 inside, 1 at the edge
-    float e = 1.0 - smoothstep(0.0, max(distortionWidth, 0.001), fromEdge);
+    // On the tab shape it's never deeper than the corners are round: past that, the ways in from two edges would clash
+    float rim = max(tabSize.x > 0.0 ? min(distortionWidth, radius) : distortionWidth, 0.001);
+    float e = 1.0 - smoothstep(0.0, rim, fromEdge);
     // Near the rim the glass looks across less of the content, so it seems stretched outward.
     // A negative edgeDistortion does the opposite: the rim squeezes the content inward.
-    float scale = max(0.02, 1.0 - edgeDistortion * e * e) / magnification;
+    // The tab shape is a slab with rounded edges rather than a ball: its rim looks straight in from the edge instead
+    // (slab, below), the same all the way round, as looking toward the middle would hardly bend something so wide.
+    float bend = edgeDistortion * e * e;
+    float scale = (tabSize.x > 0.0 ? 1.0 : max(0.02, 1.0 - bend)) / magnification;
     // The bulge: in the middle it looks across less of the content (magnified more), back to no change at the rim,
     // so straight lines through the orb curve
     scale *= 1.0 - centerBulge * (1.0 - r * r);
@@ -150,13 +172,16 @@ void main()
     if (edgeMirror > 0.0 && mirrorWidth > 0.0 && fromEdge < mirrorWidth)
         seen += inwardAt(point) * edgeMirror * 2.0 * (mirrorWidth - max(fromEdge, 0.0));
 
-    vec4 g = blurred(halfSize + seen * scale);
-    float red = blurred(halfSize + seen * scale * (1.0 + fringe)).r;
-    float blue = blurred(halfSize + seen * scale * (1.0 - fringe)).b;
-    vec4 col = vec4(red, g.g, blue, g.a);
+    vec2 slab = tabSize.x > 0.0 ? inwardAt(point) * bend * 2.0 * rim : vec2(0.0);
+    // How far red and blue are seen to either side of green
+    vec2 apart = tabSize.x > 0.0 ? slab * colorFringe : seen * scale * fringe;
 
-    // Tint the content only, so empty space stays clear
-    col.rgb = mix(col.rgb, tint.rgb * col.a, tintOpacity);
+    float keep = 1.0 - edgeClear * e;
+    vec2 at = halfSize + seen * scale + slab;
+    vec4 g = blurred(at, keep);
+    float red = blurred(at + apart, keep).r;
+    float blue = blurred(at - apart, keep).b;
+    vec4 col = vec4(red, g.g, blue, g.a);
 
     // Light caught inside the rim, and the shiny spot
     float glow = innerGlow * pow(smoothstep(0.6, 1.0, r), 2.0);
