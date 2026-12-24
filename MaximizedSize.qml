@@ -22,7 +22,7 @@ Item {
     // (orbSize, read from this one, which isn't shown), and 10 pixels below it
     GlassButton { id: closeSizing; visible: false }
     readonly property real closeSpace: closeSizing.orbSize + 10
-    // The space the X button and the one that puts it back, to its left, take beside the tab: both, this far apart,
+    // The space the X button and the one that makes it fill the window, to its left, take beside the tab: both, this far apart,
     // and 10 pixels
     readonly property real buttonGap: 8
     readonly property real buttonsSpace: 2 * closeSizing.orbSize + buttonGap + 10

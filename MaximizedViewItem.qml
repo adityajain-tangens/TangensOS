@@ -13,8 +13,8 @@ import QtQuick.Effects
 // The other components are reached through the lens (LensItem.qml), which can show one here too. One on its own is as big
 // as fits in nearly the whole window (MaximizedSize.qml area()), and its corners resize it, like on the workspace. Several
 // are in columns, one or two in each (columns): bars between them resize them, and dragged by its tab, one goes to another
-// column. How they're left is kept with the workspace. Above each, at the right, a glass button puts that one back
-// (minimize()), and a glass X button deletes it.
+// column. How they're left is kept with the workspace. Above each, at the right, a glass button makes that one fill the
+// window, or puts it back among the others (toggleFilled()), and a glass X button deletes it.
 // Clicking outside them shrinks them all back to their places and hands them back to the workspace, while the
 // workspace flies back out to where it was. Being the
 // same frames, they keep everything done to them, like a note's edits or the page a web view is on.
@@ -46,8 +46,42 @@ Item {
     // What's behind this one's tab: that, and for the one in the hand, the others and their tabs too, which it's carried
     // over. The others don't have it in theirs, as each would be in the other's picture.
     function behindTab(frame) {
-        const others = frame === frontFrame ? frames.filter(f => f !== frame) : []
+        const others = frame === frontFrame && frame !== filledFrame ? frames.filter(f => f !== frame) : []
         return [glassBackdrop, ...others.map(f => f.tabItem), ...others]
+    }
+
+    // The one filling the whole window, in front of the others, which are hidden meanwhile, as is everything at the bottom
+    // of the window (Main.qml). Null when none does.
+    property ComponentFrame filledFrame: null
+    // Makes this one fill the window, or puts it back in its place
+    function toggleFilled(frame) {
+        if (shrinking || switching || carrying || handling)
+            return
+        // One resized here keeps its shape from now on, not the window's
+        if (resizedFrames.includes(frame) && filledFrame === null) {
+            if (!frame.fanned)
+                workspace.reshape(frame, frame.aspect)
+            const changed = Array.from(aspects)
+            changed[frames.indexOf(frame)] = frame.aspect
+            resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
+            slideAfter(() => { aspects = changed; filledFrame = frame })
+        } else {
+            slideAfter(() => filledFrame = filledFrame === frame ? null : frame)
+        }
+        // Stays in front while it slides back
+        carriedFrame = frame
+    }
+    // Where it goes: all of the window but this much on every side, its tab at the top. A picture keeps its shape.
+    readonly property real filledMargin: 12
+    function filledSlot(i) {
+        const w = width - 2 * filledMargin
+        const top = filledMargin + (twoTabRows(frames[i], w) ? 2 : 1) * closeSpace
+        const h = Math.max(1, height - top - filledMargin)
+        if (!frames[i].isPicture)
+            return Qt.rect(filledMargin, top, w, h)
+        const pictureWidth = Math.min(w, h * aspects[i]), pictureHeight = pictureWidth / aspects[i]
+        return Qt.rect(Math.round((width - pictureWidth) / 2), Math.round(top + (h - pictureHeight) / 2),
+                       Math.round(pictureWidth), Math.round(pictureHeight))
     }
 
     // The shape (width divided by height) of each shown component, in the same order as frames
@@ -375,20 +409,26 @@ Item {
         const y = card.y + card.height * (1 - scale) / 2 + (card.height - size.height) * scale
         return Qt.rect(Math.round(x), Math.round(y), Math.round(size.width * scale), Math.round(size.height * scale))
     }
-    // ... and how much it's seen: fainter the more of it is out
+    // ... and how much it's seen: fainter the more of it is out, and not at all behind one filling the window
     function fadeOf(i) {
+        if (filledFrame !== null)
+            return frames[i] === filledFrame ? 1 : 0
         return strip ? 1 - 0.4 * Math.abs(stripOut(i)) : 1
     }
     // How much smaller than full size it's drawn there, for its tab and buttons to be too. In columns, it's laid out at
     // its full size there (heldLayout), so what's in it is shrunk as one.
     function scaleOf(frame) {
-        return strip && frame.layoutHeld ? frame.width / frame.heldLayout.width : 1
+        return strip && frame.layoutHeld && frame !== filledFrame ? Math.min(1, frame.width / frame.heldLayout.width) : 1
     }
-    // Lays each out for its column, except one in the hand, which stays as it is
+    // Lays each out for its column, or for the whole window, except one in the hand, which stays as it is
     function holdStripLayout() {
         frames.forEach((frame, i) => {
             if (!carrying || frame !== carriedFrame)
-                frame.heldLayout = Qt.binding(() => view.strip ? view.stripSize(i) : Qt.size(0, 0))
+                frame.heldLayout = Qt.binding(() => {
+                    if (frame === view.filledFrame)
+                        return Qt.size(view.filledSlot(i).width, view.filledSlot(i).height)
+                    return view.strip ? view.stripSize(i) : Qt.size(0, 0)
+                })
         })
     }
 
@@ -398,7 +438,8 @@ Item {
     readonly property bool moving: scroller.moving || outside.swiping || strip && scrollBar.pressed || pager.running || sliding && glide.running || handling || carrying
     onMovingChanged: hideWindows()
     function hideWindows() {
-        frames.forEach((frame, i) => frame.windowHidden = moving || strip && Math.abs(stripOut(i)) > 0.001)
+        frames.forEach((frame, i) => frame.windowHidden = moving
+            || (filledFrame !== null ? frame !== filledFrame : strip && Math.abs(stripOut(i)) > 0.001))
     }
 
     // The space left above each one for its tab, with its X button (MaximizedSize.qml)
@@ -495,6 +536,8 @@ Item {
     }
     // Where the shown one at this place in frames goes: its slot, less room at the top for a second row on its tab
     function frameSlot(i) {
+        if (filledFrame !== null && frames[i] === filledFrame)
+            return filledSlot(i)
         if (strip)
             return i < frames.length ? stripSlot(i) : Qt.rect(0, 0, 0, 0)
         const slot = layout[slotOf(i)], frame = frames[i]
@@ -518,7 +561,7 @@ Item {
             frame.height = Qt.binding(() => view.frameSlot(i).height)
             frame.opacity = Qt.binding(() => view.fadeOf(i))
         })
-        if (strip)
+        if (strip || filledFrame !== null)
             holdStripLayout()
         hideWindows()
     }
@@ -547,6 +590,7 @@ Item {
         // Where each shown one is now, before the slots change. (Setting each to where it already is doesn't stop it
         // following its slot: it would jump to its new one as soon as they change.)
         const shown = Array.from(frames), starts = shown.map(f => Qt.rect(f.x, f.y, f.width, f.height))
+        const fades = shown.map(f => f.opacity)
         change()
         // Each put back where it was (no longer following its slot), to glide from there to its new one
         shown.forEach((frame, i) => {
@@ -556,13 +600,15 @@ Item {
             frame.y = starts[i].y
             frame.width = starts[i].width
             frame.height = starts[i].height
+            frame.opacity = fades[i]
         })
         // A slide: each laid out once, for the slot it's going to, and only stretched on the way (ComponentFrame
         // heldLayout)
         const slots = frameSlots()
         glideTo(slots, true)
         if (!strip)
-            frames.forEach((frame, i) => frame.heldLayout = frame.layoutFor(slots[i].width, slots[i].height))
+            frames.forEach((frame, i) => frame.heldLayout = frame === filledFrame
+                ? Qt.size(slots[i].width, slots[i].height) : frame.layoutFor(slots[i].width, slots[i].height))
     }
 
     // Moving one to another column, by its tab, or the empty part beside it: it follows the pointer, and the others make room
@@ -663,8 +709,8 @@ Item {
         }
         return filled(cols.filter(col => col.frames.length > 0), frame)
     }
-    // The one in front of the other: the one carried, until it has slid into its half
-    readonly property ComponentFrame frontFrame: carrying || glide.running ? carriedFrame : null
+    // The one in front of the others: the one carried, until it has slid into its place, or the one filling the window
+    readonly property ComponentFrame frontFrame: filledFrame ?? (carrying || glide.running ? carriedFrame : null)
     Binding {
         target: view.frontFrame
         property: "z"
@@ -847,6 +893,7 @@ Item {
             const at = from ?? workspace.areaIn(component, view)
             slideAfter(() => {
                 roomSide = -1
+                filledFrame = null
                 lift(component, at)
                 const added = [{ width: newWidth(columns.length + 1), frames: [component], heights: [1] }]
                 const cols = strip ? copyOf(columns) : [{ width: 1, frames: [frames[0]], heights: [1] }]
@@ -954,6 +1001,11 @@ Item {
         frame.leaving = true
         carrying = false
         slideAfter(() => {
+            if (frame === filledFrame)
+                filledFrame = null
+            // Not in front any more (frontFrame) before it's deleted: its Binding would crash on a deleted one
+            if (frame === carriedFrame)
+                carriedFrame = null
             const wasStrip = strip
             if (strip) {
                 const cols = copyOf(columns)
@@ -991,6 +1043,7 @@ Item {
                + (view.goingBack.workspaceRadius * workspace.zoom - view.goingBack.maximizedRadius) * view.glided
         when: view.goingBack !== null
     }
+    // (No button does this now. Kept for later.)
     function minimize(frame) {
         if (frames.length === 1) {
             hide()
@@ -1226,13 +1279,14 @@ Item {
         onFinished: {
             // Laid out for where they are now, as always
             for (const frame of view.frames) {
-                // (In columns, it stays held)
-                if (!view.strip || view.shrinking)
+                // (In columns, or filling the window, it stays held)
+                if (!view.strip && frame !== view.filledFrame || view.shrinking)
                     frame.heldLayout = Qt.size(0, 0)
                 frame.betweenFan = false
             }
             view.sliding = false
             if (view.shrinking) {
+                view.filledFrame = null
                 // Back in their places: the workspace has them again
                 for (const frame of view.frames)
                     view.workspace.takeBack(frame)
@@ -1602,7 +1656,7 @@ Item {
             // Up and down, it goes with the pointer, as what it's between can change as it's dragged
             property point pressedAt
             z: 2
-            visible: view.strip && view.arrived && !view.carrying && !view.switching && !view.shrinking
+            visible: view.strip && view.arrived && view.filledFrame === null && !view.carrying && !view.switching && !view.shrinking
             width: sideways ? view.stripGap : 140
             height: sideways ? 140 : view.stripGap
             x: (barDrag.active && !sideways ? pressedAt.x : at.x - scroller.contentX) - width / 2
@@ -1672,7 +1726,7 @@ Item {
         // A little taller than it's drawn, to be easier to press
         y: parent.height - 81
         height: 18
-        opacity: view.arrived && !view.shrinking ? 1 : 0
+        opacity: view.arrived && !view.shrinking && view.filledFrame === null ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 150 } }
         visible: opacity > 0
 
@@ -1742,7 +1796,7 @@ Item {
             }
             DragHandler {
                 target: null
-                enabled: view.strip && view.arrived && !view.switching && !view.shrinking
+                enabled: view.strip && view.arrived && !view.switching && !view.shrinking && view.filledFrame === null
                 onActiveChanged: active ? view.pickUp(row.modelData, view.mapFromItem(null, centroid.scenePosition)) : view.letGo()
                 onCentroidChanged: if (active) view.carry(centroid.scenePosition.x - centroid.scenePressPosition.x,
                                                           centroid.scenePosition.y - centroid.scenePressPosition.y,
@@ -2069,7 +2123,7 @@ Item {
             // Where it was when the current resize started
             property rect resizeStart
 
-            // The button that puts it back on the workspace, and the X button, which deletes it: above its top right corner, 10 pixels clear
+            // The button that makes it fill the window, or puts it back, and the X button, which deletes it: above its top right corner, 10 pixels clear
             // of it. Shown once they've grown, and on it while it slides.
             Row {
                 id: buttons
@@ -2084,14 +2138,14 @@ Item {
                 visible: opacity > 0
 
                 GlassButton {
-                    id: minimizeButton
+                    id: fillButton
                     backdrop: [...view.behindTab(watcher.modelData), watcher.modelData.tabItem, watcher.modelData]
-                    onClicked: view.minimize(watcher.modelData)
+                    onClicked: view.toggleFilled(watcher.modelData)
 
-                    MaximizeIcon { maximized: true }
+                    MaximizeIcon { maximized: view.filledFrame === watcher.modelData }
                 }
                 GlassButton {
-                    backdrop: [...minimizeButton.backdrop, minimizeButton]
+                    backdrop: [...fillButton.backdrop, fillButton]
                     // Not while going over to another one: hide() does nothing then, and it'd be deleted at the next one
                     onClicked: if (!view.switching) view.workspace.closeWanted(watcher.modelData)
 
@@ -2102,12 +2156,12 @@ Item {
             Connections {
                 target: watcher.modelData
                 function onReshapeWanted(aspect) {
-                    if (!view.shrinking)
+                    if (!view.shrinking && view.filledFrame !== watcher.modelData)
                         view.reshape(watcher.modelData, aspect)
                 }
                 // Put exactly there, like after a resize by its corner
                 function onAreaWanted(area) {
-                    if (view.shrinking || view.strip)
+                    if (view.shrinking || view.strip || view.filledFrame === watcher.modelData)
                         return
                     glide.stop()
                     const frame = watcher.modelData
@@ -2181,7 +2235,7 @@ Item {
         flickableDirection: Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
         // Whether they can be scrolled now. Page by page, `outside` does it.
-        readonly property bool ready: view.strip && view.arrived && !view.shrinking && !glide.running
+        readonly property bool ready: view.strip && view.arrived && !view.shrinking && !glide.running && view.filledFrame === null
         interactive: ready && !view.paged
 
         MouseArea {

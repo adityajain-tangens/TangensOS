@@ -106,6 +106,8 @@ ApplicationWindow {
     // the ones shown: beside one, or under two. The AI is then asked about the one last clicked (askedFrame).
     SearchBarItem {
         id: searchBar
+        // Out of the way of a component filling the window
+        visible: maximizedView.filledFrame === null
         backdrop: window.glassBackdrop
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
@@ -151,6 +153,7 @@ ApplicationWindow {
     // Undo and redo, in front of everything, even the maximized components (TopMostViewItem.qml)
     TopMostViewItem {
         anchors.fill: parent
+        visible: maximizedView.filledFrame === null
         backdrop: window.glassBackdrop
     }
 

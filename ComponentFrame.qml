@@ -118,8 +118,6 @@ Rectangle {
     signal resizeMoved(bool atLeft, bool atTop, point moved)
     // Sent to delete it, by the X button shown while it's hovered (hoverBar); Workspace.qml handles it.
     signal closeClicked()
-    // Sent to show it maximized, by the button next to that one
-    signal maximizeClicked()
     // Sent when it's clicked anywhere else, without dragging, with where in the window
     signal clicked(point scenePosition)
     // Sent when a file is dragged out of the item inside and let go, like from a GridItem
@@ -650,7 +648,6 @@ Rectangle {
         sourceComponent: Item {
             id: bar
             readonly property bool hovered: space.hovered || tab.glass.pointerHovered || closeButton.pointerHovered
-                                             || maximizeButton.pointerHovered
             onHoveredChanged: frame.barHovered = hovered
             // How wide the glass tab is, in screen pixels; 0 when there's none
             readonly property real tabWidth: tab.visible ? tab.glass.tabWidth * tab.scale : 0
@@ -672,8 +669,8 @@ Rectangle {
                 topSpace: MaximizedSize.closeSpace
                 highlightHovered: false
                 backdrop: bar.behindTab
-                // How wide the title can be without reaching the buttons, 5 pixels clear of them. No tab without a title, or room for one.
-                readonly property real room: width - 2 * glass.tabPadding - (bar.width - maximizeButton.x + 5) / scale
+                // How wide the title can be without reaching the X button, 5 pixels clear of it. No tab without a title, or room for one.
+                readonly property real room: width - 2 * glass.tabPadding - (bar.width - closeButton.x + 5) / scale
                 visible: frame.shownTitle !== "" && room > 24
                 barColor: frame.tabColor
 
@@ -692,7 +689,7 @@ Rectangle {
 
             // What's behind the tab, for its glass to bend: the surface, and the components it may lean over. Not the
             // workspace's own layers, which have the tab in them; nor a component with its own tab showing, as each would
-            // be in the other's picture. The two buttons have the tab behind them too.
+            // be in the other's picture. The X button has the tab behind it too.
             readonly property list<Item> behindTab: {
                 const room = 24 * hoverBar.scale, top = frame.y + hoverBar.y - room
                 const near = Array.from(frame.parent.children).filter(f => f instanceof ComponentFrame && f !== frame && f.visible
@@ -700,22 +697,10 @@ Rectangle {
                     && f.y < frame.y + room && f.y + f.height > top)
                 return [frame.surfaceLayer, ...near]
             }
-            readonly property list<Item> behindButtons: [...behindTab, ...(tab.visible ? [tab] : [])]
-
-            GlassButton {
-                id: maximizeButton
-                backdrop: bar.behindButtons
-                orbSize: 25
-                anchors.right: closeButton.left
-                anchors.rightMargin: 6
-                onClicked: frame.maximizeClicked()
-
-                MaximizeIcon {}
-            }
 
             GlassButton {
                 id: closeButton
-                backdrop: [...bar.behindButtons, maximizeButton]
+                backdrop: [...bar.behindTab, ...(tab.visible ? [tab] : [])]
                 orbSize: 25
                 anchors.right: parent.right
                 onClicked: frame.closeClicked()

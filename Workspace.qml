@@ -1485,8 +1485,6 @@ Flickable {
                         Qt.callLater(workspace.syncGroupNames)
                         workspace.components.removeComponent(index)
                     }
-                    // At either zoom level. Not while gliding to one, like onClicked.
-                    onMaximizeClicked: if (!fitGlide.running) workspace.componentClicked(frame)
                     onTextEdited: (text) => workspace.components.setText(index, text)
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
                     // A fanned one swaps places with the one it's behind. Another is maximized, with its whole group.
