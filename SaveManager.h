@@ -42,6 +42,10 @@ public:
     // Writes it a moment from now, so many changes in a row, like a drag, write the file only once
     Q_INVOKABLE void saveLater();
 
+    // Copies the saved workspace to workspace-grouped.json next to it, before its groups are fanned (Workspace.qml
+    // fanGroups()). False if that's there already, so it's only done once, or if it can't be copied.
+    Q_INVOKABLE bool keepGrouped();
+
     QString path() const;
     bool loaded() const { return m_loaded; }
 

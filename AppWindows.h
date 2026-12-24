@@ -60,6 +60,10 @@ public:
     // With `pastItsOwn`, its app's other windows can be between them, like a dialog that always stays in front of it.
     Q_INVOKABLE bool keepBehind(QWindow *window, int pid, int windowId, bool pastItsOwn) const;
 
+    // Puts `window`, one of ours, in front of every other app's windows, even while another app is the active one, which
+    // stays active
+    Q_INVOKABLE void cover(QWindow *window) const;
+
     // Brings that same window in front of `window`, one of ours, past the other apps' windows between them. macOS only
     // does that for the active app, so its app is made active for a moment, then Tangens again. Only while Tangens is
     // the active app, and one at a time: otherwise this does nothing.

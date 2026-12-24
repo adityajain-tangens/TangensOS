@@ -320,6 +320,11 @@ bool AppWindows::keepBehind(QWindow *window, int pid, int windowId, bool pastIts
     return orderBehind(nativeWindow(window), windowId, shownWindows(), pastItsOwn ? pid : 0);
 }
 
+void AppWindows::cover(QWindow *window) const
+{
+    [nativeWindow(window) orderFrontRegardless];
+}
+
 void AppWindows::bringForward(QWindow *window, int pid, int windowId)
 {
     // What's waiting for the other app, then Tangens, to become active; nil when nothing is being brought forward

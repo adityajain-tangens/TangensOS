@@ -282,9 +282,13 @@ Item {
     // pixels past it
     readonly property real shadowRoom: 44 + 76 * sphere.big
 
+    // False to never show it. It's still here then, as it's what keeps the maximized components' stand-ins hidden from the
+    // window (standInCapture).
+    readonly property bool lensOn: false
+
     // True while it's shown: once the first one has grown, and while there's still one maximized (deleting the last
     // one with its X button leaves none)
-    readonly property bool shown: maximizedView.arrived && maximizedView.frames.length > 0
+    readonly property bool shown: lensOn && maximizedView.arrived && maximizedView.frames.length > 0
     // Each time it comes, a new picture of the workspace; and after going over to another component, as the one you
     // were on is back on the workspace and the new one has left it
     onShownChanged: if (shown) capture.scheduleUpdate()

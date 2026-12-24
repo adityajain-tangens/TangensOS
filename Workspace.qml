@@ -41,6 +41,17 @@ Flickable {
     // The component the dragged one will be fanned behind if let go now, or null
     readonly property ComponentFrame mergeTarget: snapper.mergeTarget
 
+    // True to let dragging change the groups: pulling a component out of its group, and snapping it to others. False: a drag always moves the whole group, and never joins it to another.
+    readonly property bool manualGrouping: false
+    // True to let a component be dropped on another, to fan it behind that one
+    readonly property bool dropToFan: true
+    // True to let a fanned component be dragged out of its fan
+    readonly property bool dragOutOfFan: true
+
+    // True to make components that are side by side a group (groupOf()): one title, one glow colour, moving together.
+    // False: each is on its own, and the groups there were are fanned, once (fanGroups()).
+    readonly property bool grouping: false
+
     // The most components that can be fanned behind one
     readonly property int maxFanned: 10
 
@@ -92,7 +103,7 @@ Flickable {
     // null. Only when it's dragged on its own: a whole group moving over one never goes in. Nor when that one's fan
     // would then hold more than maxFanned, counting the ones fanned behind this one, which go with it.
     function mergeTargetFor(frame) {
-        if (dragGroup.length !== 1)
+        if (!dropToFan || dragGroup.length !== 1)
             return null
         for (const other of frames()) {
             if (other === frame || !other.contains(other.mapFromItem(null, frame.dragPoint.x, frame.dragPoint.y)))
@@ -238,13 +249,12 @@ Flickable {
     // the right or the bottom, the first that's free. The top when none is.
     function fanSideOf(host) {
         const taken = []
-        for (const group of groups)
-            for (const other of group) {
-                if (other === host || !touching(host.area, other.area))
-                    continue
-                const a = host.area, b = other.area
-                taken.push(gapX(a, b) >= gapY(a, b) ? (b.x < a.x ? "left" : "right") : (b.y < a.y ? "top" : "bottom"))
-            }
+        for (const other of frames()) {
+            if (other === host || !touching(host.area, other.area))
+                continue
+            const a = host.area, b = other.area
+            taken.push(gapX(a, b) >= gapY(a, b) ? (b.x < a.x ? "left" : "right") : (b.y < a.y ? "top" : "bottom"))
+        }
         return ["top", "left", "right", "bottom"].find(side => !taken.includes(side)) ?? "top"
     }
 
@@ -265,8 +275,7 @@ Flickable {
         return { width: width, height: width / aspect }
     }
 
-    function fanPlace(frame) {
-        const host = frame.parent as ComponentFrame
+    function fanPlace(frame, host = frame.parent as ComponentFrame) {
         const all = host !== null ? fannedBehind(host) : []
         // None, for a moment, as it's swapped with the one it's behind
         if (all.length === 0)
@@ -371,8 +380,9 @@ Flickable {
                 frame.width = Qt.binding(() => workspace.fanPlace(frame).width)
                 frame.height = Qt.binding(() => workspace.fanPlace(frame).height)
                 frame.rotation = Qt.binding(() => workspace.fanPlace(frame).angle)
-                frame.fanZ = Qt.binding(() => workspace.fanPlace(frame).z)
-                frame.visible = Qt.binding(() => !host.maximized)
+                frame.fanZ = Qt.binding(() => workspace.fanPlace(frame, host).z)
+                // Maximized with it, it's shown there (MaximizedViewItem)
+                frame.visible = Qt.binding(() => frame.maximized || !host.maximized)
                 frame.glowColor = Qt.binding(() => host.glowColor)
             } else {
                 followArea(frame)
@@ -381,6 +391,15 @@ Flickable {
             }
             frame.jumping = false
         }
+    }
+
+    // Where a component is drawn on the workspace, at full size, and how it's turned: its place, or its place in its fan
+    function homeOf(frame) {
+        const host = frame.fanned ? allFrames().find(f => f.componentId === frame.stackedOn) ?? null : null
+        if (host === null)
+            return { area: frame.area, angle: 0 }
+        const place = fanPlace(frame, host)
+        return { area: Qt.rect(host.area.x + place.x, host.area.y + place.y, place.width, place.height), angle: place.angle }
     }
 
     // How far each file in a component has played or is scrolled, by its URL, like a GridItem keeps them
@@ -422,10 +441,10 @@ Flickable {
 
     // A group is a component and everything joined to it (touching()), and everything joined to those, and so on.
     // This component and every component in its group: among those on the workspace, or those given (`all`)
-    // A fanned one is in no group: it's on its own.
-    function groupOf(frame, all = frames()) {
+    // A fanned one is in no group: it's on its own. So is every one without `grouped`.
+    function groupOf(frame, all = frames(), grouped = grouping) {
         const group = [frame]
-        if (frame.fanned)
+        if (frame.fanned || !grouped)
             return group
         // The list grows while it's walked, so the ones joined to newly added ones are found too
         for (let i = 0; i < group.length; ++i)
@@ -437,17 +456,42 @@ Flickable {
 
     // Every group on the workspace, each a list of its components. A component on its own is a group of one.
     // Among those on the workspace, or those given (`all`).
-    function allGroups(all = frames()) {
+    function allGroups(all = frames(), grouped = grouping) {
         const groups = []
         const done = []
         for (const frame of all) {
             if (done.includes(frame))
                 continue
-            const group = groupOf(frame, all)
+            const group = groupOf(frame, all, grouped)
             groups.push(group)
             done.push(...group)
         }
         return groups
+    }
+
+    // Without grouping: fans each group of the saved workspace behind its biggest component, which stays where it is.
+    // Only once, so components put side by side later stay as they are: the workspace as it was is kept next to the
+    // saved one first (SaveManager keepGrouped()), and once that's there, this does nothing.
+    // A group too big for one fan (maxFanned) becomes a few. The bigger ones come first, then as they're read.
+    function fanGroups() {
+        if (grouping || !SaveManager.keepGrouped())
+            return
+        const size = (f) => f.area.width * f.area.height
+        for (const group of allGroups(frames(), true)) {
+            let host = null, count = 0
+            for (const frame of group.sort((a, b) => size(b) - size(a) || a.area.y - b.area.y || a.area.x - b.area.x)) {
+                // The ones already fanned behind it go with it
+                const own = fannedBehind(frame).length
+                if (host === null || count + 1 + own > maxFanned) {
+                    host = frame
+                    count = own
+                } else {
+                    components.setStackedOn(frame.index, host.componentId)
+                    count += 1 + own
+                }
+            }
+        }
+        arrangeFans()
     }
 
     // Every group, a component on its own included. Updates by itself whenever a component is added, removed,
@@ -559,6 +603,9 @@ Flickable {
     // one is kept as it was, to name its part again once they're apart. Once no two of a name's components are
     // together any more, the group is gone, and so is its name.
     function syncGroupNames() {
+        // Without groups, the names are kept for when they're back
+        if (!grouping)
+            return
         const entries = components.groupNames
         if (entries.length === 0)
             return
@@ -699,7 +746,10 @@ Flickable {
     Component.onCompleted: showFirstComponents()
     Connections {
         target: SaveManager
-        function onLoadedChanged() { workspace.showFirstComponents() }
+        function onLoadedChanged() {
+            workspace.fanGroups()
+            workspace.showFirstComponents()
+        }
     }
     flickableDirection: Flickable.HorizontalAndVerticalFlick
     boundsBehavior: Flickable.StopAtBounds
@@ -835,6 +885,13 @@ Flickable {
         for (let i = 0; i < frameRepeater.count; i++) {
             if (frameRepeater.itemAt(i) !== frame)
                 continue
+            // Maximized with the ones fanned behind it: the first of them takes its place, so they stay a fan
+            const next = frame.maximized ? fannedBehind(frame)[0] : undefined
+            if (next !== undefined) {
+                const old = Qt.rect(frame.area.x, frame.area.y, frame.area.width, frame.area.height)
+                components.bringToFront(next.index)
+                makeRoom(next, old)
+            }
             Qt.callLater(workspace.syncGroupNames)
             components.removeComponent(i)
             return
@@ -846,6 +903,15 @@ Flickable {
         frame.parent = componentLayer
         followArea(frame)
         frame.maximized = false
+        frame.betweenFan = false
+        frame.opacity = 1
+        // Into its fan again; or out of one it was in, if it took the place of the one it was behind meanwhile
+        if (frame.fanned) {
+            arrangeFans()
+        } else {
+            frame.visible = true
+            frame.rotation = 0
+        }
     }
 
     // Everything in the workspace, drawn at the zoom. Inside it, positions are at full size.
@@ -1243,6 +1309,7 @@ Flickable {
                     hoverAllowed: !workspace.hoverQuiet
                     shownTitle: workspace.componentTitle(frame)
 
+                    dragAllowed: workspace.dragOutOfFan || !fanned
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
                     // Pressed, dragged and let go: SnapManager lifts it, moves it and snaps it
