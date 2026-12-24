@@ -386,7 +386,7 @@ Item {
     // Real apps' windows (AppSnapshotItem) can't move along smoothly, so they're hidden while the columns are scrolled, or
     // the shown ones slide to other places, and come back once that stops. Only those of columns that are all on screen:
     // one that's just peeking in shows its picture.
-    readonly property bool moving: scroller.moving || outside.swiping || pager.running || sliding && glide.running || handling || carrying
+    readonly property bool moving: scroller.moving || outside.swiping || strip && scrollBar.pressed || pager.running || sliding && glide.running || handling || carrying
     onMovingChanged: hideWindows()
     function hideWindows() {
         frames.forEach((frame, i) => frame.windowHidden = moving || strip && Math.abs(stripOut(i)) > 0.001)
@@ -1610,6 +1610,60 @@ Item {
                 color: "#808080"
                 opacity: barHover.hovered || barDrag.active ? 0.5 : 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
+            }
+        }
+    }
+
+    // The scrollbar, just above the bar at the bottom (SearchBarItem.qml, 19 pixels from the window's bottom and 40 tall):
+    // how much of the columns is in view, and where. Dragged, it scrolls them; a click beside the thumb scrolls there. Let
+    // go, they come to rest at the nearest stop. With nothing to scroll, the thumb fills it.
+    MouseArea {
+        id: scrollBar
+        // In front of the bars that resize them, which reach down to it
+        z: 2
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(620, parent.width - 2 * MaximizedSize.sideMargin)
+        // A little taller than it's drawn, to be easier to press
+        y: parent.height - 81
+        height: 18
+        opacity: view.arrived && !view.shrinking ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+        visible: opacity > 0
+
+        // How far they scroll in all, and where on the thumb it was pressed
+        readonly property real most: view.strip ? Math.max(0, view.stripWidth - view.width) : 0
+        property real grabbedAt
+        // How far they're scrolled with the pointer here
+        function scrollFor(x) {
+            return Math.max(0, Math.min(1, (x - grabbedAt) / Math.max(1, width - thumb.width))) * most
+        }
+        onPressed: (mouse) => {
+            pager.stop()
+            // Beside the thumb: its middle comes to the pointer
+            grabbedAt = mouse.x >= thumb.x && mouse.x <= thumb.x + thumb.width ? mouse.x - thumb.x : thumb.width / 2
+        }
+        onPositionChanged: (mouse) => {
+            if (scroller.ready)
+                scroller.contentX = scrollFor(mouse.x)
+        }
+        onReleased: (mouse) => {
+            if (scroller.ready)
+                view.scrollToStop(view.paged ? view.nearestStop(scrollFor(mouse.x)) : scrollFor(mouse.x))
+        }
+
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width
+            height: 8
+            radius: 4
+            color: "#d5d8f3"
+            Rectangle {
+                id: thumb
+                width: Math.max(40, parent.width * view.width / (view.width + scrollBar.most))
+                height: parent.height
+                radius: 4
+                color: "#4c52d7"
+                x: (parent.width - width) * Math.max(0, Math.min(1, scroller.contentX / Math.max(1, scrollBar.most)))
             }
         }
     }
