@@ -205,6 +205,23 @@ void WorkspaceModel::removeComponent(int component)
             emit dataChanged(index(i), index(i), { AreaRole, StackedOnRole });
         }
 
+    // With a copy of it left (CopyItem, which has its id as its text), it goes to the first one's place instead, in its
+    // fan too, and that copy is what's removed. So it's only gone once the last one is.
+    for (int copy = 0; copy < m_ids.size(); ++copy) {
+        if (m_items.at(copy) != "CopyItem" || m_texts.at(copy) != id)
+            continue;
+        for (QString &host : m_stackedOn)
+            if (host == m_ids.at(copy))
+                host = id;
+        m_components[component] = m_components.at(copy);
+        m_atStart[component] = m_components.at(copy);
+        m_stackedOn[component] = m_stackedOn.at(copy);
+        m_stackOrders[component] = m_stackOrders.at(copy);
+        emit dataChanged(index(0), index(m_components.size() - 1), { AreaRole, StackedOnRole, StackOrderRole });
+        component = copy;
+        break;
+    }
+
     beginRemoveRows({}, component, component);
     m_components.removeAt(component);
     m_items.removeAt(component);

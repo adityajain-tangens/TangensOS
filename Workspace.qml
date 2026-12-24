@@ -939,10 +939,11 @@ Flickable {
         return newestFrame()
     }
 
-    // Deletes a component. For one opened from a copy, only the copy: it goes back to its own place.
+    // Deletes a component. For one opened from a copy, only the copy: it goes back to its own place. One with copies goes
+    // to the place of one of them instead (WorkspaceModel removeComponent()).
     function remove(opened) {
         const frame = opened.place, wasMaximized = opened.maximized
-        if (frame !== opened)
+        if (wasMaximized)
             takeBack(opened)
         for (let i = 0; i < frameRepeater.count; i++) {
             if (frameRepeater.itemAt(i) !== frame)
