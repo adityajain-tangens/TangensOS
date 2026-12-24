@@ -36,6 +36,6 @@ public:
     // Ticks or unticks the checkbox on the line at this position, if it has one
     Q_INVOKABLE void flipCheckbox(QQuickTextDocument *document, int position);
 
-    // Adds a message to the end of an AI chat (AIChatItem): a question is bold, on the right, an answer on the left
-    Q_INVOKABLE void addMessage(QQuickTextDocument *document, const QString &text, bool question);
+    // Adds the AI's answer to the end of a note, on a new line, as plain text
+    Q_INVOKABLE void addAnswer(QQuickTextDocument *document, const QString &text);
 };

@@ -281,9 +281,6 @@ Item {
     // Room kept around it on every side for the shadow it casts (shaders/lens.frag): the large sphere's reaches about 110
     // pixels past it
     readonly property real shadowRoom: 44 + 76 * sphere.big
-    // Where the ball is in the window. The edge thumbnails (MaximizedComponentsViewItem) stay hidden while the
-    // pointer is on it.
-    readonly property rect area: Qt.rect(center.x - radius, center.y - radius, radius * 2, radius * 2)
 
     // False to never show it. It's still here then, as it's what keeps the maximized components' stand-ins hidden from the
     // window (standInCapture).
@@ -665,17 +662,6 @@ Item {
     // size (its zoom left out). Taken each time the lens comes (shown), as nothing on the workspace can change while
     // components are maximized; the maximized ones are out of it, so their places are empty. The workspace itself
     // stays as it is: it's only drawn once more, into the picture.
-    // Shown in the window too, flat at the top left with a frame round it, while showCapture is on: to check what it took.
-    Rectangle {
-        visible: lens.showCapture
-        x: capture.x - 4
-        y: capture.y - 4
-        width: capture.width + 8
-        height: capture.height + 8
-        color: "white"
-        border.color: "#e5484d"
-        border.width: 2
-    }
     ShaderEffectSource {
         id: capture
         sourceItem: lens.workspace.contentLayer
@@ -686,11 +672,7 @@ Item {
         hideSource: false
         live: false
         mipmap: true
-        visible: lens.showCapture
-        x: 16
-        y: 16
-        width: 420
-        height: width * lens.mapArea.height / Math.max(1, lens.mapArea.width)
+        visible: false
     }
 
     // The maximized components, in their places on the workspace (Workspace.qml standInLayer), as a picture on its own,
@@ -733,19 +715,5 @@ Item {
         hideSource: false
         live: true
         visible: false
-    }
-
-    // To check the picture: Cmd+Shift+L shows it flat at the top left of the window, and hides it again.
-    // Only while the lens is being built; it goes once the workspace in the ball is done.
-    property bool showCapture: false
-    Shortcut {
-        sequence: "Ctrl+Shift+L"
-        // Even while a web page or a note has the keys
-        context: Qt.ApplicationShortcut
-        onActivated: {
-            lens.showCapture = !lens.showCapture
-            if (lens.showCapture)
-                capture.scheduleUpdate()
-        }
     }
 }

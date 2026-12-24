@@ -49,6 +49,7 @@ ApplicationWindow {
             lensScale: lens.camScale
             // Gets no clicks, drags, pinches or wheel turns while a component is maximized
             enabled: maximizedView.frames.length === 0
+            barTyping: searchBar.typing
             onComponentClicked: (frame) => maximizedView.show(frame)
             onAskAbout: (context, scenePosition) => askPopup.ask(context, scenePosition)
             // A web page that closed itself, like a sign-in page once it's done: its component is deleted. If it's the only
@@ -84,8 +85,6 @@ ApplicationWindow {
             anchors.fill: parent
             workspace: workspace
             clearLayer: clearLayer
-            // The edge thumbnails stay hidden while the pointer is on the lens
-            quietArea: lens.lensOn ? lens.area : Qt.rect(0, 0, 0, 0)
             // Gets no clicks, drags, pinches or wheel turns while the pointer is on the lens, or holds it: those are the lens's
             enabled: !lens.pointed && !lens.held
         }
@@ -95,6 +94,44 @@ ApplicationWindow {
     Item {
         id: clearLayer
         anchors.fill: parent
+    }
+
+    // The bar at the bottom to ask the AI or add something, behind the lens so the large one covers it (SearchBarItem.qml).
+    // What's added goes in the middle of the workspace's view. With a component maximized, it's shown maximized too, after
+    // the ones shown: beside one, or under two. The AI is then asked about the one last clicked (askedFrame).
+    SearchBarItem {
+        id: searchBar
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        // Level with undo and redo (TopMostViewItem.qml)
+        anchors.bottomMargin: 19
+        actions: workspace.addActions
+        windowActions: () => appWindows.openWindows().map(workspace.windowAction)
+        // Says what the AI is asked about, when it's something it can be given
+        hint: ["WebViewItem", "TextFieldItem", "ImageItem"].includes(maximizedView.askedFrame?.item)
+              ? "Ask about " + (workspace.componentTitle(maximizedView.askedFrame) || "this") + "…" : "Type to create…"
+        onPicked: (action, text) => {
+            // Nothing can be shown beside them while they're shrinking back or changing
+            if (maximizedView.shrinking || maximizedView.switching)
+                return
+            // What's in it is read before the answer's note opens beside it, as that changes what can be seen of it.
+            // Not at any spot in it, unlike a right click, so no image on a web page or in a grid.
+            const about = maximizedView.askedFrame?.loadedItem ?? null
+            if (action.asks && about !== null && "askContext" in about)
+                about.askContext(Qt.point(-1, -1), (found) => add(action, text, found))
+            else
+                add(action, text)
+        }
+        function add(action, text, context) {
+            const beside = maximizedView.askedFrame
+            const added = beside !== null ? workspace.addInRow(action, text, beside.area.x, beside.area.y, context)
+                                          : workspace.addInView(action, text)
+            if (added === null)
+                return
+            if (beside !== null)
+                maximizedView.show(added, undefined, 1)
+            finish()
+        }
     }
 
     // The lens at the bottom left while components are maximized: clicked, back out to the workspace (LensItem.qml)

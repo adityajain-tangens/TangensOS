@@ -40,7 +40,6 @@ qt_add_qml_module(appTangens
         Workspace.qml
         ComponentFrame.qml
         TextFieldItem.qml
-        AIChatItem.qml
         AskPopupItem.qml
         ImageItem.qml
         VideoItem.qml
@@ -49,12 +48,12 @@ qt_add_qml_module(appTangens
         PermissionPrompt.qml
         ScreenSharePicker.qml
         EmptySpacePromptItem.qml
+        SearchBarItem.qml
         ButtonsMenuItem.qml
         DropZoneItem.qml
         GridItem.qml
         OverlayView.qml
         MaximizedViewItem.qml
-        MaximizedComponentsViewItem.qml
         ComponentSnapshotItem.qml
         WebProfile.qml
         MaximizedSize.qml

@@ -10,11 +10,11 @@ import QtQuick.Effects
 // show() moves a component's frame itself in here, out of the workspace, and grows it from where it was.
 // The workspace behind flies in with the first one, as if the camera went to it (like the prototype): its place on the
 // workspace grows and slides exactly as it does here, so the two stay together and the others move out of the way.
-// The other components are shown small around them (MaximizedComponentsViewItem). Tapping one of those shows
-// it here too. One on its own is as big as fits in nearly the whole window (MaximizedSize.qml area()), and its corners
-// resize it, like on the workspace. Several are in columns, one or two in each (columns): bars between them resize them,
-// and dragged by its tab, one goes to another column. How they're left is kept with the workspace. Above each, at the right, a glass button
-// shrinks them back, like clicking outside them, and a glass X button deletes that one.
+// The other components are reached through the lens (LensItem.qml), which can show one here too. One on its own is as big
+// as fits in nearly the whole window (MaximizedSize.qml area()), and its corners resize it, like on the workspace. Several
+// are in columns, one or two in each (columns): bars between them resize them, and dragged by its tab, one goes to another
+// column. How they're left is kept with the workspace. Above each, at the right, a glass button puts that one back
+// (minimize()), and a glass X button deletes it.
 // Clicking outside them shrinks them all back to their places and hands them back to the workspace, while the
 // workspace flies back out to where it was. Being the
 // same frames, they keep everything done to them, like a note's edits or the page a web view is on.
@@ -40,8 +40,6 @@ Item {
     // Where the placeholder for one carried out of the lens is drawn, in front of the veil over everything else (Main.qml).
     // It fills the window like this does, so a place here is the same place there.
     required property Item clearLayer
-    // A place near the window's edges where the pointer doesn't bring the edge thumbnails out: the lens
-    property rect quietArea
 
     // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
@@ -703,7 +701,7 @@ Item {
     // its thumbnail, or where it's drawn on the workspace when not given
     // Put beside one shown, `side` says where: 0 on its left, 1 on its right; not given, by their places on the workspace.
     function show(component, from, side) {
-        if (shrinking || switching || carrying)
+        if (shrinking || switching || carrying || component === goingBack)
             return
         // Its group comes with it, or the ones fanned behind it, each from where it's drawn
         if (maximizeFan && frames.length === 0) {
@@ -792,6 +790,13 @@ Item {
         glideTo(frameSlots())
     }
 
+    // The workspace flies to the first one shown, its place there ending up exactly where it's shown here on its own.
+    // `duration` and `curve`: Workspace.qml fitRect()
+    function flyToFirst(duration, curve) {
+        const area = frames[0].area, to = layoutOf([aspects[0]])[0]
+        workspace.fitRect(area, to.width / area.width, Qt.point(to.x + to.width / 2, to.y + to.height / 2), duration, curve)
+    }
+
     // Gives a shown component this shape (width divided by height), here and back on the workspace. An item asks for the
     // shape of what's inside it (AppSnapshotItem, its picture's); its margins are shrunk with it, so that's
     // close enough to the whole component's.
@@ -810,14 +815,16 @@ Item {
         glideTo(frameSlots())
     }
 
-    // Stops showing one of several shown, which is about to be deleted; the others slide to fill its place
+    // Stops showing one of several shown, which then goes back to the workspace (minimize()) or is deleted (Main.qml); the
+    // others slide to fill its place
     function drop(frame) {
         const i = frames.indexOf(frame)
         if (i < 0 || frames.length < 2 || shrinking || switching)
             return false
         frame.leaving = true
         carrying = false
-        const change = () => {
+        slideAfter(() => {
+            const wasStrip = strip
             if (strip) {
                 const cols = copyOf(columns)
                 takeOut(cols, frame)
@@ -828,18 +835,55 @@ Item {
             left.splice(i, 1)
             aspects = left
             resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
-        }
-        if (strip) {
-            slideAfter(() => {
-                change()
-                // Not scrolled past the end of the columns left
+            // In columns: not scrolled past the end of those left
+            if (wasStrip)
                 scroller.contentX = !strip ? 0 : paged ? nearestStop(scroller.contentX) : Math.max(0, Math.min(scroller.contentX, stripWidth - width))
-            })
-            return true
-        }
-        change()
-        glideTo(frameSlots(), true)
+        })
         return true
+    }
+
+    // Puts one back on the workspace. The others stay and slide to fill its place, and along with that, the workspace flies
+    // to them and this one shrinks to its place on it (onGlidedChanged), behind them. The only one shown: it shrinks back.
+    // The one shrinking to its place, until it's there, and where it was
+    property ComponentFrame goingBack: null
+    property rect goingBackFrom
+    Binding {
+        target: view.goingBack
+        property: "z"
+        value: -1
+        when: view.goingBack !== null
+    }
+    // Its corners ease to the ones it has on the workspace, as they're drawn there now
+    Binding {
+        target: view.goingBack
+        property: "radius"
+        value: view.goingBack === null ? 0 : view.goingBack.maximizedRadius
+               + (view.goingBack.workspaceRadius * workspace.zoom - view.goingBack.maximizedRadius) * view.glided
+        when: view.goingBack !== null
+    }
+    function minimize(frame) {
+        if (frames.length === 1) {
+            hide()
+            return
+        }
+        const resized = resizedFrames.includes(frame), from = Qt.rect(frame.x, frame.y, frame.width, frame.height)
+        if (!drop(frame))
+            return
+        frame.heldLayout = Qt.size(0, 0)
+        if (resized && !frame.fanned)
+            workspace.reshape(frame, frame.aspect)
+        // Into its fan, if it's in one
+        frame.rotation = workspace.homeOf(frame).angle
+        goingBackFrom = from
+        goingBack = frame
+        flyToFirst(slideDuration, slideCurve)
+    }
+    // It's there, or something else starts moving: the workspace has it again
+    function endGoingBack() {
+        const frame = goingBack
+        goingBack = null
+        if (frame !== null)
+            workspace.takeBack(frame)
     }
 
     function hide() {
@@ -897,7 +941,7 @@ Item {
     readonly property list<real> flightCurve: [0.55, 0, 0.3, 1]
     readonly property int flightDuration: 1050
     function switchTo(component) {
-        if (shrinking || switching || frames.length === 0 || frames.includes(component))
+        if (shrinking || switching || frames.length === 0 || frames.includes(component) || component === goingBack)
             return
         glide.stop()
         roomSide = -1
@@ -988,16 +1032,18 @@ Item {
     property list<real> glideFades
     property real glided: 0
     property bool sliding: false
+    readonly property int slideDuration: 420
+    readonly property list<real> slideCurve: [0.22, 0.8, 0.24, 1]
     function glideTo(rects, slide) {
         glide.stop()
         // Any layout held for a slide before is let go (a slide holds them again, right after this)
         for (const frame of frames)
             frame.heldLayout = Qt.size(0, 0)
         sliding = slide === true
-        glide.duration = sliding ? 420 : 300
+        glide.duration = sliding ? slideDuration : 300
         if (sliding) {
             glide.easing.type = Easing.BezierSpline
-            glide.easing.bezierCurve = [0.22, 0.8, 0.24, 1, 1, 1]
+            glide.easing.bezierCurve = slideCurve.concat([1, 1])
         } else {
             glide.easing.type = Easing.OutCubic
         }
@@ -1014,18 +1060,23 @@ Item {
         glide.start()
     }
     onGlidedChanged: {
+        const move = (frame, from, to) => {
+            frame.x = from.x + (to.x - from.x) * glided
+            frame.y = from.y + (to.y - from.y) * glided
+            frame.width = from.width + (to.width - from.width) * glided
+            frame.height = from.height + (to.height - from.height) * glided
+        }
         frames.forEach((frame, i) => {
             // In the hand, it follows the pointer instead (carry())
             if (carrying && frame === carriedFrame)
                 return
             // In columns, to where it goes now: a bar can still be dragged as they slide
-            const from = glideStarts[i], to = strip && sliding ? frameSlot(i) : glideEnds[i]
-            frame.x = from.x + (to.x - from.x) * glided
-            frame.y = from.y + (to.y - from.y) * glided
-            frame.width = from.width + (to.width - from.width) * glided
-            frame.height = from.height + (to.height - from.height) * glided
+            move(frame, glideStarts[i], strip && sliding ? frameSlot(i) : glideEnds[i])
             frame.opacity = glideFades[i] + ((shrinking ? 1 : fadeOf(i)) - glideFades[i]) * glided
         })
+        // To its place on the workspace, wherever that's drawn now, as the workspace is flying
+        if (goingBack !== null)
+            move(goingBack, goingBackFrom, workspace.areaIn(workspace.homeOf(goingBack), view))
     }
 
     NumberAnimation {
@@ -1039,6 +1090,8 @@ Item {
         duration: 300
         easing.type: Easing.OutCubic
 
+        // Finished, or stopped on the way
+        onStopped: view.endGoingBack()
         onFinished: {
             // Only the other one has slid to its half: the one in the hand does once it's let go
             if (view.carrying)
@@ -1802,7 +1855,7 @@ Item {
                 visible: opacity > 0
 
                 GlassButton {
-                    onClicked: view.hide()
+                    onClicked: view.minimize(watcher.modelData)
 
                     MaximizeIcon { maximized: true }
                 }
@@ -1862,24 +1915,27 @@ Item {
         }
     }
 
-    // The other components, small, around them. In front of them, as they can slide over their edges.
-    // Turned off for now: while it's on, the X buttons' orbs don't follow the mouse. Set `on` to true to bring it back.
-    MaximizedComponentsViewItem {
-        readonly property bool on: false
-        visible: on
-        enabled: on
+    // The one the bar at the bottom asks the AI about (Main.qml): the one last clicked, its tab included, or else the first.
+    // Null when none is shown.
+    readonly property ComponentFrame askedFrame: frames.includes(lastClicked) ? lastClicked : frames[0] ?? null
+    property ComponentFrame lastClicked: null
+    // In front of everything else here, to notice each press before what's pressed takes it. It only notices.
+    Item {
+        z: 10
         anchors.fill: parent
-        z: 1
-        workspace: view.workspace
-        frames: view.frames
-        quietArea: view.quietArea
-        // Only once they're done growing, and gone as soon as they start shrinking back. Hidden by opacity,
-        // not visible, so it keeps following the pointer to tell when it's near the window's edges.
-        opacity: !glide.running && !view.shrinking ? 1 : 0
-        onTapped: (component, from) => view.show(component, from)
+        PointHandler {
+            onActiveChanged: {
+                if (!active)
+                    return
+                const p = point.pressPosition
+                view.lastClicked = view.frames.find(f => p.x >= f.x && p.x <= f.x + f.width
+                                                    && p.y >= f.y - view.tabSpace(f) && p.y <= f.y + f.height) ?? view.lastClicked
+            }
+        }
     }
 
-    // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile.
+    // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile. While the bar
+    // at the bottom is being typed in, a click only leaves that, like on the workspace.
     // Behind everything else here.
     // In columns, it's also what scrolls them: dragged, or with two fingers on the trackpad. They aren't in it, they
     // follow its contentX (stripSlot()).
@@ -1935,6 +1991,10 @@ Item {
                 const at = mapToItem(null, mouse.x, mouse.y)
                 if (Math.hypot(at.x - pressedAt.x, at.y - pressedAt.y) > 10)
                     return
+                if (view.workspace.barTyping) {
+                    outside.forceActiveFocus()
+                    return
+                }
                 // Clicks on them that they don't use themselves land here too, and so do clicks on their X buttons
                 const onFrame = view.frames.some(f => {
                     const p = f.mapFromItem(outside, mouse.x, mouse.y)

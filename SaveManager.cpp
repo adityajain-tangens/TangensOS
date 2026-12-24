@@ -209,7 +209,9 @@ void SaveManager::fromJson(const QJsonObject &json)
         model.m_ids.append(id.isEmpty() ? WorkspaceModel::newId() : id);
         model.m_components.append(QRect(component["x"].toInt(), component["y"].toInt(),
                                         component["width"].toInt(), component["height"].toInt()));
-        model.m_items.append(component["type"].toString());
+        // AI chats, saved before their answers went in notes, are notes now
+        const QString type = component["type"].toString();
+        model.m_items.append(type == "AIChatItem" ? "TextFieldItem" : type);
         if (component.contains("url"))
             model.m_texts.append(component["url"].toString());
         else if (component.contains("window"))
