@@ -54,17 +54,21 @@ Item {
     readonly property bool strip: columns.length > 0 && frames.length > 1
     readonly property int stripColumns: columns.length
     readonly property real stripGap: 24
-    // The space kept on each side, for the next and previous columns to peek in, when there are more than two
-    readonly property real stripInset: stripColumns > 2 ? 80 : MaximizedSize.sideMargin
+    // The space kept beside a column for the next or previous one to peek in
+    readonly property real peekSpace: 80
+    // ... and on each side of the window when there are more than two
+    readonly property real stripInset: stripColumns > 2 ? peekSpace : MaximizedSize.sideMargin
     // Two columns this wide fill the window, less that
     readonly property real columnWidth: Math.max(1, Math.round((width - 2 * stripInset - stripGap) / 2))
     readonly property real stripWidth: columnX(stripColumns) - stripGap + MaximizedSize.sideMargin
     // The least a component can be made: a share of the height, its tab included, and in columnWidths
     readonly property real leastHeight: Math.min(0.4, 200 / stripHeight)
     readonly property real leastWidth: Math.min(0.9, 300 / columnWidth)
-    // The widest a column can be, in pixels: the window, less a bar's space on each side. The next and previous ones
-    // don't peek in then.
-    readonly property real widest: Math.max(1, width - 2 * MaximizedSize.sideMargin)
+    // The space left and right of a column at its widest: more on a side with another column, so that one peeks in
+    function spaceLeft(c) { return c > 0 ? peekSpace : MaximizedSize.sideMargin }
+    function spaceRight(c) { return c + 1 < columns.length ? peekSpace : MaximizedSize.sideMargin }
+    // The widest it can be, in pixels: the window, less those
+    function widest(c) { return Math.max(1, width - spaceLeft(c) - spaceRight(c)) }
     // The height two in a column share
     readonly property real stripHeight: Math.max(1, MaximizedSize.area(width, height).height - stripGap)
 
@@ -76,8 +80,7 @@ Item {
         return x
     }
     function columnSpan(c) {
-        return columns.length === 1 ? MaximizedSize.area(width, height).width
-                                    : Math.min(widest, Math.round(columns[c].width * columnWidth))
+        return columns.length === 1 ? widest(c) : Math.min(widest(c), Math.round(columns[c].width * columnWidth))
     }
     // Which column of these a component is in (c), and its place there from the top (r); null when it's in none
     function placeIn(cols, frame) {
@@ -203,7 +206,7 @@ Item {
             : place.y + (col.heights[0] === 1 ? place.height : col.heights[0] * stripHeight) + stripGap / 2)
     }
     // The columns `start`, with this bar dragged this far. Sideways, one of the columns beside it grows as the other shrinks,
-    // and once that's as narrow as it gets, pushes it along, until it's as wide as the window (widest).
+    // and once that's as narrow as it gets, pushes it along, until it's as wide as it can be (widest()).
     // Up or down, so do the two components; one made too small goes to the next column, and the other fills this one. One on
     // its own shrinks, and once there's room beside it, the nearest one from the next column comes in there (from the
     // previous one, over it), or from the other side when there's none.
@@ -215,7 +218,7 @@ Item {
             const least = Math.min(leastWidth, less.width), far = Math.abs(dx) / columnWidth
             // Wider together than the window, what's scrolled out of the growing one comes in before it grows
             const slid = Math.min(far, Math.max(0, col.width + next.width - 2), Math.max(0, toLeft ? room.right : room.left) / columnWidth)
-            const by = Math.min(far, slid + Math.max(0, widest / columnWidth - more.width)), left = less.width - by
+            const by = Math.min(far, slid + Math.max(0, widest(toLeft ? c + 1 : c) / columnWidth - more.width)), left = less.width - by
             more.width += by - slid
             less.width = Math.max(least, left)
             // How far they scroll with it, so the bar stays under the pointer
@@ -266,15 +269,11 @@ Item {
     // ones peeking in. Each scroll goes one column on, so one that was only peeking in is all there. A longer drag goes on
     // as many as it went past. False: they rest wherever they're let go.
     readonly property bool paged: true
-    // Where a column rests: at the left, the previous one peeking in; one too wide for that, in the middle
-    function stopOf(c) {
-        return columnX(c) - Math.min(stripInset, (width - columnSpan(c)) / 2)
-    }
-    // The places they rest at: each column's, as far as the last one at the right edge
+    // The places they rest at: each column at the left, the previous one peeking in, as far as the last one at the right edge
     readonly property list<real> stops: {
         const all = [0], last = Math.max(0, stripWidth - width)
         for (let c = 1; c < stripColumns; c++) {
-            const x = stopOf(c)
+            const x = columnX(c) - peekSpace
             if (x > 0 && x < last - 1)
                 all.push(x)
         }
@@ -285,7 +284,7 @@ Item {
         const c = placeIn(columns, frame).c, left = columnX(c), right = left + columnSpan(c)
         const near = (all) => all.reduce((best, stop) => Math.abs(stop - scroller.contentX) < Math.abs(best - scroller.contentX) ? stop : best)
         const seen = Array.from(stops).filter(stop => left >= stop && right <= stop + width)
-        return seen.length > 0 ? near(seen) : nearestStop(stopOf(c))
+        return seen.length > 0 ? near(seen) : nearestStop(left - peekSpace)
     }
     function nearestStop(x) {
         return stops.reduce((best, stop) => Math.abs(stop - x) < Math.abs(best - x) ? stop : best, 0)
@@ -1511,12 +1510,13 @@ Item {
                 onActiveChanged: {
                     if (active) {
                         handle.pressedAt = Qt.point(handle.at.x - scroller.contentX, handle.at.y)
-                        start = view.columns
+                        // (As wide as they're shown: one can be set wider than fits where it is now)
+                        start = view.columns.map((col, c) => Object.assign({}, col, { width: view.columnSpan(c) / view.columnWidth }))
                         startScroll = scroller.contentX
                         if (handle.sideways) {
-                            const c = handle.modelData.c, side = MaximizedSize.sideMargin
-                            room = { left: startScroll + side - view.columnX(c),
-                                     right: view.columnX(c + 1) + view.columnSpan(c + 1) + side - view.width - startScroll }
+                            const c = handle.modelData.c
+                            room = { left: startScroll + view.spaceLeft(c) - view.columnX(c),
+                                     right: view.columnX(c + 1) + view.columnSpan(c + 1) + view.spaceRight(c + 1) - view.width - startScroll }
                         }
                         view.handling = true
                     } else {
