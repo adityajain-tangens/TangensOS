@@ -617,9 +617,11 @@ Rectangle {
     // Hovered on the workspace, the tab it has when maximized shows above it, with only its title on it, and an X button
     // at the right that deletes it. The tab can be dragged and clicked like the component itself (holdArea). They stay
     // while it's dragged, and once it's let go, as long as the pointer is still on it.
+    // At full size only: zoomed out, its label (labelAmount) already names it.
     // Its title, the way the workspace calls it (Workspace.qml fills it in)
     property string shownTitle
     readonly property bool barShown: (dragging || pointerOver && hoverAllowed) && !maximized && !fanned && !resizing
+                                     && labelAmount <= 0
     // True while the pointer is in the space above it where they are, so they stay as it goes to them
     property bool barHovered: false
     // How tall that space is, in screen pixels: the tab's height. Smaller than when maximized (MaximizedSize closeSpace).
