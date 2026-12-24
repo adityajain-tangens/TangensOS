@@ -15,16 +15,19 @@ Item {
     required property var actions
     // Gives the same for each window open on this Mac now (Workspace.qml windowAction())
     required property var windowActions
+    // Gives the same for each component that matches what's typed (Workspace.qml findComponents())
+    required property var findComponents
     // Shown while it's empty
     property string hint
     // True while it's being typed in
     readonly property bool typing: field.activeFocus
     onTypingChanged: if (!typing) way = ""
-    // What the row above the field has: what can be made from what's typed (""), everything that can be made ("make", the
-    // plus button), or the open windows ("apps", the apps button)
+    // What the row above the field has: the components found, then what can be made from what's typed (""); everything that
+    // can be made ("make", the plus button); or the open windows ("apps", the apps button)
     property string way: ""
+    readonly property var found: way === "" ? findComponents(field.text) : []
     readonly property var row: way === "apps" ? windowActions()
-                                              : actions.filter(action => action.item !== "AppSnapshotItem" && (way === "make" || "start" in action))
+                                              : found.concat(actions.filter(action => action.item !== "AppSnapshotItem" && (way === "make" || "start" in action)))
     // One of the two buttons clicked: shows its row, or closes if it's shown already
     function toggle(which) {
         if (way === which) {
@@ -102,6 +105,7 @@ Item {
             delegate: AbstractButton {
                 id: button
                 required property var modelData
+                required property int index
                 readonly property bool chosen: (modelData.asks ?? false) && field.text.trim() !== ""
 
                 width: 94
@@ -110,6 +114,13 @@ Item {
                 focusPolicy: Qt.NoFocus
                 onClicked: bar.picked(modelData, field.text)
 
+                // Between the components found and what can be made
+                Rectangle {
+                    visible: button.index > 0 && button.index === bar.found.length
+                    width: 1
+                    height: 64
+                    color: "#dddfe3"
+                }
                 Rectangle {
                     id: circle
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -126,9 +137,11 @@ Item {
                         item: button.modelData.asks ? "ask" : button.modelData.item
                         color: button.down ? "white" : button.hovered || button.chosen ? "#4c52d7" : "#1d1d1f"
                     }
+                    // No bigger than it is: a site's can be small
                     Image {
-                        anchors.fill: parent
-                        anchors.margins: 2
+                        anchors.centerIn: parent
+                        width: Math.min(44, implicitWidth)
+                        height: width
                         source: button.modelData.picture ?? ""
                         mipmap: true
                     }

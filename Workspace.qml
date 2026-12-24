@@ -519,11 +519,46 @@ Flickable {
             const site = frame.text.match(/^\w+:\/\/([^\/?#]+)/)
             return site ? site[1].replace(/^www\./, "") : frame.text
         }
-        // Rich text: its head and styles left out, then the tags, then the first line that has something
-        const plain = frame.text.replace(/<head>[\s\S]*?<\/head>/i, "").replace(/<br\s*\/?>|<\/p>/gi, "\n")
-                                .replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<")
-                                .replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
-        return plain.split("\n").map(line => line.trim()).find(line => line !== "") ?? ""
+        // The first line that has something
+        return plainText(frame.text).split("\n").map(line => line.trim()).find(line => line !== "") ?? ""
+    }
+    // A note's rich text without its formatting: its head and styles left out, then the tags
+    function plainText(text) {
+        return text.replace(/<head>[\s\S]*?<\/head>/i, "").replace(/<br\s*\/?>|<\/p>/gi, "\n")
+                   .replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<")
+                   .replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+    }
+
+    // What each kind of component can be found by, besides its name (findComponents())
+    readonly property var kindWords: ({
+        TextFieldItem: ["notes"], WebViewItem: ["web pages", "websites", "pages"], ImageItem: ["images", "pictures", "photos"],
+        GridItem: ["images", "pictures", "photos"], VideoItem: ["videos"], PDFItem: ["pdfs", "documents"], AppSnapshotItem: ["apps"]
+    })
+    // The components that match what's typed in the bar at the bottom (SearchBarItem), four at most, as things to pick like
+    // addActions: each with its name, its own icon if it has one (`picture`), and itself (`frame`). The best first: the
+    // name begins with it, a word in the name does, its kind does, then it's in a note's text or a web page's address.
+    // Of those, the newest first. Not the ones shown maximized already.
+    function findComponents(typed) {
+        const words = typed.trim().toLowerCase()
+        if (words.length < 2)
+            return []
+        const score = (frame) => {
+            const name = componentTitle(frame).toLowerCase()
+            if (frame.maximized || !(frame.item in kindWords) || name === "")
+                return 0
+            if (name.startsWith(words))
+                return 4
+            if (name.includes(" " + words))
+                return 3
+            if (kindWords[frame.item].some(kind => kind.startsWith(words)))
+                return 2
+            const inside = frame.item === "TextFieldItem" ? plainText(frame.text) : frame.item === "WebViewItem" ? frame.text : ""
+            return words.length > 2 && inside.toLowerCase().includes(words) ? 1 : 0
+        }
+        return allFrames().map(frame => ({ frame: frame, score: score(frame) })).filter(found => found.score > 0)
+            .sort((a, b) => b.score - a.score || b.frame.index - a.frame.index).slice(0, 4)
+            .map(found => ({ frame: found.frame, title: componentTitle(found.frame), item: found.frame.item,
+                             picture: (found.frame.loadedItem?.ownIcon ?? "").toString() }))
     }
 
     // Words too common to say what a group is about
@@ -815,7 +850,7 @@ Flickable {
         { icon: "✨", title: "Ask AI", item: "TextFieldItem", start: (typed) => "<b>" + escaped(typed.trim()) + "</b>", asks: true },
         // Searching for what was typed, or opening it if it's an address
         { icon: "🔍", title: "Web search", item: "WebViewItem", start: (typed) => typed },
-        { icon: "📝", title: "Note", item: "TextFieldItem", start: (typed) => escaped(typed) },
+        { icon: "📝", title: "New note", item: "TextFieldItem", start: (typed) => escaped(typed) },
         // A spot to drop an image, video or PDF onto
         { icon: "🖼️", title: "Image or video", item: "DropZoneItem" },
         // A picture of an open app's window, once one is chosen

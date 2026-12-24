@@ -462,7 +462,7 @@ Item {
         }
         // Beside others in columns: last, the others sliding over to make room, scrolled to it
         if (maximizeFan && frames.length > 1) {
-            const at = from ?? workspace.areaIn(component, view)
+            const at = from ?? workspace.areaIn(workspace.homeOf(component), view)
             slideAfter(() => {
                 lift(component, at)
                 aspects = Array.from(aspects).concat([component.aspect])
@@ -474,7 +474,7 @@ Item {
         }
         roomSide = -1
         splitShare = 0.5
-        lift(component, from ?? workspace.areaIn(component, view))
+        lift(component, from ?? workspace.areaIn(workspace.homeOf(component), view))
         // Placed on the side given; or like on the workspace: the higher ones in the higher rows, and in each row, left
         // to right
         let ordered = []
@@ -506,6 +506,8 @@ Item {
         component.y = at.y
         component.width = at.width
         component.height = at.height
+        // One from a fan straightens on the way
+        component.rotation = 0
     }
     // The workspace flies in with the first one, its place there ending up at `to` here
     function flyIn(component, to) {
@@ -529,8 +531,6 @@ Item {
         fan.forEach((f, i) => {
             f.betweenFan = true
             lift(f, places[i])
-            // It straightens on the way
-            f.rotation = 0
         })
         const all = [host].concat(fan)
         aspects = all.map(f => f.area.width / Math.max(1, f.area.height))
@@ -564,7 +564,6 @@ Item {
         added.forEach((f, i) => {
             f.betweenFan = f.fanned
             lift(f, places[i])
-            f.rotation = 0
         })
         aspects = all.map(f => known.get(f) ?? f.area.width / Math.max(1, f.area.height))
         frames = all
