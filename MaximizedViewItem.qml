@@ -2123,15 +2123,15 @@ Item {
             // Where it was when the current resize started
             property rect resizeStart
 
-            // The button that makes it fill the window, or puts it back, and the X button, which deletes it: above its top right corner, 10 pixels clear
-            // of it. Shown once they've grown, and on it while it slides.
+            // The button that makes it fill the window, or puts it back, and the X button, which deletes it: above its top right corner, in the middle
+            // of its tab's height. Shown once they've grown, and on it while it slides.
             Row {
                 id: buttons
                 scale: view.scaleOf(watcher.modelData)
                 transformOrigin: Item.TopRight
                 transform: SwingWith { frame: watcher.modelData; item: buttons }
                 x: watcher.modelData.x + watcher.modelData.width - width
-                y: watcher.modelData.y - view.tabSpace(watcher.modelData) * scale
+                y: watcher.modelData.y - (view.tabSpace(watcher.modelData) - (view.closeSpace - height) / 2) * scale
                 spacing: MaximizedSize.buttonGap
                 opacity: (!glide.running || view.sliding) && !view.shrinking ? watcher.modelData.opacity : 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -2139,12 +2139,14 @@ Item {
 
                 GlassButton {
                     id: fillButton
+                    orbSize: MaximizedSize.buttonSize
                     backdrop: [...view.behindTab(watcher.modelData), watcher.modelData.tabItem, watcher.modelData]
                     onClicked: view.toggleFilled(watcher.modelData)
 
                     MaximizeIcon { maximized: view.filledFrame === watcher.modelData }
                 }
                 GlassButton {
+                    orbSize: MaximizedSize.buttonSize
                     backdrop: [...fillButton.backdrop, fillButton]
                     // Not while going over to another one: hide() does nothing then, and it'd be deleted at the next one
                     onClicked: if (!view.switching) view.workspace.closeWanted(watcher.modelData)

@@ -701,7 +701,7 @@ Rectangle {
             GlassButton {
                 id: closeButton
                 backdrop: [...bar.behindTab, ...(tab.visible ? [tab] : [])]
-                orbSize: 25
+                orbSize: MaximizedSize.buttonSize
                 anchors.right: parent.right
                 onClicked: frame.closeClicked()
 
