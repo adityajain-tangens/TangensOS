@@ -2121,6 +2121,7 @@ Item {
             // In front of the click catcher below, so its buttons can be clicked
             z: modelData === view.frontFrame ? 4 : 1
             required property ComponentFrame modelData
+            required property int index
             // Where it was when the current resize started
             property rect resizeStart
 
@@ -2154,6 +2155,25 @@ Item {
 
                     CloseIcon {}
                 }
+            }
+
+            // In columns, one that isn't all on screen can't be used: over it, its tab and its buttons, this takes the
+            // pointer from them, and a click scrolls to it
+            MouseArea {
+                x: watcher.modelData.x
+                y: watcher.modelData.y - height + watcher.modelData.height
+                width: watcher.modelData.width
+                height: watcher.modelData.height + view.tabSpace(watcher.modelData) * view.scaleOf(watcher.modelData)
+                visible: view.strip && view.arrived && !view.carrying && !view.switching && !view.shrinking
+                         && view.filledFrame === null && Math.abs(view.stripOut(watcher.index)) > 0.001
+                hoverEnabled: true
+                onClicked: {
+                    if (view.workspace.barTyping)
+                        forceActiveFocus()
+                    view.scrollToStop(view.stopFor(watcher.modelData))
+                }
+                // Scrolls the columns, like beside them
+                onWheel: (wheel) => outside.wheel(wheel)
             }
 
             Connections {
