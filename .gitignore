@@ -82,3 +82,6 @@ CMakeLists.txt.user*
 .uic/
 /build*/
 /.qtcreator/
+
+# Files Claude sends in chat, saved here by its app
+/Claude outputs/

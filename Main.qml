@@ -115,6 +115,7 @@ ApplicationWindow {
         anchors.bottomMargin: 19
         actions: workspace.addActions
         windowActions: () => appWindows.openWindows().map(workspace.windowAction)
+        findComponents: (typed) => workspace.findComponents(typed)
         // Says what the AI is asked about, when it's something it can be given
         hint: ["WebViewItem", "TextFieldItem", "ImageItem"].includes(maximizedView.askedFrame?.item)
               ? "Ask about " + (workspace.componentTitle(maximizedView.askedFrame) || "this") + "…" : "Type to create…"
@@ -122,6 +123,10 @@ ApplicationWindow {
             // Nothing can be shown beside them while they're shrinking back or changing
             if (maximizedView.shrinking || maximizedView.switching)
                 return
+            if (action.frame) {
+                openFound(action.frame)
+                return
+            }
             // What's in it is read before the answer's note opens beside it, as that changes what can be seen of it.
             // Not at any spot in it, unlike a right click, so no image on a web page or in a grid.
             const about = maximizedView.askedFrame?.loadedItem ?? null
@@ -129,6 +134,15 @@ ApplicationWindow {
                 about.askContext(Qt.point(-1, -1), (found) => add(action, text, found))
             else
                 add(action, text)
+        }
+        // One that's on the workspace already: opened like when it's clicked there, with the one it's fanned behind; or
+        // beside the ones shown
+        function openFound(frame) {
+            if (maximizedView.frames.length > 0)
+                maximizedView.show(frame, undefined, 1)
+            else
+                maximizedView.show(frame.fanned ? workspace.allFrames().find(f => f.componentId === frame.stackedOn) : frame)
+            finish()
         }
         function add(action, text, context) {
             const beside = maximizedView.askedFrame
