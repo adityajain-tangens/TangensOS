@@ -45,12 +45,6 @@ QString SaveManager::path() const
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/workspace.json";
 }
 
-bool SaveManager::keepGrouped()
-{
-    // Never overwrites one that's there
-    return QFile::copy(path(), QFileInfo(path()).path() + "/workspace-grouped.json");
-}
-
 void SaveManager::watch(WorkspaceModel *model)
 {
     m_model = model;
@@ -73,7 +67,7 @@ void SaveManager::watch(WorkspaceModel *model)
     connect(model, &QAbstractItemModel::rowsInserted, this, &SaveManager::saveLater);
     connect(model, &QAbstractItemModel::rowsRemoved, this, &SaveManager::saveLater);
     connect(model, &WorkspaceModel::groupNamesChanged, this, &SaveManager::saveLater);
-    connect(model, &WorkspaceModel::sideBySideChanged, this, &SaveManager::saveLater);
+    connect(model, &WorkspaceModel::maximizedColumnsChanged, this, &SaveManager::saveLater);
 }
 
 void SaveManager::saveLater()
@@ -166,9 +160,9 @@ QJsonObject SaveManager::toJson() const
         }
         components.append(component);
     }
-    // The names typed for groups, and the ones shown side by side (WorkspaceModel.h groupNames, sideBySide)
+    // The names typed for groups, and the columns they were maximized in (WorkspaceModel.h)
     return { { "components", components }, { "groupNames", QJsonArray::fromVariantList(model.m_groupNames) },
-             { "sideBySide", QJsonArray::fromVariantList(model.m_sideBySide) } };
+             { "maximizedColumns", QJsonArray::fromVariantList(model.m_maximizedColumns) } };
 }
 
 // Puts a file's path in `json`, and how far it has played (a video) or is scrolled (a PDF), if it's known
@@ -248,9 +242,9 @@ void SaveManager::fromJson(const QJsonObject &json)
     }
     model.m_atStart = model.m_components;
     model.m_groupNames = json["groupNames"].toArray().toVariantList();
-    model.m_sideBySide = json["sideBySide"].toArray().toVariantList();
+    model.m_maximizedColumns = json["maximizedColumns"].toArray().toVariantList();
     model.endResetModel();
     emit model.boundsChanged();
     emit model.groupNamesChanged();
-    emit model.sideBySideChanged();
+    emit model.maximizedColumnsChanged();
 }

@@ -61,6 +61,8 @@ Rectangle {
     }
     // True for a moment while it's moved in or out of a fan: it goes straight to its new place, without gliding
     property bool jumping: false
+    // How long it takes to glide to a new place or size (ms)
+    property int moveTime: 150
     // What the item inside calls itself, for items that know it, like a web page's title. Empty for the others.
     readonly property string title: content.item !== null && "title" in content.item ? content.item.title : ""
     // The item inside, like a WebViewItem, once it's loaded; null before
@@ -74,6 +76,8 @@ Rectangle {
     // (ExpandedNavigationContainerItem oneRowWidth); 0 when none of them can go on a second row. Narrower, the ones
     // marked secondRow go on a second row under the tab, and it's moved down to make room (MaximizedViewItem).
     property real oneRowTabWidth: 0
+    // Its tab when maximized (MaximizedViewItem fills it in), for the glass of the buttons there to bend
+    property Item tabItem: null
     function updateTabColor() {
         if (content.item === null || content.width <= 0 || content.height <= 0)
             return
@@ -121,8 +125,6 @@ Rectangle {
     signal resizeMoved(bool atLeft, bool atTop, point moved)
     // Sent to delete it, by the X button shown while it's hovered (hoverBar); Workspace.qml handles it.
     signal closeClicked()
-    // Sent to show it maximized, by the button next to that one
-    signal maximizeClicked()
     // Sent when it's clicked anywhere else, without dragging, with where in the window
     signal clicked(point scenePosition)
     // Sent when a file is dragged out of the item inside and let go, like from a GridItem
@@ -212,12 +214,12 @@ Rectangle {
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
     // A maximized one is moved by MaximizedViewItem's own animations instead.
     // Nor while it glides (glideBy()), which moves it itself.
-    Behavior on x { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on y { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on width { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on height { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on x { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: frame.moveTime; easing.type: Easing.OutCubic } }
+    Behavior on y { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: frame.moveTime; easing.type: Easing.OutCubic } }
+    Behavior on width { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: frame.moveTime; easing.type: Easing.OutCubic } }
+    Behavior on height { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: frame.moveTime; easing.type: Easing.OutCubic } }
     // Turned in its fan, and straight again as the fan opens
-    Behavior on rotation { enabled: !frame.jumping; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on rotation { enabled: !frame.jumping; NumberAnimation { duration: frame.moveTime; easing.type: Easing.OutCubic } }
 
     // ---- How it moves as it's pressed, snapped and let go (LiftKeyframes.js; SnapManager.qml says when) ----------
 
@@ -450,20 +452,32 @@ Rectangle {
     property real swingVx: 0
     property real swingVy: 0
     property point swingLast
+    // True while MaximizedViewItem carries it to another column: it swings then too
+    property bool carried: false
+    readonly property bool swinging: dragging || carried
+    // Starts it, held at swingPivot
+    function startSwing() {
+        swingLast = Qt.point(x + swingPivot.x, y + swingPivot.y)
+        swingVx = 0
+        swingVy = 0
+    }
     FrameAnimation {
-        running: frame.dragging || Math.abs(frame.swing) > 0.01 || Math.abs(frame.swingSpeed) > 0.01
+        running: frame.swinging || Math.abs(frame.swing) > 0.01 || Math.abs(frame.swingSpeed) > 0.01
         onTriggered: {
             const dt = Math.min(frameTime, 0.05)
             if (dt <= 0)
                 return
             let target = 0
             const group = frame.swingGroup.length > 0 ? frame.swingGroup : [frame]
-            if (frame.dragging && !group.some(f => f.snappedNow)) {
-                // Its own speed on screen (not the pointer's: snapped, it stays put), smoothed over a few frames
+            if (frame.swinging && !group.some(f => f.snappedNow)) {
+                // The held point's speed on screen, by where the frame is (not the pointer's: snapped, it stays put),
+                // smoothed over a few frames. Maximized, it's in screen pixels already.
+                const zoom = frame.maximized ? 1 : frame.workspaceZoom
+                const heldX = frame.x + frame.swingPivot.x, heldY = frame.y + frame.swingPivot.y
                 const k = 1 - Math.exp(-dt / 0.06)
-                frame.swingVx += ((frame.x - frame.swingLast.x) * frame.workspaceZoom / dt - frame.swingVx) * k
-                frame.swingVy += ((frame.y - frame.swingLast.y) * frame.workspaceZoom / dt - frame.swingVy) * k
-                frame.swingLast = Qt.point(frame.x, frame.y)
+                frame.swingVx += ((heldX - frame.swingLast.x) * zoom / dt - frame.swingVx) * k
+                frame.swingVy += ((heldY - frame.swingLast.y) * zoom / dt - frame.swingVy) * k
+                frame.swingLast = Qt.point(heldX, heldY)
                 // From the held point to the middle of all that's dragged, as a share of half its size
                 const left = Math.min(...group.map(f => f.x)), top = Math.min(...group.map(f => f.y))
                 const w = Math.max(...group.map(f => f.x + f.width)) - left
@@ -610,13 +624,19 @@ Rectangle {
     // Hovered on the workspace, the tab it has when maximized shows above it, with only its title on it, and an X button
     // at the right that deletes it. The tab can be dragged and clicked like the component itself (holdArea). They stay
     // while it's dragged, and once it's let go, as long as the pointer is still on it.
+    // At full size only: zoomed out, its label (labelAmount) already names it.
     // Its title, the way the workspace calls it (Workspace.qml fills it in)
     property string shownTitle
     readonly property bool barShown: (dragging || pointerOver && hoverAllowed) && !maximized && !fanned && !resizing
+                                     && labelAmount <= 0
     // True while the pointer is in the space above it where they are, so they stay as it goes to them
     property bool barHovered: false
     // How tall that space is, in screen pixels: the tab's height. Smaller than when maximized (MaximizedSize closeSpace).
     readonly property real barSpace: 30
+    // True while they're there at all, fading included
+    readonly property alias barActive: hoverBar.active
+    // What's under all the components (Workspace.qml fills it in), for the glass of the two buttons to bend
+    property Item surfaceLayer: null
     Loader {
         id: hoverBar
         // Behind the component, which covers the tab's bottom, and in front of the ones fanned behind it
@@ -635,7 +655,6 @@ Rectangle {
         sourceComponent: Item {
             id: bar
             readonly property bool hovered: space.hovered || tab.glass.pointerHovered || closeButton.pointerHovered
-                                             || maximizeButton.pointerHovered
             onHoveredChanged: frame.barHovered = hovered
             // How wide the glass tab is, in screen pixels; 0 when there's none
             readonly property real tabWidth: tab.visible ? tab.glass.tabWidth * tab.scale : 0
@@ -656,8 +675,9 @@ Rectangle {
                 height: bar.height / scale
                 topSpace: MaximizedSize.closeSpace
                 highlightHovered: false
-                // How wide the title can be without reaching the buttons, 5 pixels clear of them. No tab without a title, or room for one.
-                readonly property real room: width - 2 * glass.tabPadding - (bar.width - maximizeButton.x + 5) / scale
+                backdrop: bar.behindTab
+                // How wide the title can be without reaching the X button, 5 pixels clear of it. No tab without a title, or room for one.
+                readonly property real room: width - 2 * glass.tabPadding - (bar.width - closeButton.x + 5) / scale
                 visible: frame.shownTitle !== "" && room > 24
                 barColor: frame.tabColor
 
@@ -674,19 +694,21 @@ Rectangle {
                 }
             }
 
-            GlassButton {
-                id: maximizeButton
-                orbSize: 25
-                anchors.right: closeButton.left
-                anchors.rightMargin: 6
-                onClicked: frame.maximizeClicked()
-
-                MaximizeIcon {}
+            // What's behind the tab, for its glass to bend: the surface, and the components it may lean over. Not the
+            // workspace's own layers, which have the tab in them; nor a component with its own tab showing, as each would
+            // be in the other's picture. The X button has the tab behind it too.
+            readonly property list<Item> behindTab: {
+                const room = 24 * hoverBar.scale, top = frame.y + hoverBar.y - room
+                const near = Array.from(frame.parent.children).filter(f => f instanceof ComponentFrame && f !== frame && f.visible
+                    && !f.fanned && !f.barActive && f.x < frame.x + frame.width + room && f.x + f.width > frame.x - room
+                    && f.y < frame.y + room && f.y + f.height > top)
+                return [frame.surfaceLayer, ...near]
             }
 
             GlassButton {
                 id: closeButton
-                orbSize: 25
+                backdrop: [...bar.behindTab, ...(tab.visible ? [tab] : [])]
+                orbSize: MaximizedSize.buttonSize
                 anchors.right: parent.right
                 onClicked: frame.closeClicked()
 
@@ -782,9 +804,7 @@ Rectangle {
         if (dragging) {
             forceActiveFocus()
             swingPivot = holdArea.inFrame(grab.centroid.pressPosition)
-            swingLast = Qt.point(x, y)
-            swingVx = 0
-            swingVy = 0
+            startSwing()
         } else {
             hoverBlocked = true
         }

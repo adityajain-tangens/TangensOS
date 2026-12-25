@@ -22,10 +22,9 @@ class WorkspaceModel : public QAbstractListModel
     // [{ "name": "Video chat", "ids": ["1b4e…", "9c2f…"] }]. Groups aren't kept here (they're worked out from where
     // components are), so Workspace.qml decides which group each name belongs to, and keeps this up to date.
     Q_PROPERTY(QVariantList groupNames READ groupNames WRITE setGroupNames NOTIFY groupNamesChanged)
-    // The components shown maximized side by side, by their ids, left to right, and how much of the width the left one
-    // takes, like [{ "ids": ["1b4e…", "9c2f…"], "share": 0.5 }]. Each component is in one at most. MaximizedViewItem.qml
-    // keeps this up to date, and opens them together again.
-    Q_PROPERTY(QVariantList sideBySide READ sideBySide WRITE setSideBySide NOTIFY sideBySideChanged)
+    // The columns components were last put in while maximized, like [{ "width": 1, "ids": ["1b4e…", "9c2f…"], "heights":
+    // [0.5, 0.5] }], in order (MaximizedViewItem.qml columns). Those of all groups together: each shows its own.
+    Q_PROPERTY(QVariantList maximizedColumns READ maximizedColumns WRITE setMaximizedColumns NOTIFY maximizedColumnsChanged)
 
 public:
     enum Role { AreaRole = Qt::UserRole, ItemRole, FileRole, TextRole, ScrollRole, IdRole, NameRole, StackedOnRole, StackOrderRole };
@@ -40,7 +39,7 @@ public:
     // A resize moves the corner given by atLeft and atTop by (dx, dy) from where it started.
     Q_INVOKABLE void startChange();
     // Moves these components together by (dx, dy) from where they were when the move started, like a group. Others in
-    // the way aren't pushed aside, so for a moment they can overlap.
+    // the way aren't pushed aside, so for a moment they can overlap. The ones fanned behind them go with them.
     Q_INVOKABLE void moveComponents(const QList<int> &components, int dx, int dy);
     Q_INVOKABLE void resizeComponent(int component, bool atLeft, bool atTop, int dx, int dy);
 
@@ -69,7 +68,7 @@ public:
     // Called from QML when a component is dragged onto another: it's fanned behind that one (host, by its id), after
     // the others already there, and any fanned behind it go with it. Empty: pulled out of the fan again, its top-left
     // corner at (x, y), as it's dragged out (it goes back if let go over others, SnapManager.qml).
-    // Fanned, it takes no space on the workspace.
+    // Fanned, it takes no space on the workspace, but keeps its place, to go back to when the fan is spread out.
     Q_INVOKABLE void setStackedOn(int component, const QString &host, int x = 0, int y = 0);
     // Called from QML when a fanned component is clicked: it takes the place of the one it's fanned behind, at its
     // own size, with the same top-left corner, and that one takes its place in the fan, with the others. The ones now in
@@ -78,8 +77,8 @@ public:
 
     QVariantList groupNames() const { return m_groupNames; }
     void setGroupNames(const QVariantList &names);
-    QVariantList sideBySide() const { return m_sideBySide; }
-    void setSideBySide(const QVariantList &sets);
+    QVariantList maximizedColumns() const { return m_maximizedColumns; }
+    void setMaximizedColumns(const QVariantList &columns);
 
     QRect bounds() const;
     int componentGap() const { return gap; }
@@ -88,7 +87,7 @@ public:
 signals:
     void boundsChanged();
     void groupNamesChanged();
-    void sideBySideChanged();
+    void maximizedColumnsChanged();
     void componentGapChanged();
 
 private:
@@ -97,6 +96,9 @@ private:
 
     // Puts resized components at their new rectangles, pushing the others out of their way (WorkspaceModel.cpp)
     void place(const QHash<int, QRect> &moved);
+    // Moves the ones fanned behind another as far as that one has moved since the change started, so they keep their
+    // places round it, for when the fan is spread out (Workspace.qml spreadFans())
+    void moveFanned();
     bool tooClose(const QRect &a, const QRect &b) const;
     QRect nearestFreeSpot(const QRect &component, const QList<QRect> &taken) const;
 
@@ -136,5 +138,5 @@ private:
     // The places of the components not fanned behind another, the ones that take space on the workspace
     QList<QRect> laidOut() const;
     QVariantList m_groupNames;
-    QVariantList m_sideBySide;
+    QVariantList m_maximizedColumns;
 };

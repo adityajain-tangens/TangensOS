@@ -288,7 +288,7 @@ Item {
 
     // True while it's shown: once the first one has grown, and while there's still one maximized (deleting the last
     // one with its X button leaves none)
-    readonly property bool shown: lensOn && maximizedView.arrived && maximizedView.frames.length > 0
+    readonly property bool shown: lensOn && maximizedView.arrived && maximizedView.frames.length > 0 && maximizedView.filledFrame === null
     // Each time it comes, a new picture of the workspace; and after going over to another component, as the one you
     // were on is back on the workspace and the new one has left it
     onShownChanged: if (shown) capture.scheduleUpdate()

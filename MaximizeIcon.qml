@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Shapes
 
-// Two green arrows on a light green circle: the content of the buttons (a GlassButton) that maximize components, next to
-// the X buttons (CloseIcon). They point outwards, or inwards when it's `maximized`, to put it back.
+// Two green arrows on a light green circle: the content of the buttons (a GlassButton) that make maximized components
+// fill the window, next to the X buttons (CloseIcon). They point outwards, or inwards when it's `maximized`, to put it back.
 // While the mouse is over it, both get a little deeper. While it's pressed, they're white on a green circle.
 GlassContent {
     id: icon

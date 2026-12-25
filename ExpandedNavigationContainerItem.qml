@@ -67,6 +67,8 @@ Item {
     property color barColor: ComponentColors.green
     // The items lined up on the tab
     default property alias navigationItems: items.data
+    // What's behind it, for the glass to bend where the colour isn't (GlassButton)
+    property alias backdrop: glass.backdrop
     // The glass, for the glass tool
     property alias glass: glass
     // False to keep the colour filling the whole tab, instead of going to the item under the mouse
@@ -140,20 +142,21 @@ Item {
         magnificationY: 1
         magnificationHoverX: 1
         magnificationHoverY: 1
-        edgeDistortionX: 0
-        edgeDistortionY: 0
-        edgeDistortionHoverX: 0
-        edgeDistortionHoverY: 0
+        edgeDistortionX: 0.8
+        edgeDistortionY: 0.8
+        edgeDistortionHoverX: 0.8
+        edgeDistortionHoverY: 0.8
         distortionWidthX: 0.58
         distortionWidthY: 0.58
-        distortionWidthHoverX: 0.58
-        distortionWidthHoverY: 0.58
+        distortionWidthHoverX: 0.15
+        distortionWidthHoverY: 0.15
         centerBulge: 0
         centerBulgeHover: 0
-        edgeMirror: 1
+        edgeMirror: 0
         mirrorWidth: 5.5
-        colorFringeX: 0
-        colorFringeY: 0
+        edgeClear: 0.06
+        colorFringeX: 0.02
+        colorFringeY: 0.02
         blurAmount: 0
         tint: "#ffffff"
         tintOpacity: 0
