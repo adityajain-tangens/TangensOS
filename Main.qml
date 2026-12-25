@@ -146,12 +146,16 @@ ApplicationWindow {
         }
         function add(action, text, context) {
             const beside = maximizedView.askedFrame
+            const members = beside !== null ? workspace.membersWith(beside) : []
             const added = beside !== null ? workspace.addInRow(action, text, beside.place.area.x, beside.place.area.y, context)
                                           : workspace.addInView(action, text)
             if (added === null)
                 return
-            if (beside !== null)
+            // Kept with the ones shown, so it opens with them next time
+            if (beside !== null) {
+                workspace.join(added, members)
                 maximizedView.show(added, undefined, 1)
+            }
             finish()
         }
     }

@@ -509,8 +509,8 @@ Flickable {
 
     // Where a component and the ones fanned behind it go as a group, in that order. Each goes where it was the last time
     // they were one, if it still fits there. The others are snapped to those, a corner lined up, where the group stays
-    // the most compact.
-    function spreadPlaces(front, cards) {
+    // the most compact. Not where they'd join the ones in `avoid`, when given; with no room left, where it is.
+    function spreadPlaces(front, cards, avoid = []) {
         const g = components.componentGap
         const placed = [Qt.rect(front.area.x, front.area.y, front.area.width, front.area.height)]
         const places = new Map()
@@ -537,13 +537,14 @@ Flickable {
                                       [left, p.y], [left, endY], [p.x, above], [endX, above]]) {
                     const all = unite(whole, Qt.rect(x, y, w, h))
                     const size = all.width * all.width + all.height * all.height
-                    if (size < bestSize && fits(Qt.rect(x, y, w, h))) {
+                    if (size < bestSize && fits(Qt.rect(x, y, w, h))
+                        && avoid.every(a => Math.max(gapX(a, Qt.rect(x, y, w, h)), gapY(a, Qt.rect(x, y, w, h))) >= g + 2)) {
                         best = [x, y]
                         bestSize = size
                     }
                 }
             }
-            put(f, best[0], best[1])
+            put(f, best?.[0] ?? f.area.x, best?.[1] ?? f.area.y)
         }
         return [placed[0]].concat(cards.map(f => places.get(f)))
     }
@@ -1035,22 +1036,42 @@ Flickable {
         return frame
     }
 
-    // Puts a copy (CopyItem) of a component in the fan of one shown maximized (`shown`), and returns the copy, to show it
-    // from. If that fan has it or a copy of it already, returns that; if it's full, the component itself, not added to it.
-    function copyInto(frame, shown) {
+    // What's in the group (at full size) or fan (at half size) of one shown maximized: the one in front of the fan first
+    function membersWith(shown) {
         const host = allFrames().find(f => f.componentId === shown.place.stackedOn) ?? shown.place
-        const fanned = fannedBehind(host)
-        const there = [host].concat(fanned).find(f => f === frame || f.original === frame)
+        return grouping ? groupOf(host, allFrames().filter(f => !f.fanned)) : [host].concat(fannedBehind(host))
+    }
+    // Puts a component just added in there with them (`members`): snapped to the group, clear of the others; or in the fan,
+    // unless that's full
+    function join(added, members) {
+        if (!grouping) {
+            if (members.length <= maxFanned)
+                fan(added, members[0])
+            return
+        }
+        const others = allFrames().filter(f => !f.fanned && f !== added && !members.includes(f)).map(f => f.area)
+        const place = spreadPlaces(members[0], members.slice(1).concat([added]), others).pop()
+        components.startChange()
+        components.moveComponents([added.index], place.x - added.area.x, place.y - added.area.y)
+        Qt.callLater(syncGroupNames)
+    }
+
+    // Puts a copy (CopyItem) of a component in the group or fan of one shown maximized (`shown`), and returns the copy, to
+    // show it from. If the component or a copy of it is in there already, returns that; if the fan is full, the component
+    // itself, not added to it.
+    function copyInto(frame, shown) {
+        const members = membersWith(shown)
+        const there = members.find(f => f === frame || f.original === frame)
         if (there)
             return there
-        // Added past the right edge of everything, where it can take the size of the one it's a copy of, then fanned
-        if (fanned.length >= maxFanned || !components.addComponent("CopyItem", "", components.bounds.x + components.bounds.width
+        // Added past the right edge of everything, where it can take the size of the one it's a copy of, then moved
+        if (!grouping && members.length > maxFanned || !components.addComponent("CopyItem", "", components.bounds.x + components.bounds.width
                                                                    + components.componentGap, components.bounds.y, frame.componentId))
             return frame
         const copy = newestFrame()
         components.startChange()
         components.resizeComponent(copy.index, false, false, frame.area.width - copy.area.width, frame.area.height - copy.area.height)
-        fan(copy, host)
+        join(copy, members)
         return copy
     }
 
