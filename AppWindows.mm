@@ -369,13 +369,10 @@ void AppWindows::bringForward(QWindow *window, int pid, int windowId)
     [app activateWithOptions:0];
 }
 
-void AppWindows::hideDock() const
-{
-    NSApp.presentationOptions = NSApplicationPresentationHideDock;
-}
-
-int AppWindows::menuBarHeight() const
+QRect AppWindows::freeArea() const
 {
     NSScreen *screen = NSScreen.screens.firstObject;
-    return qRound(NSMaxY(screen.frame) - NSMaxY(screen.visibleFrame));
+    const NSRect area = screen.visibleFrame;
+    // macOS measures up from the bottom of the main screen, Qt down from its top
+    return QRectF(area.origin.x, NSMaxY(screen.frame) - NSMaxY(area), area.size.width, area.size.height).toRect();
 }

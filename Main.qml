@@ -2,19 +2,23 @@ import QtQuick
 import QtQuick.Controls
 import "LiftKeyframes.js" as LiftKeyframes
 
-// The app's only window. It always fills the whole screen below the menu bar, but without macOS's own full screen: that has
+// The app's only window. It always fills the screen between the menu bar and the Dock, but without macOS's own full screen: that has
 // a desktop of its own, where other apps' windows can't come, so using one (AppSnapshotItem.qml) would switch to another desktop.
 ApplicationWindow {
     id: window
-    x: Screen.virtualX
-    y: Screen.virtualY + menuBarHeight
-    width: Screen.width
-    height: Screen.height - menuBarHeight
-    readonly property int menuBarHeight: appWindows.menuBarHeight()
+    x: freeArea.x
+    y: freeArea.y
+    width: freeArea.width
+    height: freeArea.height
+    // Asked again whenever the space on the screen changes, like when the Dock is resized or hidden
+    readonly property rect freeArea: {
+        Screen.desktopAvailableWidth
+        Screen.desktopAvailableHeight
+        return appWindows.freeArea()
+    }
     visible: true
     flags: Qt.Window | Qt.FramelessWindowHint
     title: "Tangens"
-    Component.onCompleted: appWindows.hideDock()
 
     AppWindows {
         id: appWindows

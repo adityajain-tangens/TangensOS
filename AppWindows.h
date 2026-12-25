@@ -69,11 +69,8 @@ public:
     // the active app, and one at a time: otherwise this does nothing.
     Q_INVOKABLE void bringForward(QWindow *window, int pid, int windowId);
 
-    // Hides the Dock while Tangens is the active app. macOS shows it again for other apps.
-    Q_INVOKABLE void hideDock() const;
-
-    // How tall the menu bar is on the main screen, in screen points
-    Q_INVOKABLE int menuBarHeight() const;
+    // The part of the main screen the menu bar and the Dock leave free, in screen points
+    Q_INVOKABLE QRect freeArea() const;
 
 signals:
     void captured(const QString &image, int windowId);
