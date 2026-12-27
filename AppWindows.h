@@ -6,8 +6,7 @@
 #include <QWindow>
 #include <QtQml/qqmlregistration.h>
 
-// The apps open on this Mac, and pictures of their windows (macOS only, see AppWindows.mm).
-// Taking a picture needs the Screen Recording permission: macOS asks for it the first time.
+// The apps open on this Mac, and their windows (macOS only, see AppWindows.mm). LiveWindow shows what's in one.
 class AppWindows : public QObject
 {
     Q_OBJECT
@@ -28,11 +27,6 @@ public:
 
     // The icon of the app with this pid, as a data: URL like those. Empty if it isn't running.
     Q_INVOKABLE QString appIcon(int pid) const;
-
-    // Takes a picture of the window with this id, if it's one of the app with this pid, or else of the
-    // app's biggest window. Sends captured() with it as a data: URL, and the id of the window it shows
-    // (which stays the same as long as the window is open), or failed() with why it couldn't.
-    Q_INVOKABLE void capture(int pid, int windowId = 0);
 
     // Moves and resizes the window with this id, of the app with this pid, to `rect`, in screen points,
     // and brings it to the front. With windowId 0, it's the app's biggest window. Needs the Accessibility permission: the first time, macOS asks
@@ -74,10 +68,6 @@ public:
 
     // How tall the menu bar is on the main screen, in screen points
     Q_INVOKABLE int menuBarHeight() const;
-
-signals:
-    void captured(const QString &image, int windowId);
-    void failed(const QString &error);
 
 private:
     int m_shownWindow = 0;
