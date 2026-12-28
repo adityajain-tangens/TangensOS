@@ -86,6 +86,8 @@ qt_add_qml_module(appTangens
         AppWindows.mm
         LiveWindow.h
         LiveWindow.mm
+        WindowBehind.h
+        WindowBehind.mm
         WebNotifications.h
         WebNotifications.mm
         AIClient.h
@@ -108,9 +110,9 @@ qt_add_shaders(appTangens "glass_orb_shaders"
 target_compile_definitions(appTangens PRIVATE
     SOURCE_FOLDER="${CMAKE_CURRENT_SOURCE_DIR}")
 
-# AppWindows.mm lists the open apps and moves their windows, LiveWindow.mm shows one live, WebNotifications.mm shows web
-# pages' notifications
-set_source_files_properties(AppWindows.mm LiveWindow.mm WebNotifications.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+# AppWindows.mm lists the open apps and moves their windows, LiveWindow.mm shows one live, WindowBehind.mm lets one
+# be used through Tangens, WebNotifications.mm shows web pages' notifications
+set_source_files_properties(AppWindows.mm LiveWindow.mm WindowBehind.mm WebNotifications.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 
 # Info.plist.in is Qt's own, plus why Tangens uses the camera, microphone and location
 set_target_properties(appTangens PROPERTIES

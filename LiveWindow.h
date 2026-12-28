@@ -14,9 +14,12 @@ class LiveWindow : public QQuickItem
     QML_ELEMENT
     // The window's own size, in screen points, as in the latest picture. Empty until the first one.
     Q_PROPERTY(QSizeF windowSize READ windowSize NOTIFY windowSizeChanged)
-    // True for all of the window's detail and up to 60 pictures a second. False for less of both, which is enough while
-    // it's small.
+    // True for all of the window's detail and as many pictures a second as the screen shows.
+    // False for less of both, which is enough while it's small.
     Q_PROPERTY(bool full READ full WRITE setFull NOTIFY fullChanged)
+    // How much of the window, from its top left corner, this item shows, in screen points: this item's size on screen,
+    // while the window is right behind it, so each thing in it is seen where it is. Empty: all that fits, from its middle.
+    Q_PROPERTY(QSizeF part READ part WRITE setPart NOTIFY partChanged)
 
 public:
     explicit LiveWindow(QQuickItem *parent = nullptr);
@@ -29,12 +32,15 @@ public:
     QSizeF windowSize() const;
     bool full() const;
     void setFull(bool full);
+    QSizeF part() const;
+    void setPart(const QSizeF &part);
 
 signals:
     void started();
     void failed(const QString &error);
     void windowSizeChanged();
     void fullChanged();
+    void partChanged();
 
 protected:
     QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;

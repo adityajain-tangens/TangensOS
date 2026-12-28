@@ -160,6 +160,11 @@ ApplicationWindow {
         }
     }
 
+    // Where the bar is over a real app, the mouse is the bar's (WindowBehind.mm)
+    WindowBehind {
+        inFront: searchBar
+    }
+
     // The lens at the bottom left while components are maximized: clicked, back out to the workspace (LensItem.qml)
     LensItem {
         id: lens

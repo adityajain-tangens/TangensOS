@@ -7,6 +7,7 @@
 
 #include <functional>
 
+#import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
@@ -114,7 +115,8 @@ static void onMain(std::function<void()> run)
     const double density = _full ? _density : 1;
     config.width = qRound(_size.width() * density);
     config.height = qRound(_size.height() * density);
-    config.minimumFrameInterval = CMTimeMake(1, _full ? 60 : 15);
+    // As many as the screen shows, like 120 on a MacBook Pro. Tangens is always on the first one.
+    config.minimumFrameInterval = CMTimeMake(1, _full ? (int)NSScreen.screens.firstObject.maximumFramesPerSecond : 15);
     config.pixelFormat = kCVPixelFormatType_32BGRA;
     config.showsCursor = NO;
     config.ignoreShadowsSingleWindow = YES;
@@ -227,6 +229,7 @@ struct LiveWindow::Private
     WindowStream *stream = nil;
     WindowPicturePtr picture;
     bool full = false;
+    QSizeF part;
     // True once the first picture of the window it shows has come
     bool started = false;
 };
@@ -285,6 +288,20 @@ void LiveWindow::setFull(bool full)
     emit fullChanged();
 }
 
+QSizeF LiveWindow::part() const
+{
+    return d->part;
+}
+
+void LiveWindow::setPart(const QSizeF &part)
+{
+    if (d->part == part)
+        return;
+    d->part = part;
+    update();
+    emit partChanged();
+}
+
 void LiveWindow::geometryChange(const QRectF &now, const QRectF &before)
 {
     QQuickItem::geometryChange(now, before);
@@ -302,11 +319,18 @@ QSGNode *LiveWindow::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         node = new PictureNode;
     node->show(d->picture, window());
 
-    // Fills the item, keeping its shape: what doesn't fit is cut off, the same on both sides
-    QRectF shown = d->picture->inside;
-    const QSizeF fitting = size().scaled(shown.size(), Qt::KeepAspectRatio);
-    shown = QRectF(shown.center() - QPointF(fitting.width() / 2, fitting.height() / 2), fitting);
-    node->setRect(boundingRect());
-    node->setSourceRect(shown);
+    const QRectF inside = d->picture->inside;
+    if (d->part.isEmpty()) {
+        // Fills the item, keeping its shape: what doesn't fit is cut off, the same on both sides
+        const QSizeF fitting = size().scaled(inside.size(), Qt::KeepAspectRatio);
+        node->setRect(boundingRect());
+        node->setSourceRect(QRectF(inside.center() - QPointF(fitting.width() / 2, fitting.height() / 2), fitting));
+    } else {
+        // At the window's own size. A smaller window doesn't reach the item's right or bottom edge.
+        const QSizeF shown = d->part.boundedTo(d->picture->windowSize);
+        const double pixels = inside.width() / d->picture->windowSize.width();
+        node->setRect(0, 0, width() * shown.width() / d->part.width(), height() * shown.height() / d->part.height());
+        node->setSourceRect(QRectF(inside.topLeft(), shown * pixels));
+    }
     return node;
 }
