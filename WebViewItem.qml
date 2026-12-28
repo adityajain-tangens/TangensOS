@@ -52,6 +52,11 @@ Item {
         id: pageSizeLater
         interval: 100
         onTriggered: {
+            // Full screen, it's in another window, so there's nothing here to cover
+            if (page.isFullScreen) {
+                web.pageSize = Qt.size(web.width, web.height)
+                return
+            }
             cover.width = page.width
             cover.height = page.height
             cover.scale = page.scale
@@ -86,7 +91,8 @@ Item {
         id: cover
         // Over the page
         z: 1
-        sourceItem: page
+        // Only while it's shown: an item being pictured can't move to another window, as the page does to go full screen
+        sourceItem: visible ? page : null
         live: false
         visible: false
         transformOrigin: Item.TopLeft
@@ -215,6 +221,7 @@ Item {
         layer.smooth: true
         settings.fullScreenSupportEnabled: true
         onFullScreenRequested: (request) => {
+            web.uncover()
             request.accept()
             if (request.toggleOn)
                 fullScreenWindow.showFullScreen()
