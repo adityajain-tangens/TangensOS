@@ -1,8 +1,12 @@
 #include "WindowBehind.h"
 
+#include <QCoreApplication>
 #include <QCursor>
 #include <QElapsedTimer>
+#include <QMouseEvent>
 #include <QTimer>
+
+#include <dlfcn.h>
 
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -34,6 +38,17 @@ static QList<OtherWindow> otherWindows()
     return list;
 }
 
+// Lets Tangens change the pointer's shape while another app is the active one. Not in Apple's headers, so it's looked up
+// as it runs: on a macOS without it, only the shape stays as it was.
+static void allowPointerShapes()
+{
+    const auto connection = reinterpret_cast<int (*)()>(dlsym(RTLD_DEFAULT, "CGSMainConnectionID"));
+    const auto setProperty = reinterpret_cast<int (*)(int, int, CFStringRef, CFTypeRef)>(
+        dlsym(RTLD_DEFAULT, "CGSSetConnectionProperty"));
+    if (connection && setProperty)
+        setProperty(connection(), connection(), CFSTR("SetsCursorInBackground"), kCFBooleanTrue);
+}
+
 // All of them together: there's one Tangens window, and one pointer
 class WindowsBehind
 {
@@ -50,9 +65,12 @@ public:
         m_point.setTimerType(Qt::PreciseTimer);
         QObject::connect(&m_point, &QTimer::timeout, [this] {
             // A drag stays with the one it started in
-            if (NSEvent.pressedMouseButtons == 0)
-                letThrough(appUnderPointer() != nullptr);
+            if (NSEvent.pressedMouseButtons != 0)
+                return;
+            letThrough(appUnderPointer() != nullptr);
+            passPointerOn();
         });
+        allowPointerShapes();
         // Right away when another app is switched to
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidActivateApplicationNotification
             object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *) { arrange(); }];
@@ -69,6 +87,7 @@ public:
             m_look.stop();
             m_point.stop();
             letThrough(false);
+            m_passing = false;
             // Back to an ordinary window, still in front of the app that was open
             if (m_inFront) {
                 m_inFront = false;
@@ -78,7 +97,8 @@ public:
             return;
         }
 
-        m_ours = ((__bridge NSView *)reinterpret_cast<void *>(open.first()->m_window->winId())).window;
+        m_window = open.first()->m_window;
+        m_ours = view().window;
         m_others = otherWindows();
         if (!m_look.isActive()) {
             m_look.start();
@@ -189,13 +209,49 @@ private:
         m_ours.ignoresMouseEvents = through;
     }
 
+    // Qt only follows the pointer while Tangens is the active app. While a real app is, so that typing goes to it, Qt is
+    // told where the pointer is over Tangens, and the shape it picks for it is shown.
+    void passPointerOn()
+    {
+        const QPointF at = QCursor::pos();
+        const bool can = m_inFront && !m_through && !NSApp.active;
+        const bool moved = at != m_passedAt;
+        if (can && m_passing && !moved)
+            return;
+        m_passedAt = at;
+        const bool was = m_passing;
+        // Not where something else is in front, like a menu or the Dock
+        m_passing = can && [NSWindow windowNumberAtPoint:NSEvent.mouseLocation belowWindowWithWindowNumber:0] == m_ours.windowNumber;
+
+        if (m_passing) {
+            QMouseEvent move(QEvent::MouseMove, m_window->mapFromGlobal(at), at, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(m_window, &move);
+            // Qt keeps the shape it picked in its view, none for the arrow
+            NSView *qt = view();
+            NSCursor *shape = [qt respondsToSelector:@selector(cursor)] ? [qt valueForKey:@"cursor"] : nil;
+            [(shape ? shape : NSCursor.arrowCursor) set];
+        } else if (was && !NSApp.active) {
+            // Off Tangens: the arrow, until the app there picks another as the pointer moves on
+            QEvent leave(QEvent::Leave);
+            QCoreApplication::sendEvent(m_window, &leave);
+            [NSCursor.arrowCursor set];
+        }
+    }
+
+    // What Qt draws Tangens' window in
+    NSView *view() const { return (__bridge NSView *)reinterpret_cast<void *>(m_window->winId()); }
+
     QTimer m_look;
     QTimer m_point;
+    QQuickWindow *m_window = nullptr;
     NSWindow *m_ours = nil;
     QList<OtherWindow> m_others;
     // Whether Tangens is in front of ordinary windows, and whether the mouse goes through it
     bool m_inFront = false;
     bool m_through = false;
+    // Whether Qt is told where the pointer is, and where that last was
+    bool m_passing = false;
+    QPointF m_passedAt;
     // Since when the app shows another window, and when one was last asked to be brought back
     QElapsedTimer m_another;
     QElapsedTimer m_asked;
