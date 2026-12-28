@@ -395,8 +395,10 @@ Flickable {
         }
     }
 
-    // Where a component is drawn on the workspace, at full size, and how it's turned: its place, or its place in its fan
-    function homeOf(frame) {
+    // Where a component is drawn on the workspace, at full size, and how it's turned: its place, or its place in its fan.
+    // For one opened from a copy, the copy's.
+    function homeOf(opened) {
+        const frame = opened.place
         const host = frame.fanned ? allFrames().find(f => f.componentId === frame.stackedOn) ?? null : null
         if (host === null)
             return { area: frame.area, angle: 0 }
@@ -417,8 +419,28 @@ Flickable {
     // While a corner is dragged: move that corner as far as the pointer has moved, at full size.
     // The opposite corner stays where it is.
     function followResize(frame, atLeft, atTop, moved) {
-        components.resizeComponent(frame.index, atLeft, atTop, Math.round(moved.x / zoom), Math.round(moved.y / zoom))
+        const sideX = atLeft ? -1 : 1, sideY = atTop ? -1 : 1, start = resizeStart
+        let width = start.width + sideX * moved.x / zoom, height = start.height + sideY * moved.y / zoom
+        // A real app has a smallest size (AppSnapshotItem): it stops at the shapes the app still fits in when it's open.
+        // The side being made longer stops first, then the one being made shorter.
+        const smallest = frame.loadedItem?.smallest
+        if (smallest?.width > 0) {
+            const shapes = MaximizedSize.shapesFor(Window.width, Window.height, smallest)
+            width = Math.max(1, width)
+            height = Math.max(1, height)
+            if (width / height < shapes.from) {
+                height = Math.min(height, Math.max(start.height, width / shapes.from))
+                width = Math.max(width, height * shapes.from)
+            } else if (width / height > shapes.to) {
+                width = Math.min(width, Math.max(start.width, height * shapes.to))
+                height = Math.max(height, width / shapes.to)
+            }
+        }
+        components.resizeComponent(frame.index, atLeft, atTop, Math.round(sideX * (width - start.width)),
+                                   Math.round(sideY * (height - start.height)))
     }
+    // How big the one being resized was when that started
+    property size resizeStart
 
     // The space between two rectangles across, and up and down. Below 0 when they overlap that way, by that much.
     function gapX(a, b) {
@@ -507,8 +529,8 @@ Flickable {
 
     // Where a component and the ones fanned behind it go as a group, in that order. Each goes where it was the last time
     // they were one, if it still fits there. The others are snapped to those, a corner lined up, where the group stays
-    // the most compact.
-    function spreadPlaces(front, cards) {
+    // the most compact. Not where they'd join the ones in `avoid`, when given; with no room left, where it is.
+    function spreadPlaces(front, cards, avoid = []) {
         const g = components.componentGap
         const placed = [Qt.rect(front.area.x, front.area.y, front.area.width, front.area.height)]
         const places = new Map()
@@ -535,13 +557,14 @@ Flickable {
                                       [left, p.y], [left, endY], [p.x, above], [endX, above]]) {
                     const all = unite(whole, Qt.rect(x, y, w, h))
                     const size = all.width * all.width + all.height * all.height
-                    if (size < bestSize && fits(Qt.rect(x, y, w, h))) {
+                    if (size < bestSize && fits(Qt.rect(x, y, w, h))
+                        && avoid.every(a => Math.max(gapX(a, Qt.rect(x, y, w, h)), gapY(a, Qt.rect(x, y, w, h))) >= g + 2)) {
                         best = [x, y]
                         bestSize = size
                     }
                 }
             }
-            put(f, best[0], best[1])
+            put(f, best?.[0] ?? f.area.x, best?.[1] ?? f.area.y)
         }
         return [placed[0]].concat(cards.map(f => places.get(f)))
     }
@@ -638,6 +661,8 @@ Flickable {
     function componentTitle(frame) {
         if (frame.customName !== "")
             return frame.customName
+        if (frame.item === "CopyItem")
+            return frame.original !== null ? componentTitle(frame.original) : ""
         if (frame.title !== "")
             return frame.title
         if (frame.file !== "")
@@ -1031,6 +1056,45 @@ Flickable {
         return frame
     }
 
+    // What's in the group (at full size) or fan (at half size) of one shown maximized: the one in front of the fan first
+    function membersWith(shown) {
+        const host = allFrames().find(f => f.componentId === shown.place.stackedOn) ?? shown.place
+        return grouping ? groupOf(host, allFrames().filter(f => !f.fanned)) : [host].concat(fannedBehind(host))
+    }
+    // Puts a component just added in there with them (`members`): snapped to the group, clear of the others; or in the fan,
+    // unless that's full
+    function join(added, members) {
+        if (!grouping) {
+            if (members.length <= maxFanned)
+                fan(added, members[0])
+            return
+        }
+        const others = allFrames().filter(f => !f.fanned && f !== added && !members.includes(f)).map(f => f.area)
+        const place = spreadPlaces(members[0], members.slice(1).concat([added]), others).pop()
+        components.startChange()
+        components.moveComponents([added.index], place.x - added.area.x, place.y - added.area.y)
+        Qt.callLater(syncGroupNames)
+    }
+
+    // Puts a copy (CopyItem) of a component in the group or fan of one shown maximized (`shown`), and returns the copy, to
+    // show it from. If the component or a copy of it is in there already, returns that; if the fan is full, the component
+    // itself, not added to it.
+    function copyInto(frame, shown) {
+        const members = membersWith(shown)
+        const there = members.find(f => f === frame || f.original === frame)
+        if (there)
+            return there
+        // Added past the right edge of everything, where it can take the size of the one it's a copy of, then moved
+        if (!grouping && members.length > maxFanned || !components.addComponent("CopyItem", "", components.bounds.x + components.bounds.width
+                                                                   + components.componentGap, components.bounds.y, frame.componentId))
+            return frame
+        const copy = newestFrame()
+        components.startChange()
+        components.resizeComponent(copy.index, false, false, frame.area.width - copy.area.width, frame.area.height - copy.area.height)
+        join(copy, members)
+        return copy
+    }
+
     // The component added last: its frame is the last one. Its item is already loaded (ComponentFrame loadedItem).
     function newestFrame() {
         return frameRepeater.itemAt(frameRepeater.count - 1) as ComponentFrame
@@ -1039,18 +1103,23 @@ Flickable {
     // Adds a component holding this item next to `frame`, on its right, and returns the new one's frame.
     // If another component is already right there, it goes past the right edge of all of them instead.
     function addBeside(frame, item) {
-        if (!components.addComponent(item, "", frame.area.x + frame.area.width + 12, frame.area.y))
-            components.addComponent(item, "", components.bounds.x + components.bounds.width + 12, frame.area.y)
+        const area = frame.place.area
+        if (!components.addComponent(item, "", area.x + area.width + 12, area.y))
+            components.addComponent(item, "", components.bounds.x + components.bounds.width + 12, area.y)
         return newestFrame()
     }
 
-    // Deletes a component
-    function remove(frame) {
+    // Deletes a component. For one opened from a copy, only the copy: it goes back to its own place. One with copies goes
+    // to the place of one of them instead (WorkspaceModel removeComponent()).
+    function remove(opened) {
+        const frame = opened.place, wasMaximized = opened.maximized
+        if (wasMaximized)
+            takeBack(opened)
         for (let i = 0; i < frameRepeater.count; i++) {
             if (frameRepeater.itemAt(i) !== frame)
                 continue
             // Maximized with the ones fanned behind it: the first of them takes its place, so they stay a fan
-            const next = frame.maximized ? fannedBehind(frame)[0] : undefined
+            const next = wasMaximized ? fannedBehind(frame)[0] : undefined
             if (next !== undefined) {
                 const old = Qt.rect(frame.area.x, frame.area.y, frame.area.width, frame.area.height)
                 components.bringToFront(next.index)
@@ -1067,6 +1136,7 @@ Flickable {
         frame.parent = componentLayer
         followArea(frame)
         frame.maximized = false
+        frame.openedFrom = null
         frame.betweenFan = false
         frame.opacity = 1
         // Into its fan again; or out of one it was in, if it took the place of the one it was behind meanwhile
@@ -1493,6 +1563,7 @@ Flickable {
                     hoverAllowed: !workspace.hoverQuiet
                     moveTime: workspace.refolding ? 300 : 150
                     shownTitle: workspace.componentTitle(frame)
+                    original: item === "CopyItem" ? workspace.allFrames().find(f => f.componentId === text) ?? null : null
 
                     dragAllowed: workspace.dragOutOfFan || !fanned
                     // Part of what's being dragged: follows the pointer exactly, without gliding
@@ -1543,7 +1614,12 @@ Flickable {
                     // Reshaped while maximized, MaximizedViewItem reshapes it instead
                     onReshapeWanted: (aspect) => { if (!maximized) workspace.reshape(frame, aspect) }
                     // Resized while maximized, MaximizedViewItem resizes it instead
-                    onResizeStarted: if (!maximized) workspace.components.startChange()
+                    onResizeStarted: {
+                        if (maximized)
+                            return
+                        workspace.components.startChange()
+                        workspace.resizeStart = Qt.size(area.width, area.height)
+                    }
                     onResizeMoved: (atLeft, atTop, moved) => { if (!maximized) workspace.followResize(frame, atLeft, atTop, moved) }
                 }
             }

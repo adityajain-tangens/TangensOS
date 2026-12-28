@@ -59,8 +59,8 @@ Item {
             return
         // One resized here keeps its shape from now on, not the window's
         if (resizedFrames.includes(frame) && filledFrame === null) {
-            if (!frame.fanned)
-                workspace.reshape(frame, frame.aspect)
+            if (!frame.place.fanned)
+                workspace.reshape(frame.place, frame.aspect)
             const changed = Array.from(aspects)
             changed[frames.indexOf(frame)] = frame.aspect
             resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
@@ -119,6 +119,19 @@ Item {
     // The least a component can be made: a share of the height, its tab included, and in columnWidths
     readonly property real leastHeight: Math.min(0.4, 200 / stripHeight)
     readonly property real leastWidth: Math.min(0.9, 300 / columnWidth)
+    // A real app's window has a smallest size of its own (AppSnapshotItem), which its component isn't made smaller than. In
+    // pixels, without its tab; 0 for the others.
+    function smallestOf(frame) { return frame?.loadedItem?.smallest ?? Qt.size(0, 0) }
+    // The least share of the height this one can have in a column of two, leaving the other one some
+    function leastHeightOf(frame) {
+        return Math.max(leastHeight, Math.min((smallestOf(frame).height + closeSpace) / stripHeight, 1 - leastHeight))
+    }
+    // The nearest to this share that the first of these two can have, over or under the other
+    function shareOf(share, frame, other) { return Math.max(leastHeightOf(frame), Math.min(share, 1 - leastHeightOf(other))) }
+    // The least a column can be wide, in pixels: what the ones in it need, as far as the window has it
+    function leastSpan(col) {
+        return Math.min(width - 2 * MaximizedSize.sideMargin, Math.max(0, ...col.frames.map(f => smallestOf(f).width)))
+    }
     // The space left and right of a column at its widest: more on a side with another column, so that one peeks in
     function spaceLeft(c) { return c > 0 ? peekSpace : MaximizedSize.sideMargin }
     function spaceRight(c) { return c + 1 < columns.length ? peekSpace : MaximizedSize.sideMargin }
@@ -135,7 +148,7 @@ Item {
         return x
     }
     function columnSpan(c, cols = columns) {
-        return Math.min(width - 2 * MaximizedSize.sideMargin, Math.round(cols[c].width * columnWidth))
+        return Math.max(leastSpan(cols[c]), Math.min(width - 2 * MaximizedSize.sideMargin, Math.round(cols[c].width * columnWidth)))
     }
     // Whether all of a column is in view now: in the window, less the space at its sides (or what one moved there too wide
     // for that leaves)
@@ -155,13 +168,15 @@ Item {
             return Qt.rect(0, 0, 1, 1)
         const place = MaximizedSize.area(width, height), col = columns[at.c]
         const height0 = col.heights[at.r] === 1 ? place.height : Math.round(col.heights[at.r] * stripHeight)
-        const width0 = Math.min(columnSpan(at.c), Math.round((col.widths?.[at.r] ?? col.width) * columnWidth))
+        const width0 = Math.min(columnSpan(at.c), Math.max(smallestOf(frames[i]).width,
+                                                           Math.round((col.widths?.[at.r] ?? col.width) * columnWidth)))
         // At the bottom: the second one, or one being made smaller from its top
         return Qt.rect(columnX(at.c), at.r === 1 || col.atBottom ? place.y + place.height - height0 : place.y, width0, height0)
     }
 
     // The columns these are shown in: as they were left the last time (WorkspaceModel maximizedColumns), new ones two by
-    // two after those. The first time, the first has a column of its own.
+    // two after those. The first time, the first has a column of its own. One opened from a copy is kept by the copy's id,
+    // so it can have another place in each group it's in.
     function columnsFor(all) {
         const pairs = (list) => {
             const out = []
@@ -169,8 +184,8 @@ Item {
                 out.push({ width: 0, frames: list.slice(i, i + 2), heights: i + 1 < list.length ? [0.5, 0.5] : [1] })
             return out
         }
-        const saved = savedColumns(id => all.some(f => f.componentId === id))
-            .map(col => ({ width: col.width, frames: col.ids.map(id => all.find(f => f.componentId === id)),
+        const saved = savedColumns(id => all.some(f => f.place.componentId === id))
+            .map(col => ({ width: col.width, frames: col.ids.map(id => all.find(f => f.place.componentId === id)),
                             heights: col.heights, widths: col.widths }))
         const left = all.filter(f => placeIn(saved, f) === null)
         const cols = saved.length > 0 ? saved.concat(pairs(left)) : pairs(left.slice(0, 1)).concat(pairs(left.slice(1)))
@@ -191,9 +206,10 @@ Item {
     }
     function saveColumns() {
         // Everything else's stay, except those of deleted ones
-        const others = workspace.allFrames().filter(f => !frames.includes(f)).map(f => f.componentId)
+        const shown = frames.map(f => f.place.componentId)
+        const others = workspace.allFrames().map(f => f.componentId).filter(id => !shown.includes(id))
         workspace.components.maximizedColumns = savedColumns(id => others.includes(id)).concat(
-            columns.map(col => ({ width: col.width, ids: col.frames.map(f => f.componentId), heights: col.heights,
+            columns.map(col => ({ width: col.width, ids: col.frames.map(f => f.place.componentId), heights: col.heights,
                                   widths: col.widths ?? [] })))
     }
 
@@ -213,7 +229,7 @@ Item {
     function filled(cols, keep) {
         for (const col of cols) {
             const r = Math.max(0, col.frames.indexOf(keep))
-            const h = Math.max(leastHeight, Math.min(col.heights[r], 1 - leastHeight))
+            const h = shareOf(col.heights[r], col.frames[r], col.frames[1 - r])
             col.heights = col.frames.length === 1 ? [1] : r === 0 ? [h, 1 - h] : [1 - h, h]
         }
         return cols
@@ -231,7 +247,7 @@ Item {
         if (c >= cols.length)
             cols.push({ width: newWidth(cols.length + 1), frames: [], heights: [] })
         const col = cols[c], second = col.frames[1], secondHeight = col.heights[1]
-        const h = Math.max(leastHeight, Math.min(height, 1 - leastHeight))
+        const h = shareOf(height, frame, col.frames[0])
         col.heights = col.frames.length > 0 ? [h, 1 - h] : [1]
         col.frames = [frame].concat(col.frames.slice(0, 1))
         col.widths = []
@@ -293,37 +309,39 @@ Item {
         const cols = copyOf(start), c = handle.c, col = cols[c]
         if (handle.kind === "width") {
             const next = cols[c + 1], was = col.width
+            const least = (column) => Math.min(Math.max(leastWidth, leastSpan(column) / columnWidth), column.width)
             let by = dx / columnWidth
             if (!moves.left)
                 by = Math.min(by, Math.max(0, widest(c) / columnWidth - was))
             if (!moves.right)
                 by = Math.max(by, Math.min(0, next.width - widest(c + 1) / columnWidth))
             if (!moves.left)
-                Object.assign(col, { width: Math.max(Math.min(leastWidth, was), was + by), widths: [] })
+                Object.assign(col, { width: Math.max(least(col), was + by), widths: [] })
             if (!moves.right)
-                Object.assign(next, { width: Math.max(Math.min(leastWidth, next.width), next.width - by), widths: [] })
+                Object.assign(next, { width: Math.max(least(next), next.width - by), widths: [] })
             // How far they scroll with it, so the bar stays under the pointer
             col.scrolled = col.width - was - by
             return cols
         }
         if (handle.kind === "between") {
             const h = col.heights[0] + dy / stripHeight
-            if (h >= leastHeight && h <= 1 - leastHeight) {
+            const out = dy < 0 && h < leastHeightOf(col.frames[0]) ? col.frames[0]
+                      : dy > 0 && 1 - h < leastHeightOf(col.frames[1]) ? col.frames[1] : null
+            if (out === null) {
                 col.heights = [h, 1 - h]
             } else {
-                const out = col.frames[h < leastHeight ? 0 : 1]
                 takeOut(cols, out)
                 pushInto(cols, c + 1, out, 0.5)
             }
             return settle(cols)
         }
         const under = handle.kind === "bottom", was = col.heights[0]
-        const h = Math.max(leastHeight, Math.min(1, was + (under ? dy : -dy) / stripHeight))
+        const h = Math.max(leastHeightOf(col.frames[0]), Math.min(1, was + (under ? dy : -dy) / stripHeight))
         col.heights = [h]
         col.atBottom = !under && h < 1
-        if (h < was && 1 - h >= leastHeight) {
-            const next = cols[c + 1]?.frames[0], previous = cols[c - 1]?.frames.slice(-1)[0]
-            const other = under ? next ?? previous : previous ?? next
+        const next = cols[c + 1]?.frames[0], previous = cols[c - 1]?.frames.slice(-1)[0]
+        const other = under ? next ?? previous : previous ?? next
+        if (h < was && 1 - h >= leastHeightOf(other)) {
             takeOut(cols, other)
             col.frames = under ? [col.frames[0], other] : [other, col.frames[0]]
             col.heights = under ? [h, 1 - h] : [1 - h, h]
@@ -336,7 +354,7 @@ Item {
     function endResize(seen) {
         const cols = copyOf(columns)
         for (const col of cols)
-            if (col.frames.length === 1 && col.heights[0] > 1 - leastHeight)
+            if (col.frames.length === 1)
                 col.heights = [1]
         slideAfter(() => {
             handling = false
@@ -873,20 +891,38 @@ Item {
         }
     }
 
+    // What's shown for these: for a copy (CopyItem), the one it's a copy of, from the copy's place and back to it
+    // (ComponentFrame openedFrom). Each only once: one that's among these itself is shown from its own place.
+    function toShow(components) {
+        const all = []
+        for (const component of components) {
+            const real = component.original ?? component
+            if (all.includes(real) || real === goingBack || real !== component && components.includes(real))
+                continue
+            if (real !== component && !frames.includes(real))
+                real.openedFrom = component
+            all.push(real)
+        }
+        return all
+    }
+
     // Shows this component here too, growing from `from` in this item's coordinates:
     // its thumbnail, or where it's drawn on the workspace when not given
     // Put beside one shown, `side` says where: 0 on its left, 1 on its right; not given, by their places on the workspace.
-    function show(component, from, side) {
-        if (shrinking || switching || carrying || component === goingBack)
+    function show(wanted, from, side) {
+        if (shrinking || switching || carrying)
             return
         // Its group comes with it, or the ones fanned behind it, each from where it's drawn
         if (maximizeFan && frames.length === 0) {
-            const all = workspace.shownWith(component)
+            const all = toShow(workspace.shownWith(wanted))
             if (all.length > 1) {
-                showGroup(component, all)
+                showGroup(wanted.original ?? wanted, all)
                 return
             }
         }
+        const component = toShow([wanted])[0]
+        if (!component || frames.includes(component))
+            return
         // Beside others: in a column of its own, last (or first, on the left of the one shown), the others sliding over to
         // make room, scrolled to it
         if (maximizeFan && frames.length > 0) {
@@ -912,7 +948,7 @@ Item {
         if (side === 0 || side === 1) {
             ordered = side === 0 ? [component].concat(Array.from(frames)) : Array.from(frames).concat([component])
         } else {
-            const middle = (f) => Qt.point(f.area.x + f.area.width / 2, f.area.y + f.area.height / 2)
+            const middle = (f) => Qt.point(f.place.area.x + f.place.area.width / 2, f.place.area.y + f.place.area.height / 2)
             const byHeight = frames.concat([component]).sort((a, b) => middle(a).y - middle(b).y)
             for (let i = 0; i < byHeight.length; i += 2)
                 ordered.push(...byHeight.slice(i, i + 2).sort((a, b) => middle(a).x - middle(b).x))
@@ -942,7 +978,8 @@ Item {
     function flyIn(component, to) {
         viewZoom = workspace.zoom
         viewScroll = Qt.point(workspace.contentX, workspace.contentY)
-        workspace.fitRect(component.area, to.width / component.area.width,
+        const area = component.place.area
+        workspace.fitRect(area, to.width / area.width,
                           Qt.point(to.x + to.width / 2, to.y + to.height / 2))
     }
     // Shows all of these, in their columns, scrolled to where this one of them is seen
@@ -950,12 +987,12 @@ Item {
         roomSide = -1
         // Where each is drawn now: all of them before any is moved, as the fanned ones move with the one in front
         const places = all.map(f => {
-            const middle = f.mapToItem(view, f.width / 2, f.height / 2)
-            const w = f.width * workspace.zoom, h = f.height * workspace.zoom
+            const from = f.place, middle = from.mapToItem(view, from.width / 2, from.height / 2)
+            const w = from.width * workspace.zoom, h = from.height * workspace.zoom
             return Qt.rect(middle.x - w / 2, middle.y - h / 2, w, h)
         })
         all.forEach((f, i) => {
-            f.betweenFan = f.fanned
+            f.betweenFan = f.place.fanned
             lift(f, places[i])
         })
         aspects = all.map(f => f.area.width / Math.max(1, f.area.height))
@@ -970,7 +1007,7 @@ Item {
     // The workspace flies to the first one shown, its place there ending up exactly where it's shown here on its own.
     // `duration` and `curve`: Workspace.qml fitRect()
     function flyToFirst(duration, curve) {
-        const area = frames[0].area, to = layoutOf([aspects[0]])[0]
+        const area = frames[0].place.area, to = layoutOf([aspects[0]])[0]
         workspace.fitRect(area, to.width / area.width, Qt.point(to.x + to.width / 2, to.y + to.height / 2), duration, curve)
     }
 
@@ -980,8 +1017,8 @@ Item {
     function reshape(frame, aspect) {
         // In columns, the column gives it its shape: only its place on the workspace takes it
         if (strip) {
-            if (!frame.fanned)
-                workspace.reshape(frame, aspect)
+            if (!frame.place.fanned)
+                workspace.reshape(frame.place, aspect)
             return
         }
         const changed = Array.from(aspects)
@@ -1053,8 +1090,8 @@ Item {
         if (!drop(frame))
             return
         frame.heldLayout = Qt.size(0, 0)
-        if (resized && !frame.fanned)
-            workspace.reshape(frame, frame.aspect)
+        if (resized && !frame.place.fanned)
+            workspace.reshape(frame.place, frame.aspect)
         // Into its fan, if it's in one
         frame.rotation = workspace.homeOf(frame).angle
         goingBackFrom = from
@@ -1080,16 +1117,16 @@ Item {
         pager.stop()
         for (const frame of frames) {
             frame.leaving = true
-            frame.betweenFan = frame.fanned
+            frame.betweenFan = frame.place.fanned
         }
         // (A fanned one's shape isn't changed: it'd push the others on the workspace out of its way)
         for (const frame of resizedFrames)
-            if (!frame.fanned)
-                workspace.reshape(frame, frame.aspect)
+            if (!frame.place.fanned)
+                workspace.reshape(frame.place, frame.aspect)
         // The workspace flies back out to its view from before, and each one shrinks to where it's drawn there
         const zoom = viewZoom, scroll = viewScroll
         const drawn = (r) => Qt.rect(r.x * zoom - scroll.x, r.y * zoom - scroll.y, r.width * zoom, r.height * zoom)
-        const front = Array.from(frames).find(f => !f.fanned) ?? frames[0]
+        const front = (Array.from(frames).find(f => !f.place.fanned) ?? frames[0]).place
         const first = drawn(front.area)
         workspace.fitRect(front.area, zoom, Qt.point(first.x + first.width / 2, first.y + first.height / 2))
         // Each to where it's drawn there: a fanned one, into its fan again
@@ -2203,17 +2240,19 @@ Item {
                     watcher.resizeStart = Qt.rect(frame.x, frame.y, frame.width, frame.height)
                 }
                 function onResizeMoved(atLeft, atTop, moved) {
-                    const start = watcher.resizeStart
+                    const start = watcher.resizeStart, smallest = view.smallestOf(watcher.modelData)
+                    const least = Qt.size(Math.min(start.width, Math.max(114, smallest.width)),
+                                          Math.min(start.height, Math.max(72, smallest.height)))
                     let left = start.x, top = start.y, right = start.x + start.width, bottom = start.y + start.height
                     if (atLeft)
-                        left = Math.max(0, Math.min(left + moved.x, right - 114))
+                        left = Math.max(0, Math.min(left + moved.x, right - least.width))
                     else
-                        right = Math.min(view.width, Math.max(right + moved.x, left + 114))
+                        right = Math.min(view.width, Math.max(right + moved.x, left + least.width))
                     // Not so high that its X button goes off the top
                     if (atTop)
-                        top = Math.max(view.tabSpace(watcher.modelData), Math.min(top + moved.y, bottom - 72))
+                        top = Math.max(view.tabSpace(watcher.modelData), Math.min(top + moved.y, bottom - least.height))
                     else
-                        bottom = Math.min(view.height, Math.max(bottom + moved.y, top + 72))
+                        bottom = Math.min(view.height, Math.max(bottom + moved.y, top + least.height))
                     const frame = watcher.modelData
                     frame.x = left
                     frame.y = top

@@ -53,7 +53,8 @@ public:
     // now holds this item showing this file instead
     Q_INVOKABLE void replaceItem(int component, const QString &item, const QString &file);
 
-    // Called from QML when a component's X button is clicked: takes it off the workspace
+    // Called from QML when a component's X button is clicked: takes it off the workspace; or while
+    // there are copies of it, moves it to the place of one of them
     Q_INVOKABLE void removeComponent(int component);
 
     // Called from QML when what's inside a component changes: the text typed in a TextFieldItem

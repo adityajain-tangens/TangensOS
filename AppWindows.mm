@@ -3,11 +3,11 @@
 #include <QCoreApplication>
 #include <QPointer>
 
+
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
-#import <ScreenCaptureKit/ScreenCaptureKit.h>
 
-// The id of an Accessibility window, the same one CGWindowList and ScreenCaptureKit use.
+// The id of an Accessibility window, the same one CGWindowList and ScreenCaptureKit (LiveWindow.mm) use.
 // Not in Apple's headers, but there's no public way to tell which window an AXUIElement is.
 extern "C" AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *id);
 
@@ -40,7 +40,7 @@ QString AppWindows::appIcon(int pid) const
 
 QVariantList AppWindows::openWindows() const
 {
-    // Each app's windows, by pid, front to back. Small ones (palettes, tooltips) don't count, as in capture().
+    // Each app's windows, by pid, front to back. Small ones (palettes, tooltips) don't count.
     // Windows off screen can be on another desktop, but the ones without a title are only apps' hidden helpers.
     QHash<int, QList<QPair<int, QString>>> windows;
     NSArray *infos = CFBridgingRelease(CGWindowListCopyWindowInfo(
@@ -79,66 +79,8 @@ QVariantList AppWindows::openWindows() const
     return list;
 }
 
-void AppWindows::capture(int pid, int windowId)
-{
-    // The answers come on another thread: hand them back to this one, if it's still around
-    QPointer<AppWindows> guard(this);
-    auto fail = [guard](const QString &error) {
-        QMetaObject::invokeMethod(qApp, [guard, error] { if (guard) emit guard->failed(error); }, Qt::QueuedConnection);
-    };
-
-    // Asks for the Screen Recording permission the first time, and fails until it's given.
-    // Windows off screen count too: they can be on another desktop.
-    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:NO
-        completionHandler:^(SCShareableContent *content, NSError *error) {
-        if (error) {
-            fail("Allow Tangens in System Settings › Privacy & Security › Screen Recording, then try again.");
-            return;
-        }
-
-        // The window with that id, or else the app's biggest window on screen, or else its biggest one.
-        // Small ones (palettes, tooltips) don't count, like the prototype (apps.js pickWindow).
-        auto area = [](SCWindow *w) { return w.frame.size.width * w.frame.size.height; };
-        SCWindow *window = nil;
-        for (SCWindow *w in content.windows) {
-            if (w.owningApplication.processID != pid || w.windowLayer != 0)
-                continue;
-            if (windowId != 0) {
-                if (w.windowID == (CGWindowID)windowId)
-                    window = w;
-                continue;
-            }
-            if (w.frame.size.width < 200 || w.frame.size.height < 120)
-                continue;
-            if (!window || (w.onScreen && !window.onScreen) || (w.onScreen == window.onScreen && area(w) > area(window)))
-                window = w;
-        }
-        if (!window) {
-            fail(windowId != 0 ? "This window isn't open anymore." : "This app has no window open.");
-            return;
-        }
-        const int shown = window.windowID;
-
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
-        SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
-        config.width = filter.contentRect.size.width * filter.pointPixelScale;
-        config.height = filter.contentRect.size.height * filter.pointPixelScale;
-        config.showsCursor = NO;
-
-        [SCScreenshotManager captureImageWithFilter:filter configuration:config
-            completionHandler:^(CGImageRef image, NSError *error) {
-            if (error || !image) {
-                fail("Couldn't take a picture of the window.");
-                return;
-            }
-            const QString url = pngDataUrl(image);
-            QMetaObject::invokeMethod(qApp, [guard, url, shown] { if (guard) emit guard->captured(url, shown); }, Qt::QueuedConnection);
-        }];
-    }];
-}
-
-// The window with this id, of the app with this pid, or with windowId 0 the app's biggest one,
-// like the one capture() takes a picture of. Null if there isn't one. The caller releases it.
+// The window with this id, of the app with this pid, or with windowId 0 the app's biggest one.
+// Null if there isn't one. The caller releases it.
 static AXUIElementRef findWindow(int pid, int windowId)
 {
     AXUIElementRef app = AXUIElementCreateApplication(pid);
@@ -203,6 +145,44 @@ bool AppWindows::fitWindow(int pid, int windowId, const QRect &rect)
     const bool placed = setWindowRect(window, rect);
     CFRelease(window);
     return placed;
+}
+
+void AppWindows::keepSize(int pid, int windowId, QSize size)
+{
+    m_size = size;
+    if (m_sizing || !AXIsProcessTrusted())
+        return;
+    m_sizing = true;
+    const QPointer<AppWindows> guard(this);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        if (AXUIElementRef window = findWindow(pid, windowId)) {
+            const CGSize points = size.toSizeF().toCGSize();
+            AXValueRef value = AXValueCreate((AXValueType)kAXValueTypeCGSize, &points);
+            AXUIElementSetAttributeValue(window, kAXSizeAttribute, value);
+            CFRelease(value);
+            CFRelease(window);
+        }
+        QMetaObject::invokeMethod(qApp, [=] {
+            if (!guard)
+                return;
+            guard->m_sizing = false;
+            if (guard->m_size != size)
+                guard->keepSize(pid, windowId, guard->m_size);
+        }, Qt::QueuedConnection);
+    });
+}
+
+QSize AppWindows::smallestSize(int pid, int windowId) const
+{
+    const QRect before = windowRect(pid, windowId);
+    AXUIElementRef window = before.isEmpty() ? nullptr : findWindow(pid, windowId);
+    if (!window)
+        return QSize(0, 0);
+    setWindowRect(window, QRect(before.topLeft(), QSize(1, 1)));
+    const QSize smallest = windowRect(pid, windowId).size();
+    setWindowRect(window, before);
+    CFRelease(window);
+    return smallest;
 }
 
 QRect AppWindows::windowBounds(int windowId) const

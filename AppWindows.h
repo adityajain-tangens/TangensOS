@@ -6,8 +6,7 @@
 #include <QWindow>
 #include <QtQml/qqmlregistration.h>
 
-// The apps open on this Mac, and pictures of their windows (macOS only, see AppWindows.mm).
-// Taking a picture needs the Screen Recording permission: macOS asks for it the first time.
+// The apps open on this Mac, and their windows (macOS only, see AppWindows.mm). LiveWindow shows what's in one.
 class AppWindows : public QObject
 {
     Q_OBJECT
@@ -29,11 +28,6 @@ public:
     // The icon of the app with this pid, as a data: URL like those. Empty if it isn't running.
     Q_INVOKABLE QString appIcon(int pid) const;
 
-    // Takes a picture of the window with this id, if it's one of the app with this pid, or else of the
-    // app's biggest window. Sends captured() with it as a data: URL, and the id of the window it shows
-    // (which stays the same as long as the window is open), or failed() with why it couldn't.
-    Q_INVOKABLE void capture(int pid, int windowId = 0);
-
     // Moves and resizes the window with this id, of the app with this pid, to `rect`, in screen points,
     // and brings it to the front. With windowId 0, it's the app's biggest window. Needs the Accessibility permission: the first time, macOS asks
     // for it and this does nothing. Returns whether it worked.
@@ -47,6 +41,15 @@ public:
     // another size (see windowBounds()). Never asks for the Accessibility permission: without it, this does nothing.
     // Returns whether the window could be told to.
     Q_INVOKABLE bool fitWindow(int pid, int windowId, const QRect &rect);
+
+    // Gives that window this size, in the background, so a slow app doesn't hold Tangens up. Called again before it's done,
+    // like while a component is resized, the latest size is next and the ones between are skipped. Like fitWindow(),
+    // without the Accessibility permission, this does nothing.
+    Q_INVOKABLE void keepSize(int pid, int windowId, QSize size);
+
+    // The smallest that window gets, in screen points. macOS doesn't say, so it's made tiny for a moment, to see where the
+    // app stops. Empty without the Accessibility permission.
+    Q_INVOKABLE QSize smallestSize(int pid, int windowId) const;
 
     // Where the window with this id is, in screen points; empty if it's gone. Asks macOS rather than the app, so it
     // needs no permission and never waits for an app that's busy.
@@ -72,10 +75,9 @@ public:
     // The part of the main screen the menu bar and the Dock leave free, in screen points
     Q_INVOKABLE QRect freeArea() const;
 
-signals:
-    void captured(const QString &image, int windowId);
-    void failed(const QString &error);
-
 private:
     int m_shownWindow = 0;
+    // The latest size asked for (keepSize()), and whether the app is being given one
+    QSize m_size;
+    bool m_sizing = false;
 };

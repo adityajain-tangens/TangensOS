@@ -99,6 +99,7 @@ void SaveManager::save()
 //       "name": "My page",   (only when one was typed)
 //       "url": "https://qt.io", "scroll": { "x": 0, "y": 120 } },
 //     { "type": "TextFieldItem", ..., "text": "<html>...", "scroll": { "x": 0, "y": 0 } },
+//     { "type": "CopyItem", ..., "text": "1b4e28ba-2fa1-..." },   (the id of the one it's a copy of)
 //     { "type": "ImageItem", ..., "path": "/Users/me/photo.png" },
 //     { "type": "VideoItem", ..., "path": "/Users/me/clip.mp4", "position": 12500 },   (how far it has played, in ms)
 //     { "type": "PDFItem", ..., "path": "/Users/me/report.pdf", "scroll": { "x": 0, "y": 1840 } },   (in PDF points)
@@ -131,6 +132,8 @@ QJsonObject SaveManager::toJson() const
         } else if (item == "TextFieldItem") {
             component["text"] = model.m_texts.at(i);
             component["scroll"] = point;
+        } else if (item == "CopyItem") {
+            component["text"] = model.m_texts.at(i);
         } else if (item == "AppSnapshotItem") {
             // The item keeps its window as JSON text (see AppSnapshotItem.qml)
             if (!model.m_texts.at(i).isEmpty())

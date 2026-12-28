@@ -3,12 +3,11 @@ pragma ComponentBehavior: Bound
 import QtQuick
 
 // First, a grid of the windows open on this Mac to choose from, each with its app's icon. Once one is
-// chosen, a picture of it fills the whole item instead (AppWindows.mm takes it).
-// While maximized, the app's real window is put right over it, the same size, so the app can be used
-// as if it were the component. It's put there once the component stops moving or changing size.
-// After that, moving or resizing the app's window moves or resizes the component to match.
-// The pictures are taken with the window at the size this item is laid out at.
-// The chosen window is saved (see text). When Tangens starts again, it takes a new picture of that same
+// chosen, a live picture of it fills the whole item instead (LiveWindow.mm).
+// While maximized, the app's real window is put right behind it, the same size, once the component stops moving or
+// changing size, and the mouse goes through to it (WindowBehind.mm), so the app can be used as if it were the component.
+// The window is always the size of this item (windowSize), so the app is laid out again as the component is resized.
+// The chosen window is saved (see text). When Tangens starts again, it shows that same
 // window, or goes back to choosing an app if the window has been closed since.
 Item {
     id: snapshot
@@ -25,49 +24,82 @@ Item {
     readonly property string title: appName
     // The app's icon, for the component's label (ComponentFrame). Empty until one is chosen.
     readonly property url ownIcon: pid === 0 ? "" : apps.appIcon(pid)
-    // True while it's taking a picture of a window it was showing before Tangens started again
+    // True until the first picture of a window it was showing before Tangens started again
     property bool restoring: false
     // True while the component is maximized. ComponentFrame fills it in.
     property bool maximized: false
-    // True once it starts going back to the workspace: Tangens comes back in front of the app's window.
-    // ComponentFrame fills it in.
+    // True once it starts going back to the workspace. ComponentFrame fills it in.
     property bool leaving: false
-    onLeavingChanged: if (leaving) snapshot.Window.window.raise()
-    // True to keep the app's window behind Tangens, its picture showing instead, as while the maximized view is scrolled.
-    // Once false again, the window is put back over the item, wherever it is by then. ComponentFrame fills it in.
+    // True while the app is open: maximized, until it starts going back
+    readonly property bool open: maximized && !leaving && pid !== 0
+    // True while the app can't be used, as while the maximized view is scrolled. Once false again, its window is put
+    // behind the item, wherever that is by then. ComponentFrame fills it in.
     property bool windowHidden: false
-    onWindowHiddenChanged: {
-        if (!windowHidden || !maximized || leaving || pid === 0)
-            return
-        apps.cover(snapshot.Window.window)
-        // Its picture as it is now. Behind Tangens, it can still be taken.
-        keepShape = true
-        apps.capture(pid, windowId)
+    // The smallest the app's window gets, in screen points: the component can't be resized smaller on the workspace
+    // (Workspace.qml followResize()). 0 × 0 until it's known.
+    property size smallest: Qt.size(0, 0)
+    function findSmallest() {
+        live.hold(500)
+        smallest = apps.smallestSize(pid, windowId)
+        fit()
     }
-    // True while the picture is one taken as the window was hidden: the component doesn't take its shape
-    property bool keepShape: false
-    // Shrunk back: a new picture, showing the app as it was left, and the component takes its shape
-    onMaximizedChanged: if (!maximized) takePicture()
 
-    // Takes a new picture, with the window at the size this item is laid out at. The component then
-    // takes its shape. The size is read a moment later, once the component is laid out for where it is now.
-    function takePicture() {
+    // The window is always the size of this item, wherever the component is and whatever changes it. That's the size it's
+    // laid out at; or, maximized on its own and given a size there (sizedThere), the size it has on screen, as it's laid out
+    // larger and shrunk then. ComponentFrame fills in the first three.
+    property real shrink: 1
+    property bool resizing: false
+    property bool layoutHeld: false
+    property bool sizedThere: false
+    readonly property size windowSize: {
+        const scale = sizedThere && !layoutHeld ? shrink : 1
+        return Qt.size(Math.round(width * scale), Math.round(height * scale))
+    }
+    onWindowSizeChanged: Qt.callLater(fit)
+    onResizingChanged: if (resizing && maximized) sizedThere = true
+    function fit() {
         if (pid === 0)
+            return
+        apps.keepSize(pid, windowId, windowSize)
+        if (!maximized)
+            shapeLater.restart()
+    }
+    // Going back, it takes the size it'll have there at once, not every size on the way
+    onLeavingChanged: if (leaving) sizedThere = false
+    // Shrunk back, the window goes to Tangens' top left corner, out of sight behind it
+    onMaximizedChanged: {
+        if (maximized || pid === 0)
             return
         Qt.callLater(() => {
             const ours = snapshot.Window.window
-            apps.fitWindow(pid, windowId, Qt.rect(ours.x, ours.y, Math.round(width), Math.round(height)))
-            pictureLater.restart()
+            apps.fitWindow(pid, windowId, Qt.rect(ours.x, ours.y, windowSize.width, windowSize.height))
+            shapeLater.restart()
         })
     }
-    // Once the app has drawn itself at that size
+    // On the workspace, once the app has drawn itself at that size, the component takes the window's shape, as the app can
+    // end up another size. Not while a corner is still held.
     Timer {
-        id: pictureLater
+        id: shapeLater
         interval: 500
         onTriggered: {
-            snapshot.keepShape = false
-            apps.capture(snapshot.pid, snapshot.windowId)
+            if (behind.pressed()) {
+                restart()
+                return
+            }
+            if (snapshot.maximized)
+                return
+            // It didn't get that small: its smallest size has changed, like when a sidebar was opened in it
+            if (live.windowSize.width > Math.max(snapshot.width, snapshot.smallest.width) + 1
+                || live.windowSize.height > Math.max(snapshot.height, snapshot.smallest.height) + 1)
+                snapshot.findSmallest()
+            snapshot.takeShape()
         }
+    }
+    // The component takes the window's shape. Not for a difference too small to see, like from rounding.
+    function takeShape() {
+        const aspect = live.windowSize.width / live.windowSize.height
+        if (Math.abs(aspect * height / width - 1) > 0.01)
+            shaped(aspect)
     }
 
     // The chosen window, saved with the workspace, like {"pid":812,"id":4521,"app":"Safari"}. "" before
@@ -76,45 +108,24 @@ Item {
     onTextChanged: {
         if (chosen || text === "")
             return
-        // Loaded: take a new picture of the saved window
+        // Loaded: show the saved window
         const saved = JSON.parse(text)
         restoring = true
         chosen = true
         pid = saved.pid
         windowId = saved.id
         appName = saved.app ?? ""
-        apps.capture(pid, windowId)
+        live.show(pid, windowId)
     }
 
-    // Sent when the picture arrives, with its shape (width divided by height), for the component to take
+    // Sent with the window's shape (width divided by height), for the component to take
     signal shaped(real aspect)
-    // Sent while maximized when the app's window is moved or resized, with where it is now in screen
-    // points, for the component to put this item exactly there
+    // Sent while maximized when the app's window is another size than this item, with where this item should be then, in
+    // screen points, for the component to put it exactly there
     signal screenAreaWanted(rect area)
 
     AppWindows {
         id: apps
-        shownWindow: follow.placed ? snapshot.windowId : 0
-        onCaptured: (image, windowId) => {
-            picture.source = image
-            snapshot.restoring = false
-            snapshot.windowId = windowId
-            snapshot.text = JSON.stringify({ pid: snapshot.pid, id: windowId, app: snapshot.appName })
-        }
-        onFailed: (error) => {
-            if (!snapshot.restoring) {
-                // One taken as the window was hidden: the picture there stays
-                if (!snapshot.keepShape)
-                    message.text = error
-                return
-            }
-            // The saved window is gone: choose an app again
-            snapshot.restoring = false
-            snapshot.chosen = false
-            snapshot.pid = 0
-            snapshot.windowId = 0
-            snapshot.text = ""
-        }
     }
 
     // Choosing a window
@@ -183,24 +194,37 @@ Item {
                     snapshot.pid = app.modelData.pid
                     snapshot.windowId = app.modelData.windowId
                     snapshot.appName = app.modelData.app
-                    apps.capture(snapshot.pid, snapshot.windowId)
+                    live.show(snapshot.pid, snapshot.windowId)
                 }
             }
         }
     }
 
     // The chosen window
-    Image {
-        id: picture
+    LiveWindow {
+        id: live
         visible: snapshot.chosen
         anchors.fill: parent
-        fillMode: Image.PreserveAspectCrop
-        clip: true
-        // Not for a difference too small to see, like from rounding
-        onStatusChanged: {
-            const aspect = implicitWidth / implicitHeight
-            if (status === Image.Ready && !snapshot.keepShape && Math.abs(aspect * snapshot.height / snapshot.width - 1) > 0.01)
-                snapshot.shaped(aspect)
+        full: snapshot.maximized
+        // Each thing in it where it is in the window, also while the app is a moment behind
+        part: snapshot.maximized && !snapshot.leaving || snapshot.resizing ? snapshot.windowSize : Qt.size(0, 0)
+        onStarted: {
+            snapshot.restoring = false
+            snapshot.text = JSON.stringify({ pid: snapshot.pid, id: snapshot.windowId, app: snapshot.appName })
+            snapshot.takeShape()
+            snapshot.findSmallest()
+        }
+        onFailed: (error) => {
+            if (!snapshot.restoring) {
+                message.text = error
+                return
+            }
+            // The saved window is gone: choose an app again
+            snapshot.restoring = false
+            snapshot.chosen = false
+            snapshot.pid = 0
+            snapshot.windowId = 0
+            snapshot.text = ""
         }
     }
 
@@ -212,49 +236,73 @@ Item {
         return Qt.rect(Math.round(topLeft.x), Math.round(topLeft.y),
                        Math.round(bottomRight.x - topLeft.x), Math.round(bottomRight.y - topLeft.y))
     }
-    // While maximized, checks where this item and the app's window are on screen. Once the item has
-    // held still for a moment, the window is put over it, and again each time the item is moved or
-    // resized after that. Once it's there, a window moved or resized by hand takes the item with it.
+    // While maximized: once this item has held still for a moment, the app's window is put right behind it, the same size,
+    // and again each time it's moved or resized after that
     Timer {
         id: follow
         interval: 100
         repeat: true
-        running: snapshot.maximized && !snapshot.leaving && !snapshot.windowHidden && snapshot.pid !== 0
-        // Where it was at the last check, in screen points
+        running: snapshot.open && !snapshot.windowHidden
+        // Where the item was at the last check, in screen points
         property rect last
-        // True once the window is over it there
+        // True once the window is behind it there, and where the window ended up
         property bool placed: false
+        property rect ended
 
         onRunningChanged: placed = false
         onTriggered: {
             const now = snapshot.screenRect()
-            const same = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
-            if (placed) {
-                // Clicking Tangens brings it to the front: the app's window stays over it
-                apps.keepBehind(snapshot.Window.window, snapshot.pid, snapshot.windowId, true)
-                const window = apps.windowRect(snapshot.pid, snapshot.windowId)
-                if (window.width > 0 && !same(window, now)) {
-                    // The window was moved or resized: the item follows, and the window stays put
-                    last = window
-                    snapshot.screenAreaWanted(window)
-                    return
-                }
-            }
-            if (!same(now, last)) {
+            if (now.x !== last.x || now.y !== last.y || now.width !== last.width || now.height !== last.height) {
                 last = now
                 placed = false
             } else if (!placed) {
                 // Only tried once per spot: without the permission, macOS would keep asking
                 placed = true
+                // Not known yet, like before the permission was given
+                if (snapshot.smallest.width <= 0)
+                    snapshot.findSmallest()
                 apps.placeWindow(snapshot.pid, snapshot.windowId, now)
+                ended = apps.windowRect(snapshot.pid, snapshot.windowId)
+                takeSize()
+            } else if (!behind.pressed()) {
+                const window = apps.windowRect(snapshot.pid, snapshot.windowId)
+                if (window.width <= 0)
+                    return
+                const moved = window.x !== ended.x || window.y !== ended.y
+                const resized = window.width !== ended.width || window.height !== ended.height
+                ended = window
+                if (resized)
+                    takeSize()
+                // Dragged away by its title bar: put back
+                else if (moved)
+                    placed = false
+            }
+        }
+        // The window is another size than this item, like when the app doesn't get that small: the component takes its size,
+        // where it can
+        function takeSize() {
+            if (ended.width > 0 && (Math.abs(ended.width - last.width) > 1 || Math.abs(ended.height - last.height) > 1)) {
+                snapshot.sizedThere = true
+                snapshot.screenAreaWanted(Qt.rect(last.x, last.y, ended.width, ended.height))
             }
         }
     }
 
-    // Why there's no picture, if it couldn't be taken
+    // Lets the app be used through its picture (WindowBehind.mm)
+    WindowBehind {
+        id: behind
+        window: snapshot.Window.window
+        pid: snapshot.pid
+        windowId: snapshot.windowId
+        open: snapshot.open
+        area: follow.placed ? follow.last : Qt.rect(0, 0, 0, 0)
+        onCovered: follow.placed = false
+    }
+
+    // Why there's no picture, if there's none
     Text {
         id: message
-        visible: snapshot.chosen && text !== ""
+        visible: snapshot.chosen && text !== "" && live.windowSize.width <= 0
         anchors.centerIn: parent
         width: parent.width - 32
         horizontalAlignment: Text.AlignHCenter
