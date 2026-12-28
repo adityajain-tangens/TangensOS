@@ -419,8 +419,28 @@ Flickable {
     // While a corner is dragged: move that corner as far as the pointer has moved, at full size.
     // The opposite corner stays where it is.
     function followResize(frame, atLeft, atTop, moved) {
-        components.resizeComponent(frame.index, atLeft, atTop, Math.round(moved.x / zoom), Math.round(moved.y / zoom))
+        const sideX = atLeft ? -1 : 1, sideY = atTop ? -1 : 1, start = resizeStart
+        let width = start.width + sideX * moved.x / zoom, height = start.height + sideY * moved.y / zoom
+        // A real app has a smallest size (AppSnapshotItem): it stops at the shapes the app still fits in when it's open.
+        // The side being made longer stops first, then the one being made shorter.
+        const smallest = frame.loadedItem?.smallest
+        if (smallest?.width > 0) {
+            const shapes = MaximizedSize.shapesFor(Window.width, Window.height, smallest)
+            width = Math.max(1, width)
+            height = Math.max(1, height)
+            if (width / height < shapes.from) {
+                height = Math.min(height, Math.max(start.height, width / shapes.from))
+                width = Math.max(width, height * shapes.from)
+            } else if (width / height > shapes.to) {
+                width = Math.min(width, Math.max(start.width, height * shapes.to))
+                height = Math.max(height, width / shapes.to)
+            }
+        }
+        components.resizeComponent(frame.index, atLeft, atTop, Math.round(sideX * (width - start.width)),
+                                   Math.round(sideY * (height - start.height)))
     }
+    // How big the one being resized was when that started
+    property size resizeStart
 
     // The space between two rectangles across, and up and down. Below 0 when they overlap that way, by that much.
     function gapX(a, b) {
@@ -1594,7 +1614,12 @@ Flickable {
                     // Reshaped while maximized, MaximizedViewItem reshapes it instead
                     onReshapeWanted: (aspect) => { if (!maximized) workspace.reshape(frame, aspect) }
                     // Resized while maximized, MaximizedViewItem resizes it instead
-                    onResizeStarted: if (!maximized) workspace.components.startChange()
+                    onResizeStarted: {
+                        if (maximized)
+                            return
+                        workspace.components.startChange()
+                        workspace.resizeStart = Qt.size(area.width, area.height)
+                    }
                     onResizeMoved: (atLeft, atTop, moved) => { if (!maximized) workspace.followResize(frame, atLeft, atTop, moved) }
                 }
             }

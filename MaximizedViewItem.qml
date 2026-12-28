@@ -119,6 +119,19 @@ Item {
     // The least a component can be made: a share of the height, its tab included, and in columnWidths
     readonly property real leastHeight: Math.min(0.4, 200 / stripHeight)
     readonly property real leastWidth: Math.min(0.9, 300 / columnWidth)
+    // A real app's window has a smallest size of its own (AppSnapshotItem), which its component isn't made smaller than. In
+    // pixels, without its tab; 0 for the others.
+    function smallestOf(frame) { return frame?.loadedItem?.smallest ?? Qt.size(0, 0) }
+    // The least share of the height this one can have in a column of two, leaving the other one some
+    function leastHeightOf(frame) {
+        return Math.max(leastHeight, Math.min((smallestOf(frame).height + closeSpace) / stripHeight, 1 - leastHeight))
+    }
+    // The nearest to this share that the first of these two can have, over or under the other
+    function shareOf(share, frame, other) { return Math.max(leastHeightOf(frame), Math.min(share, 1 - leastHeightOf(other))) }
+    // The least a column can be wide, in pixels: what the ones in it need, as far as the window has it
+    function leastSpan(col) {
+        return Math.min(width - 2 * MaximizedSize.sideMargin, Math.max(0, ...col.frames.map(f => smallestOf(f).width)))
+    }
     // The space left and right of a column at its widest: more on a side with another column, so that one peeks in
     function spaceLeft(c) { return c > 0 ? peekSpace : MaximizedSize.sideMargin }
     function spaceRight(c) { return c + 1 < columns.length ? peekSpace : MaximizedSize.sideMargin }
@@ -135,7 +148,7 @@ Item {
         return x
     }
     function columnSpan(c, cols = columns) {
-        return Math.min(width - 2 * MaximizedSize.sideMargin, Math.round(cols[c].width * columnWidth))
+        return Math.max(leastSpan(cols[c]), Math.min(width - 2 * MaximizedSize.sideMargin, Math.round(cols[c].width * columnWidth)))
     }
     // Whether all of a column is in view now: in the window, less the space at its sides (or what one moved there too wide
     // for that leaves)
@@ -155,7 +168,8 @@ Item {
             return Qt.rect(0, 0, 1, 1)
         const place = MaximizedSize.area(width, height), col = columns[at.c]
         const height0 = col.heights[at.r] === 1 ? place.height : Math.round(col.heights[at.r] * stripHeight)
-        const width0 = Math.min(columnSpan(at.c), Math.round((col.widths?.[at.r] ?? col.width) * columnWidth))
+        const width0 = Math.min(columnSpan(at.c), Math.max(smallestOf(frames[i]).width,
+                                                           Math.round((col.widths?.[at.r] ?? col.width) * columnWidth)))
         // At the bottom: the second one, or one being made smaller from its top
         return Qt.rect(columnX(at.c), at.r === 1 || col.atBottom ? place.y + place.height - height0 : place.y, width0, height0)
     }
@@ -215,7 +229,7 @@ Item {
     function filled(cols, keep) {
         for (const col of cols) {
             const r = Math.max(0, col.frames.indexOf(keep))
-            const h = Math.max(leastHeight, Math.min(col.heights[r], 1 - leastHeight))
+            const h = shareOf(col.heights[r], col.frames[r], col.frames[1 - r])
             col.heights = col.frames.length === 1 ? [1] : r === 0 ? [h, 1 - h] : [1 - h, h]
         }
         return cols
@@ -233,7 +247,7 @@ Item {
         if (c >= cols.length)
             cols.push({ width: newWidth(cols.length + 1), frames: [], heights: [] })
         const col = cols[c], second = col.frames[1], secondHeight = col.heights[1]
-        const h = Math.max(leastHeight, Math.min(height, 1 - leastHeight))
+        const h = shareOf(height, frame, col.frames[0])
         col.heights = col.frames.length > 0 ? [h, 1 - h] : [1]
         col.frames = [frame].concat(col.frames.slice(0, 1))
         col.widths = []
@@ -295,37 +309,39 @@ Item {
         const cols = copyOf(start), c = handle.c, col = cols[c]
         if (handle.kind === "width") {
             const next = cols[c + 1], was = col.width
+            const least = (column) => Math.min(Math.max(leastWidth, leastSpan(column) / columnWidth), column.width)
             let by = dx / columnWidth
             if (!moves.left)
                 by = Math.min(by, Math.max(0, widest(c) / columnWidth - was))
             if (!moves.right)
                 by = Math.max(by, Math.min(0, next.width - widest(c + 1) / columnWidth))
             if (!moves.left)
-                Object.assign(col, { width: Math.max(Math.min(leastWidth, was), was + by), widths: [] })
+                Object.assign(col, { width: Math.max(least(col), was + by), widths: [] })
             if (!moves.right)
-                Object.assign(next, { width: Math.max(Math.min(leastWidth, next.width), next.width - by), widths: [] })
+                Object.assign(next, { width: Math.max(least(next), next.width - by), widths: [] })
             // How far they scroll with it, so the bar stays under the pointer
             col.scrolled = col.width - was - by
             return cols
         }
         if (handle.kind === "between") {
             const h = col.heights[0] + dy / stripHeight
-            if (h >= leastHeight && h <= 1 - leastHeight) {
+            const out = dy < 0 && h < leastHeightOf(col.frames[0]) ? col.frames[0]
+                      : dy > 0 && 1 - h < leastHeightOf(col.frames[1]) ? col.frames[1] : null
+            if (out === null) {
                 col.heights = [h, 1 - h]
             } else {
-                const out = col.frames[h < leastHeight ? 0 : 1]
                 takeOut(cols, out)
                 pushInto(cols, c + 1, out, 0.5)
             }
             return settle(cols)
         }
         const under = handle.kind === "bottom", was = col.heights[0]
-        const h = Math.max(leastHeight, Math.min(1, was + (under ? dy : -dy) / stripHeight))
+        const h = Math.max(leastHeightOf(col.frames[0]), Math.min(1, was + (under ? dy : -dy) / stripHeight))
         col.heights = [h]
         col.atBottom = !under && h < 1
-        if (h < was && 1 - h >= leastHeight) {
-            const next = cols[c + 1]?.frames[0], previous = cols[c - 1]?.frames.slice(-1)[0]
-            const other = under ? next ?? previous : previous ?? next
+        const next = cols[c + 1]?.frames[0], previous = cols[c - 1]?.frames.slice(-1)[0]
+        const other = under ? next ?? previous : previous ?? next
+        if (h < was && 1 - h >= leastHeightOf(other)) {
             takeOut(cols, other)
             col.frames = under ? [col.frames[0], other] : [other, col.frames[0]]
             col.heights = under ? [h, 1 - h] : [1 - h, h]
@@ -338,7 +354,7 @@ Item {
     function endResize(seen) {
         const cols = copyOf(columns)
         for (const col of cols)
-            if (col.frames.length === 1 && col.heights[0] > 1 - leastHeight)
+            if (col.frames.length === 1)
                 col.heights = [1]
         slideAfter(() => {
             handling = false
@@ -2224,17 +2240,19 @@ Item {
                     watcher.resizeStart = Qt.rect(frame.x, frame.y, frame.width, frame.height)
                 }
                 function onResizeMoved(atLeft, atTop, moved) {
-                    const start = watcher.resizeStart
+                    const start = watcher.resizeStart, smallest = view.smallestOf(watcher.modelData)
+                    const least = Qt.size(Math.min(start.width, Math.max(114, smallest.width)),
+                                          Math.min(start.height, Math.max(72, smallest.height)))
                     let left = start.x, top = start.y, right = start.x + start.width, bottom = start.y + start.height
                     if (atLeft)
-                        left = Math.max(0, Math.min(left + moved.x, right - 114))
+                        left = Math.max(0, Math.min(left + moved.x, right - least.width))
                     else
-                        right = Math.min(view.width, Math.max(right + moved.x, left + 114))
+                        right = Math.min(view.width, Math.max(right + moved.x, left + least.width))
                     // Not so high that its X button goes off the top
                     if (atTop)
-                        top = Math.max(view.tabSpace(watcher.modelData), Math.min(top + moved.y, bottom - 72))
+                        top = Math.max(view.tabSpace(watcher.modelData), Math.min(top + moved.y, bottom - least.height))
                     else
-                        bottom = Math.min(view.height, Math.max(bottom + moved.y, top + 72))
+                        bottom = Math.min(view.height, Math.max(bottom + moved.y, top + least.height))
                     const frame = watcher.modelData
                     frame.x = left
                     frame.y = top

@@ -944,6 +944,8 @@ Rectangle {
                     if ("windowHidden" in item) item.windowHidden = Qt.binding(() => frame.windowHidden)
                     if ("maximized" in item) item.maximized = Qt.binding(() => frame.maximized)
                     if ("shrink" in item) item.shrink = Qt.binding(() => frame.shrink)
+                    if ("resizing" in item) item.resizing = Qt.binding(() => frame.resizing)
+                    if ("layoutHeld" in item) item.layoutHeld = Qt.binding(() => frame.layoutHeld)
                     if ("contentShown" in item) item.contentShown.connect(tabColorLater.restart)
                     if ("openBeside" in item) item.openBeside.connect(frame.openBeside)
                     if ("closeWanted" in item) item.closeWanted.connect(frame.closeWanted)

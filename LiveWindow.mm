@@ -4,6 +4,7 @@
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QSGSimpleTextureNode>
+#include <QTimer>
 
 #include <functional>
 
@@ -49,6 +50,8 @@ static void onMain(std::function<void()> run)
     // The window's size and density in the latest picture, for how large the next ones are
     QSizeF _size;
     double _density;
+    // How many times the size has changed
+    int _changes;
     BOOL _stopped;
 }
 
@@ -166,7 +169,13 @@ static void onMain(std::function<void()> run)
     if (qAbs(change.width()) > 1 || qAbs(change.height()) > 1 || picture->density != _density) {
         _size = picture->windowSize;
         _density = picture->density;
-        [_stream updateConfiguration:[self configuration] completionHandler:nil];
+        // Once it has kept that size for a moment, as macOS makes room for them anew each time. Until then, they're scaled
+        // to fit.
+        const int change = ++_changes;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
+            if (self->_changes == change)
+                [self->_stream updateConfiguration:[self configuration] completionHandler:nil];
+        });
     }
     self.pictured(picture);
 }
@@ -232,6 +241,9 @@ struct LiveWindow::Private
     QSizeF part;
     // True once the first picture of the window it shows has come
     bool started = false;
+    // True while it keeps the picture it has, and the latest one that came meanwhile
+    bool held = false;
+    WindowPicturePtr latest;
 };
 
 LiveWindow::LiveWindow(QQuickItem *parent) : QQuickItem(parent), d(new Private)
@@ -252,7 +264,13 @@ void LiveWindow::show(int pid, int windowId)
 
     // It's stopped before this is deleted, and then calls none of these
     d->started = false;
+    d->held = false;
+    d->latest = nullptr;
     stream.pictured = [this](WindowPicturePtr picture) {
+        if (d->held) {
+            d->latest = picture;
+            return;
+        }
         // macOS tells an app to stop drawing while its window is completely covered. A window that's the least bit
         // see-through doesn't count as covering it.
         if (window() && window()->opacity() == 1)
@@ -267,6 +285,16 @@ void LiveWindow::show(int pid, int windowId)
     };
     stream.failed = [this](const QString &error) { emit failed(error); };
     [stream start];
+}
+
+void LiveWindow::hold(int time)
+{
+    d->held = true;
+    QTimer::singleShot(time, this, [this] {
+        d->held = false;
+        if (const auto latest = std::exchange(d->latest, nullptr))
+            d->stream.pictured(latest);
+    });
 }
 
 QSizeF LiveWindow::windowSize() const

@@ -28,6 +28,8 @@ public:
     // Shows the window with this id, of the app with this pid, from now on. Sends started() with its first picture, or
     // failed() with why there's none.
     Q_INVOKABLE void show(int pid, int windowId);
+    // Keeps showing the picture it has for this long (ms), like while something is tried with the window
+    Q_INVOKABLE void hold(int time);
 
     QSizeF windowSize() const;
     bool full() const;

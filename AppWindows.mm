@@ -1,5 +1,8 @@
 #include "AppWindows.h"
 
+#include <QCoreApplication>
+#include <QPointer>
+
 
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -142,6 +145,44 @@ bool AppWindows::fitWindow(int pid, int windowId, const QRect &rect)
     const bool placed = setWindowRect(window, rect);
     CFRelease(window);
     return placed;
+}
+
+void AppWindows::keepSize(int pid, int windowId, QSize size)
+{
+    m_size = size;
+    if (m_sizing || !AXIsProcessTrusted())
+        return;
+    m_sizing = true;
+    const QPointer<AppWindows> guard(this);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        if (AXUIElementRef window = findWindow(pid, windowId)) {
+            const CGSize points = size.toSizeF().toCGSize();
+            AXValueRef value = AXValueCreate((AXValueType)kAXValueTypeCGSize, &points);
+            AXUIElementSetAttributeValue(window, kAXSizeAttribute, value);
+            CFRelease(value);
+            CFRelease(window);
+        }
+        QMetaObject::invokeMethod(qApp, [=] {
+            if (!guard)
+                return;
+            guard->m_sizing = false;
+            if (guard->m_size != size)
+                guard->keepSize(pid, windowId, guard->m_size);
+        }, Qt::QueuedConnection);
+    });
+}
+
+QSize AppWindows::smallestSize(int pid, int windowId) const
+{
+    const QRect before = windowRect(pid, windowId);
+    AXUIElementRef window = before.isEmpty() ? nullptr : findWindow(pid, windowId);
+    if (!window)
+        return QSize(0, 0);
+    setWindowRect(window, QRect(before.topLeft(), QSize(1, 1)));
+    const QSize smallest = windowRect(pid, windowId).size();
+    setWindowRect(window, before);
+    CFRelease(window);
+    return smallest;
 }
 
 QRect AppWindows::windowBounds(int windowId) const

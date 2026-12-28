@@ -6,7 +6,7 @@ import QtQuick
 // chosen, a live picture of it fills the whole item instead (LiveWindow.mm).
 // While maximized, the app's real window is put right behind it, the same size, once the component stops moving or
 // changing size, and the mouse goes through to it (WindowBehind.mm), so the app can be used as if it were the component.
-// Shrunk back, the window takes the size this item is laid out at.
+// The window is always the size of this item (windowSize), so the app is laid out again as the component is resized.
 // The chosen window is saved (see text). When Tangens starts again, it shows that same
 // window, or goes back to choosing an app if the window has been closed since.
 Item {
@@ -35,23 +35,65 @@ Item {
     // True while the app can't be used, as while the maximized view is scrolled. Once false again, its window is put
     // behind the item, wherever that is by then. ComponentFrame fills it in.
     property bool windowHidden: false
-    // Shrunk back: the window takes the size this item is laid out at, and then the component takes the window's shape,
-    // as the app can end up another size. The size is read a moment later, once the component is laid out for where it
-    // is now.
+    // The smallest the app's window gets, in screen points: the component can't be resized smaller on the workspace
+    // (Workspace.qml followResize()). 0 × 0 until it's known.
+    property size smallest: Qt.size(0, 0)
+    function findSmallest() {
+        live.hold(500)
+        smallest = apps.smallestSize(pid, windowId)
+        fit()
+    }
+
+    // The window is always the size of this item, wherever the component is and whatever changes it. That's the size it's
+    // laid out at; or, maximized on its own and given a size there (sizedThere), the size it has on screen, as it's laid out
+    // larger and shrunk then. ComponentFrame fills in the first three.
+    property real shrink: 1
+    property bool resizing: false
+    property bool layoutHeld: false
+    property bool sizedThere: false
+    readonly property size windowSize: {
+        const scale = sizedThere && !layoutHeld ? shrink : 1
+        return Qt.size(Math.round(width * scale), Math.round(height * scale))
+    }
+    onWindowSizeChanged: Qt.callLater(fit)
+    onResizingChanged: if (resizing && maximized) sizedThere = true
+    function fit() {
+        if (pid === 0)
+            return
+        apps.keepSize(pid, windowId, windowSize)
+        if (!maximized)
+            shapeLater.restart()
+    }
+    // Going back, it takes the size it'll have there at once, not every size on the way
+    onLeavingChanged: if (leaving) sizedThere = false
+    // Shrunk back, the window goes to Tangens' top left corner, out of sight behind it
     onMaximizedChanged: {
         if (maximized || pid === 0)
             return
         Qt.callLater(() => {
             const ours = snapshot.Window.window
-            apps.fitWindow(pid, windowId, Qt.rect(ours.x, ours.y, Math.round(width), Math.round(height)))
+            apps.fitWindow(pid, windowId, Qt.rect(ours.x, ours.y, windowSize.width, windowSize.height))
             shapeLater.restart()
         })
     }
-    // Once the app has drawn itself at that size
+    // On the workspace, once the app has drawn itself at that size, the component takes the window's shape, as the app can
+    // end up another size. Not while a corner is still held.
     Timer {
         id: shapeLater
         interval: 500
-        onTriggered: snapshot.takeShape()
+        onTriggered: {
+            if (behind.pressed()) {
+                restart()
+                return
+            }
+            if (snapshot.maximized)
+                return
+            // It didn't get that small: its smallest size has changed, like when a sidebar was opened in it
+            if (live.windowSize.width > Math.max(snapshot.width, snapshot.smallest.width) + 1
+                || live.windowSize.height > Math.max(snapshot.height, snapshot.smallest.height) + 1)
+                snapshot.findSmallest()
+            snapshot.takeShape()
+        }
     }
     // The component takes the window's shape. Not for a difference too small to see, like from rounding.
     function takeShape() {
@@ -164,11 +206,13 @@ Item {
         visible: snapshot.chosen
         anchors.fill: parent
         full: snapshot.maximized
-        part: follow.placed ? Qt.size(follow.last.width, follow.last.height) : Qt.size(0, 0)
+        // Each thing in it where it is in the window, also while the app is a moment behind
+        part: snapshot.maximized && !snapshot.leaving || snapshot.resizing ? snapshot.windowSize : Qt.size(0, 0)
         onStarted: {
             snapshot.restoring = false
             snapshot.text = JSON.stringify({ pid: snapshot.pid, id: snapshot.windowId, app: snapshot.appName })
             snapshot.takeShape()
+            snapshot.findSmallest()
         }
         onFailed: (error) => {
             if (!snapshot.restoring) {
@@ -214,6 +258,9 @@ Item {
             } else if (!placed) {
                 // Only tried once per spot: without the permission, macOS would keep asking
                 placed = true
+                // Not known yet, like before the permission was given
+                if (snapshot.smallest.width <= 0)
+                    snapshot.findSmallest()
                 apps.placeWindow(snapshot.pid, snapshot.windowId, now)
                 ended = apps.windowRect(snapshot.pid, snapshot.windowId)
                 takeSize()
@@ -234,8 +281,10 @@ Item {
         // The window is another size than this item, like when the app doesn't get that small: the component takes its size,
         // where it can
         function takeSize() {
-            if (ended.width > 0 && (Math.abs(ended.width - last.width) > 1 || Math.abs(ended.height - last.height) > 1))
+            if (ended.width > 0 && (Math.abs(ended.width - last.width) > 1 || Math.abs(ended.height - last.height) > 1)) {
+                snapshot.sizedThere = true
                 snapshot.screenAreaWanted(Qt.rect(last.x, last.y, ended.width, ended.height))
+            }
         }
     }
 

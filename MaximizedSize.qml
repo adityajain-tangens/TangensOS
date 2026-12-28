@@ -35,4 +35,9 @@ Item {
         const height = Math.min(place.height - closeSpace, place.width / aspect)
         return Qt.size(height * aspect, height)
     }
+    // The shapes a component can have to be no smaller than this there, as far as it fits: from the narrowest to the widest
+    function shapesFor(windowWidth, windowHeight, smallest) {
+        const place = area(windowWidth, windowHeight), height = place.height - closeSpace
+        return { from: Math.min(smallest.width, place.width) / height, to: place.width / Math.max(1, Math.min(smallest.height, height)) }
+    }
 }

@@ -42,6 +42,15 @@ public:
     // Returns whether the window could be told to.
     Q_INVOKABLE bool fitWindow(int pid, int windowId, const QRect &rect);
 
+    // Gives that window this size, in the background, so a slow app doesn't hold Tangens up. Called again before it's done,
+    // like while a component is resized, the latest size is next and the ones between are skipped. Like fitWindow(),
+    // without the Accessibility permission, this does nothing.
+    Q_INVOKABLE void keepSize(int pid, int windowId, QSize size);
+
+    // The smallest that window gets, in screen points. macOS doesn't say, so it's made tiny for a moment, to see where the
+    // app stops. Empty without the Accessibility permission.
+    Q_INVOKABLE QSize smallestSize(int pid, int windowId) const;
+
     // Where the window with this id is, in screen points; empty if it's gone. Asks macOS rather than the app, so it
     // needs no permission and never waits for an app that's busy.
     Q_INVOKABLE QRect windowBounds(int windowId) const;
@@ -71,4 +80,7 @@ public:
 
 private:
     int m_shownWindow = 0;
+    // The latest size asked for (keepSize()), and whether the app is being given one
+    QSize m_size;
+    bool m_sizing = false;
 };
