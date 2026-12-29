@@ -71,7 +71,7 @@ ApplicationWindow {
             // A link Cmd+clicked on a web page, or a pop-up it opens: a new web page next to that one, showing Chromium's
             // new window, maximized too if that one is, like Cmd+T. It has to be opened in it right away (WebViewItem).
             onOpenBeside: (frame, request) => {
-                const added = workspace.addBeside(frame, "WebViewItem")
+                const added = workspace.addBeside(frame, { item: "WebViewItem" })
                 request.openIn(added.loadedItem.page)
                 if (frame.maximized)
                     maximizedView.show(added)
@@ -150,16 +150,12 @@ ApplicationWindow {
         }
         function add(action, text, context) {
             const beside = maximizedView.askedFrame
-            const members = beside !== null ? workspace.membersWith(beside) : []
-            const added = beside !== null ? workspace.addInRow(action, text, beside.place.area.x, beside.place.area.y, context)
-                                          : workspace.addInView(action, text)
+            // Kept with the ones shown, so it opens with them next time
+            const added = beside !== null ? workspace.addBeside(beside, action, text, context) : workspace.addInView(action, text)
             if (added === null)
                 return
-            // Kept with the ones shown, so it opens with them next time
-            if (beside !== null) {
-                workspace.join(added, members)
+            if (beside !== null)
                 maximizedView.show(added, undefined, 1)
-            }
             finish()
         }
     }
@@ -189,7 +185,7 @@ ApplicationWindow {
     Shortcut {
         sequence: StandardKey.AddTab
         enabled: maximizedView.frames.some(f => f.item === "WebViewItem")
-        onActivated: maximizedView.show(workspace.addBeside(maximizedView.frames.find(f => f.item === "WebViewItem"), "WebViewItem"))
+        onActivated: maximizedView.show(workspace.addBeside(maximizedView.frames.find(f => f.item === "WebViewItem"), { item: "WebViewItem" }))
     }
 
     // TEMPORARY, until there's a real way to delete components: Delete, or Cmd+Backspace on keyboards without it, deletes

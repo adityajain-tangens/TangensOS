@@ -966,14 +966,22 @@ Flickable {
     }
 
     // Gives a component this shape (width divided by height), keeping about the same size: the same area, and the
-    // same top-left corner. Components in the way are pushed aside. (Its margins and top bar are shrunk with what's
-    // inside it, ComponentFrame, so the shape of what's inside, like an app's picture, is close enough to its own.)
+    // same top-left corner. Components in the way are pushed aside, and its group stays together. (Its margins and top bar
+    // are shrunk with what's inside it, ComponentFrame, so the shape of what's inside, like an app's picture, is close
+    // enough to its own.)
     function reshape(frame, aspect) {
         const size = frame.area.width * frame.area.height
         const width = Math.round(Math.sqrt(size * aspect))
         const height = Math.round(Math.sqrt(size / aspect))
+        const all = allFrames().filter(f => !f.fanned), group = groupOf(frame, all)
         components.startChange()
         components.resizeComponent(frame.index, false, false, width - frame.area.width, height - frame.area.height)
+        // Smaller on a side, it may have come apart from its group: those are snapped to it again
+        for (const other of group) {
+            const joined = groupOf(frame, all)
+            if (!joined.includes(other))
+                join(other, joined)
+        }
     }
 
     // Where a component's place on the workspace is on screen, in `item`'s coordinates: smaller when zoomed out
@@ -1100,13 +1108,15 @@ Flickable {
         return frameRepeater.itemAt(frameRepeater.count - 1) as ComponentFrame
     }
 
-    // Adds a component holding this item next to `frame`, on its right, and returns the new one's frame.
-    // If another component is already right there, it goes past the right edge of all of them instead.
-    function addBeside(frame, item) {
-        const area = frame.place.area
-        if (!components.addComponent(item, "", area.x + area.width + 12, area.y))
-            components.addComponent(item, "", components.bounds.x + components.bounds.width + 12, area.y)
-        return newestFrame()
+    // Does one of addActions (see add()) from a component: the new one goes in its group (at full size) or fan (at half
+    // size). Everything a component opens or that's asked about it is added with this. Returns the new one's frame, or
+    // null if nothing was added.
+    function addBeside(frame, action, typed = "", context) {
+        const members = membersWith(frame), area = frame.place.area
+        const added = addInRow(action, typed, area.x, area.y, context)
+        if (added !== null)
+            join(added, members)
+        return added
     }
 
     // Deletes a component. For one opened from a copy, only the copy: it goes back to its own place. One with copies goes
