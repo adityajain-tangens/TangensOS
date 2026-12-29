@@ -18,6 +18,9 @@ Item {
     // The colour behind the text. Our checkboxes cover Qt's own with it.
     property color backgroundColor: "white"
 
+    // Once it has its saved text (ComponentFrame), images in it that are still only on the web are kept too
+    Component.onCompleted: Qt.callLater(() => NoteImages.keepCopies(area.textDocument))
+
     // What's typed in it, as rich text with its formatting
     property alias text: area.text
     // How far it's scrolled
@@ -32,6 +35,22 @@ Item {
 
     // A link was clicked: its page opens next to this (Main.qml), which hands over the web view to open it in
     signal openBeside(var request)
+
+    // An image is dragged over it, at this point: the text cursor shows where it would go. dragLeft() when it's gone.
+    function dragOver(point) {
+        const spot = area.mapFromItem(textField, point)
+        area.cursorPosition = area.positionAt(spot.x, spot.y)
+        area.cursorVisible = true
+    }
+    function dragLeft() {
+        area.cursorVisible = area.activeFocus
+    }
+    // They're dropped there (ComponentFrame)
+    function dropImages(addresses) {
+        for (const address of addresses)
+            NoteImages.add(area.textDocument, area.cursorPosition, address)
+        dragLeft()
+    }
 
     // What to ask the AI about when it's right-clicked (ComponentFrame): the selected text, if any,
     // and all the text that can be seen around it
@@ -68,6 +87,112 @@ Item {
             onTextChanged: revision++
             onWidthChanged: revision++
             onContentHeightChanged: revision++
+
+            // The images in the text (NoteImages.h). Clicked, one is selected, so it can also be deleted, copied or cut.
+            readonly property var images: { area.revision; return NoteImages.images(area.textDocument) }
+            // The one that's selected, on its own
+            readonly property var picked: area.selectionEnd !== area.selectionStart + 1 ? undefined
+                                          : images.find(image => image.position === area.selectionStart)
+
+            function moveImage(position, to) {
+                const now = NoteImages.move(area.textDocument, position, to)
+                area.select(now, now + 1)
+            }
+
+            // Over each image: pressing it selects it, and dragging it moves it to where the text cursor shows, in a table
+            // cell too. A faint copy goes with the pointer.
+            Repeater {
+                model: area.images
+                MouseArea {
+                    id: imageArea
+                    required property var modelData
+                    property point pressedAt
+                    property bool moving: false
+                    x: area.leftPadding + modelData.rect.x
+                    y: area.topPadding + modelData.rect.y
+                    width: modelData.rect.width
+                    height: modelData.rect.height
+                    preventStealing: true
+                    cursorShape: moving ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                    onPressed: (mouse) => {
+                        pressedAt = Qt.point(mouse.x, mouse.y)
+                        area.forceActiveFocus()
+                        area.select(modelData.position, modelData.position + 1)
+                    }
+                    onPositionChanged: (mouse) => {
+                        if (!moving && Math.hypot(mouse.x - pressedAt.x, mouse.y - pressedAt.y) < 6)
+                            return
+                        moving = true
+                        ghost.x = mouse.x - pressedAt.x
+                        ghost.y = mouse.y - pressedAt.y
+                        textField.dragOver(mapToItem(textField, mouse.x, mouse.y))
+                    }
+                    onReleased: {
+                        if (!moving)
+                            return
+                        moving = false
+                        // Later, as this is made again once the text changes
+                        Qt.callLater(area.moveImage, modelData.position, area.cursorPosition)
+                    }
+                    onCanceled: moving = false
+
+                    Image {
+                        id: ghost
+                        visible: imageArea.moving
+                        source: visible ? imageArea.modelData.source : ""
+                        width: parent.width
+                        height: parent.height
+                        opacity: 0.5
+                    }
+                }
+            }
+
+            // Around the selected image: a border, and a dot on its corner that resizes it. Not one for each image, as those
+            // are made again each time the text changes, which resizing does.
+            Rectangle {
+                visible: area.picked !== undefined
+                x: area.leftPadding + (area.picked?.rect.x ?? 0)
+                y: area.topPadding + (area.picked?.rect.y ?? 0)
+                width: area.picked?.rect.width ?? 0
+                height: area.picked?.rect.height ?? 0
+                color: "transparent"
+                border.color: area.palette.highlight
+                border.width: 2
+
+                Rectangle {
+                    // Kept in view when the image goes past the edge
+                    x: Math.min(parent.width, area.width - parent.x - 8) - width / 2
+                    y: parent.height - height / 2
+                    width: 14
+                    height: 14
+                    radius: 7
+                    color: area.palette.highlight
+                    border.color: "white"
+                    border.width: 2
+
+                    MouseArea {
+                        property real startX
+                        property real startWidth
+                        property bool resized
+                        anchors.fill: parent
+                        anchors.margins: -5
+                        preventStealing: true
+                        cursorShape: Qt.SizeFDiagCursor
+                        onPressed: (mouse) => {
+                            startX = mapToItem(area, mouse.x, 0).x
+                            startWidth = area.picked.rect.width
+                            resized = false
+                        }
+                        onPositionChanged: (mouse) => {
+                            if (area.picked === undefined)
+                                return
+                            NoteImages.resize(area.textDocument, area.picked.position,
+                                              startWidth + mapToItem(area, mouse.x, 0).x - startX, resized)
+                            resized = true
+                        }
+                    }
+                }
+            }
 
             // Our own checkboxes, over Qt's, which is a box with a cross in it when ticked and can't be changed: a
             // rounded box with a tick in it when ticked, drawn like the tab's icons and as big as the line's text.

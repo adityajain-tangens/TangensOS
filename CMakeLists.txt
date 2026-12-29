@@ -82,6 +82,8 @@ qt_add_qml_module(appTangens
         SaveManager.cpp
         TextFormatter.h
         TextFormatter.cpp
+        NoteImages.h
+        NoteImages.cpp
         AppWindows.h
         AppWindows.mm
         LiveWindow.h

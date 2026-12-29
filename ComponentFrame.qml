@@ -961,6 +961,32 @@ Rectangle {
                 color: Qt.hsla((frame.index * 0.17) % 1, 0.5, 0.85, 1)
             }
 
+            // Images dropped on it, from a web page or outside the app, go in what's inside, if that takes them with
+            // dropImages(), like TextFieldItem. Out here, as what's inside is turned off when it isn't maximized.
+            DropArea {
+                anchors.fill: parent
+                enabled: (!frame.fanned || frame.maximized) && content.item !== null && "dropImages" in content.item
+
+                // The addresses of the images being dragged. From a web page, that's a file with the image in it, or only
+                // the page's HTML for it: the address it comes with can be of the page it links to.
+                function imagesIn(drag) {
+                    const isImage = /\.(png|jpe?g|gif|bmp|svg|tiff?|webp|ico|heic|avif)(\?.*)?$/i
+                    const urls = Array.from(drag.urls).map(url => url.toString()).filter(url => isImage.test(url))
+                    const files = urls.filter(url => url.startsWith("file:"))
+                    const inPage = drag.html.match(/<img[^>]*\ssrc="([^"]+)"/i)
+                    return files.length > 0 ? files : inPage ? [inPage[1].replace(/&amp;/g, "&")] : urls
+                }
+
+                onEntered: (drag) => drag.accepted = imagesIn(drag).length > 0
+                onPositionChanged: (drag) => content.item.dragOver(mapToItem(content.item, drag.x, drag.y))
+                onExited: content.item.dragLeft()
+                onDropped: (drop) => {
+                    content.item.dragOver(mapToItem(content.item, drop.x, drop.y))
+                    content.item.dropImages(imagesIn(drop))
+                    drop.accept(Qt.CopyAction)
+                }
+            }
+
             // A right click asks the AI about what's inside. Items that have something to ask about give it with
             // askContext(), like TextFieldItem, for the spot that was clicked in them.
             // In front of what's inside, so a note doesn't open its own menu instead: it takes the press for itself

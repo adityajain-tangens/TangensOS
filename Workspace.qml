@@ -1329,8 +1329,10 @@ Flickable {
                 formatted: true
                 function addAnswer(text) {
                     const note = workspace.allFrames().find(f => f.componentId === noteId)
-                    if (note)
+                    if (note) {
                         TextFormatter.addAnswer(note.loadedItem.editor.textDocument, text)
+                        NoteImages.keepCopies(note.loadedItem.editor.textDocument)
+                    }
                     client.destroy()
                 }
                 onReplyReady: (text) => addAnswer(text)
