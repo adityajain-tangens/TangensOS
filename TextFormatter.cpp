@@ -3,6 +3,8 @@
 #include <QAbstractTextDocumentLayout>
 #include <QFontMetricsF>
 #include <QGlyphRun>
+#include <QGuiApplication>
+#include <QPalette>
 #include <QRegularExpression>
 #include <QTextLayout>
 #include <QTextBlock>
@@ -222,7 +224,38 @@ static QTextDocumentFragment tableFrom(QString markdown)
             }
         }
     }
+    // Links are underlined, as they are once the note is saved and opened again
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        for (const QTextLayout::FormatRange &part : block.textFormats()) {
+            if (!part.format.isAnchor())
+                continue;
+            QTextCursor link(block);
+            link.setPosition(block.position() + part.start);
+            link.setPosition(block.position() + part.start + part.length, QTextCursor::KeepAnchor);
+            QTextCharFormat underlined;
+            underlined.setFontUnderline(true);
+            link.mergeCharFormat(underlined);
+        }
+    }
     return QTextDocumentFragment(&document);
+}
+
+// Adds a line as plain text, with its markdown links as real ones, looking like the ones in tables
+static void insertLine(QTextCursor &cursor, const QString &line)
+{
+    static const QRegularExpression link("\\[([^\\[\\]]+)\\]\\((https?://[^\\s()]+)\\)");
+    qsizetype done = 0;
+    for (const QRegularExpressionMatch &match : link.globalMatch(line)) {
+        cursor.insertText(line.mid(done, match.capturedStart() - done), QTextCharFormat());
+        QTextCharFormat format;
+        format.setAnchor(true);
+        format.setAnchorHref(match.captured(2));
+        format.setFontUnderline(true);
+        format.setForeground(QGuiApplication::palette().link());
+        cursor.insertText(match.captured(1), format);
+        done = match.capturedEnd();
+    }
+    cursor.insertText(line.mid(done), QTextCharFormat());
 }
 
 void TextFormatter::addAnswer(QQuickTextDocument *document, const QString &text)
@@ -251,7 +284,7 @@ void TextFormatter::addAnswer(QQuickTextDocument *document, const QString &text)
         }
         if (newLine)
             cursor.insertBlock(QTextBlockFormat(), QTextCharFormat());
-        cursor.insertText(lines[i], QTextCharFormat());
+        insertLine(cursor, lines[i]);
         newLine = true;
     }
     cursor.endEditBlock();

@@ -30,6 +30,9 @@ Item {
         })
     }
 
+    // A link was clicked: its page opens next to this (Main.qml), which hands over the web view to open it in
+    signal openBeside(var request)
+
     // What to ask the AI about when it's right-clicked (ComponentFrame): the selected text, if any,
     // and all the text that can be seen around it
     function askContext(point, done) {
@@ -51,6 +54,7 @@ Item {
             persistentSelection: true
             wrapMode: TextEdit.Wrap
             placeholderText: "Type here…"
+            onLinkActivated: (link) => textField.openBeside({ openIn: (page) => page.url = link })
             // Space between the text and the component's edges, less when maximized. Inside the scrolling, so the text
             // scrolls through it.
             // Each side: the macOS style sets them itself, which would win over `padding`.
