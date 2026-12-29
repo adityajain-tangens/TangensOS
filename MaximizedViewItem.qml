@@ -174,24 +174,47 @@ Item {
         return Qt.rect(columnX(at.c), at.r === 1 || col.atBottom ? place.y + place.height - height0 : place.y, width0, height0)
     }
 
-    // The columns these are shown in: as they were left the last time (WorkspaceModel maximizedColumns), new ones two by
-    // two after those. The first time, the first has a column of its own. One opened from a copy is kept by the copy's id,
-    // so it can have another place in each group it's in.
+    // The columns these are shown in, in the order they have on the workspace (inOrder()): two that were in one the last
+    // time (WorkspaceModel maximizedColumns), and are still next to each other, share it again, the first of them at the top;
+    // new ones share them two by two. The first time, the first has a column of its own. One opened from a copy is kept by
+    // the copy's id, so it can have another place in each group it's in.
     function columnsFor(all) {
-        const pairs = (list) => {
-            const out = []
-            for (let i = 0; i < list.length; i += 2)
-                out.push({ width: 0, frames: list.slice(i, i + 2), heights: i + 1 < list.length ? [0.5, 0.5] : [1] })
-            return out
-        }
         const saved = savedColumns(id => all.some(f => f.place.componentId === id))
             .map(col => ({ width: col.width, frames: col.ids.map(id => all.find(f => f.place.componentId === id)),
                             heights: col.heights, widths: col.widths }))
-        const left = all.filter(f => placeIn(saved, f) === null)
-        const cols = saved.length > 0 ? saved.concat(pairs(left)) : pairs(left.slice(0, 1)).concat(pairs(left.slice(1)))
+        const order = inOrder(all, saved.reduce((list, col) => list.concat(col.frames), [])), cols = []
+        for (let i = 0; i < order.length;) {
+            const was = saved.find(col => col.frames.includes(order[i]))
+            const both = i + 1 < order.length && was === saved.find(col => col.frames.includes(order[i + 1])) && (i > 0 || saved.length > 0)
+            const frames = order.slice(i, i + (both ? 2 : 1))
+            // Where each was in it
+            const at = frames.map(f => was?.frames.indexOf(f) ?? 0)
+            cols.push({ width: was?.width ?? 0, frames: frames, heights: both ? at.map(r => was?.heights[r] ?? 0.5) : [1],
+                        widths: both && was?.widths.length === 2 ? at.map(r => was.widths[r]) : [] })
+            if (!both && was?.widths.length === 2)
+                cols[cols.length - 1].width = was.widths[at[0]]
+            i += frames.length
+        }
         for (const col of cols)
             col.width = col.width || newWidth(cols.length)
         return filled(cols)
+    }
+    // These, in the order they're shown: the workspace's, which `all` is in. The fanned ones aren't in a row there, so they
+    // stay where they were put here the last time (`before`), as long as the others' order hasn't changed since.
+    function inOrder(all, before) {
+        const row = all.filter(f => !f.place.fanned), kept = before.filter(f => !f.place.fanned)
+        if (row.filter(f => kept.includes(f)).some((f, i) => f !== kept[i]))
+            return all
+        const order = before.slice()
+        // New ones: before the next one of the row, a fanned one after the one before it
+        for (let i = row.length - 1; i >= 0; i--)
+            if (!order.includes(row[i]))
+                order.splice(i + 1 < row.length ? order.indexOf(row[i + 1]) : order.length, 0, row[i])
+        all.forEach((f, i) => {
+            if (!order.includes(f))
+                order.splice(i > 0 ? order.indexOf(all[i - 1]) + 1 : 0, 0, f)
+        })
+        return order
     }
     // The saved columns, with only the components whose id passes `wanted`
     function savedColumns(wanted) {
@@ -211,6 +234,8 @@ Item {
         workspace.components.maximizedColumns = savedColumns(id => others.includes(id)).concat(
             columns.map(col => ({ width: col.width, ids: col.frames.map(f => f.place.componentId), heights: col.heights,
                                   widths: col.widths ?? [] })))
+        // Their groups on the workspace get the same order: each column's top one, then its bottom one
+        workspace.orderRows(columns.reduce((all, col) => all.concat(col.frames), []).map(f => f.place).filter(f => !f.fanned))
     }
 
     // These columns after a change: none empty, and one on its own as wide as the window

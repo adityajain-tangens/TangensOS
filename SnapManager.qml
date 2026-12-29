@@ -8,13 +8,16 @@ import "LiftKeyframes.js" as LiftKeyframes
 // Pressed, a component lifts. Held still, so does the rest of its group (the components joined to it), one after another:
 // each starts as the side of the one before it that faces it starts lifting, lifting from that side. As their
 // edges grow out, they move apart to keep the same gap between them (ComponentFrame liftShift).
-// Dragged, it moves with the pointer, just it (its group with it once held still, withGroup). Nothing is pushed out of its
-// way. When an edge of what's dragged comes within snapDistance of another component, side by side with it, it snaps
-// there, one gap away, gliding into place, and plays Snap; corners line up too when they're close. It lets go of the
-// snap again once dragged snapRelease away. Let go over other components, it goes back to where it was picked up.
-// The snapping only with Workspace.qml manualGrouping. Without it, a drag always moves the whole group, snaps to nothing,
-// and goes back if let go where it would join another group. Dropped on a component, it's fanned behind that one with
-// dropToFan.
+// Dragged, it moves with the pointer, just it (its group with it once held still, withGroup).
+// In its own group, it changes places with the others as it goes over them: they make room for it where it'd go if let go,
+// and it slides in there. Once the pointer has left the group, it's out of it, and the others close up.
+// Out of a group, brought beside one so an edge comes within snapDistance of its left or right end, it snaps there, one gap
+// away, its top lined up, gliding into place, and plays Snap. It lets go of the snap again once dragged snapRelease away.
+// Over a component, near its left or right side, its group makes room there; over its middle, it's fanned behind it
+// (Workspace.qml dropToFan). Let go over others otherwise, it goes back to where it was picked up.
+// Where everything goes is always worked out from where it was when the drag started, so others go back as it moves on.
+// All this only with Workspace.qml manualGrouping. Without it, a drag always moves the whole group, snaps to nothing, and
+// goes back if let go where it would join another group.
 QtObject {
     id: manager
 
@@ -31,18 +34,28 @@ QtObject {
     property var dragGroup: []
     // Where each of them was when the drag started
     property var dragStarts: []
+    // The other groups, where they were then (Workspace.qml rowsOf()), without the dragged one: its own group closed up
+    property var rows: []
+    // Where everything was then, to go back to
+    property var startRows: []
+    // While it's in its own group: which of `rows` that is (null when it's in none, or has left it), and which it was, still
+    // known once it has left
+    property var home: null
+    property var leftRow: null
     // Where in the dragged one the pointer picked it up, at full size
     property point grabOffset
-    // How far they've been moved from where they started
+    // How far they're drawn from where they started
     property point moved
-    // The component the dragged one will be fanned behind if let go now, or null (Workspace.qml mergeTargetFor())
+    // The component the dragged one will be fanned behind if let go now, or null
     property ComponentFrame mergeTarget: null
     // The one the dragged one was fanned behind before this drag pulled it out, or null. Let go over others, it goes
     // back into that one's fan.
     property ComponentFrame pulledFrom: null
-    // The snap now: { member: which of dragGroup is snapped, edge: its side that is ("left", "right", "top",
-    // "bottom"), target: the component it's snapped to, x, y: where member goes (null for a way that's free) }, or null
-    property var snap: null
+    // Where it goes if let go now: { kind: "home" (in its own group), "in" (in another), "edge" (snapped to an end of one)
+    // or "fan", row: which of `rows`, index: before which of it, target: the one it's fanned behind }. Null: where it is.
+    property var spot: null
+    // The one of dragGroup that's snapped, by its left or right edge, or null
+    readonly property ComponentFrame snapped: spot === null || spot.kind !== "edge" ? null : dragGroup[spot.index > 0 ? 0 : dragGroup.length - 1]
 
     // Each press lifts its own components: those with the same liftRound (ComponentFrame.qml)
     property int round: 0
@@ -64,7 +77,7 @@ QtObject {
     // Pressed at this point in it: just it lifts, from there
     function pressed(frame, position) {
         ++round
-        snap = null
+        spot = null
         const angle = Math.hypot(frame.width / 2 - position.x, frame.height / 2 - position.y) < 1 ? 0
             : Math.atan2(frame.height / 2 - position.y, frame.width / 2 - position.x)
         frame.liftRound = round
@@ -125,7 +138,7 @@ QtObject {
     // Let go: everything the press lifted lies down again; the snapped one, from its snapped edge
     function released() {
         for (const f of lifted)
-            f.letGo(snap !== null && snap.member === f)
+            f.letGo(snapped === f)
         lifted = []
         titleLift = null
     }
@@ -153,131 +166,174 @@ QtObject {
         const components = workspace.components
         // A fanned one is pulled out of its fan, and dragged on its own
         pulledFrom = frame.fanned ? workspace.pullOut(frame) : null
-        components.startChange()
         workspace.boundsAtDragStart = components.bounds
-        dragGroup = frame.withGroup && pulledFrom === null ? workspace.groupOf(frame) : [frame]
+        const all = workspace.laidOut(), row = pulledFrom === null ? workspace.rowOf(frame) : [frame]
+        startRows = workspace.rowsOf(all)
+        dragGroup = frame.withGroup ? row : [frame]
         dragStarts = dragGroup.map(f => Qt.rect(f.area.x, f.area.y, f.area.width, f.area.height))
+        rows = workspace.rowsOf(all.filter(f => !row.includes(f)))
+        home = null
+        const rest = row.filter(f => !dragGroup.includes(f))
+        if (rest.length > 0) {
+            home = { frames: rest, areas: workspace.rowAreas(rest, rest[0].area.x, rest[0].area.y),
+                     x: row[0].area.x, right: row[row.length - 1].area.x + row[row.length - 1].area.width }
+            rows.push(home)
+        }
+        leftRow = home
         const p = frame.parent.mapFromItem(null, frame.dragPressPoint.x, frame.dragPressPoint.y)
         grabOffset = Qt.point(p.x - frame.area.x, p.y - frame.area.y)
         moved = Qt.point(0, 0)
-        snap = null
+        spot = null
         movingFrame = frame
     }
 
-    // The pointer moved: everything dragged goes where it puts it, or snapped next to another component
+    // The pointer moved: everything dragged goes where it puts it, or to its place in a group, or snapped to one
     function dragMoved(frame) {
         if (movingFrame !== frame)
             return
-        mergeTarget = workspace.mergeTargetFor(frame)
-        const i = dragGroup.indexOf(frame)
+        const start = dragStarts[dragGroup.indexOf(frame)]
         const p = frame.parent.mapFromItem(null, frame.dragPoint.x, frame.dragPoint.y)
-        let to = Qt.point(Math.round(p.x - grabOffset.x - dragStarts[i].x), Math.round(p.y - grabOffset.y - dragStarts[i].y))
+        // Where the pointer puts it: how far from where it started
+        const by = Qt.point(Math.round(p.x - grabOffset.x - start.x), Math.round(p.y - grabOffset.y - start.y))
+        const was = spot, wasSnapped = snapped
+        const next = workspace.manualGrouping ? findSpot(p, by) : null
+        const same = was === null ? next === null : next !== null && was.kind === next.kind && was.row === next.row
+            && was.target === next.target && (was.index === next.index || next.kind !== "edge")
 
-        const was = snap
-        snap = mergeTarget !== null || !workspace.manualGrouping ? null : findSnap(to)
-        if (snap !== null) {
-            const start = dragStarts[dragGroup.indexOf(snap.member)]
-            to = Qt.point(snap.x !== null ? snap.x - start.x : to.x, snap.y !== null ? snap.y - start.y : to.y)
-        }
-        const same = (a, b) => a === null ? b === null
-            : b !== null && a.member === b.member && a.edge === b.edge && a.target === b.target && a.x === b.x && a.y === b.y
-        if (!same(was, snap)) {
+        // Its place, and the others'
+        const areas = placesAt(next, by), others = rows.filter(row => row !== next?.row)
+        const placed = [{ frames: dragGroup, areas: areas.dragged }]
+        if (next === null || next.kind === "fan")
+            placed.push(...others.concat(next !== null ? [next.row] : []))
+        else
+            placed.push({ frames: next.row.frames, areas: areas.row }, ...workspace.clearOf(areas.dragged.concat(areas.row), others))
+        // Snapped, it's drawn there; else at the pointer
+        const to = next?.kind === "edge" ? Qt.point(areas.dragged[0].x - dragStarts[0].x, areas.dragged[0].y - dragStarts[0].y) : by
+        const shift = Qt.point(dragStarts[0].x + to.x - areas.dragged[0].x, dragStarts[0].y + to.y - areas.dragged[0].y)
+
+        spot = next
+        mergeTarget = next?.kind === "fan" ? next.target : null
+        if (!same && (was?.kind === "edge" || next?.kind === "edge")) {
             // Snapped, let go of the snap, or snapped elsewhere: glide there from where it's drawn now
             for (const f of dragGroup)
                 f.glideBy(moved.x - to.x, moved.y - to.y)
-            if (was !== null && (snap === null || snap.member !== was.member))
-                was.member.unsnap()
-            if (snap !== null && (was === null || was.edge !== snap.edge || was.member !== snap.member)) {
-                const e = snap.edge
-                snap.member.snapTo(Math.atan2(e === "top" ? 1 : e === "bottom" ? -1 : 0, e === "left" ? 1 : e === "right" ? -1 : 0))
-            }
+            if (wasSnapped !== null && snapped !== wasSnapped)
+                wasSnapped.unsnap()
+            if (snapped !== null)
+                snapped.snapTo(next.index > 0 ? 0 : Math.PI)
             // The snapped one keeps its place; the others keep their gaps from it
-            if (snap !== null && (was === null || snap.member !== was.member))
-                relink(snap.member)
-            else if (snap === null && was !== null)
-                relink(frame)
+            relink(snapped ?? frame)
         }
-        if (to.x !== moved.x || to.y !== moved.y) {
-            moved = to
-            workspace.components.moveComponents(dragGroup.map(f => f.index), to.x, to.y)
-        }
+        moved = to
+        for (const f of dragGroup)
+            f.dragShift = shift
+        workspace.putRows(placed)
     }
 
-    // Where what's dragged snaps to, moved this far from where it started: next to the nearest edge of another
-    // component within snapDistance and side by side with it, plus its corners lined up with that one's when they're
-    // close. Once snapped, it holds on until dragged snapRelease away. Null: nowhere.
-    function findSnap(to) {
+    // Where what's dragged goes at this spot, and the group it's in there: { dragged, row }, each a list of areas. With no
+    // spot, or to be fanned: where the pointer puts it.
+    function placesAt(at, by) {
+        if (at === null || at.kind === "fan")
+            return { dragged: dragStarts.map(a => Qt.rect(a.x + by.x, a.y + by.y, a.width, a.height)), row: [] }
+        const n = dragGroup.length, first = at.row.areas[0]
+        const order = at.row.frames.slice(0, at.index).concat(dragGroup, at.row.frames.slice(at.index))
+        // Its own group stays where it starts. Before the first one of another, that one stays where it is.
+        const x = at.kind === "home" ? home.x : at.index > 0 ? first.x : first.x - blockWidth() - workspace.components.componentGap
+        const areas = workspace.rowAreas(order, x, first.y)
+        return { dragged: areas.slice(at.index, at.index + n), row: areas.slice(0, at.index).concat(areas.slice(at.index + n)) }
+    }
+    // How wide what's dragged is
+    function blockWidth() {
+        const last = dragStarts[dragStarts.length - 1]
+        return last.x + last.width - dragStarts[0].x
+    }
+
+    // The spot (`spot`) for what's dragged, with the pointer at p on the workspace, moved this far from where it started
+    function findSpot(p, by) {
         const g = workspace.components.componentGap
         const near = snapDistance / workspace.zoom, release = snapRelease / workspace.zoom
-        const others = workspace.frames().filter(f => !dragGroup.includes(f))
-        let best = null
-        dragGroup.forEach((m, i) => {
-            const w = dragStarts[i].width, h = dragStarts[i].height
-            const fx = dragStarts[i].x + to.x, fy = dragStarts[i].y + to.y
-            for (const o of others) {
-                const b = o.area
-                const options = []
-                if (fy < b.y + b.height && fy + h > b.y) {
-                    options.push({ edge: "left", x: b.x + b.width + g, distance: Math.abs(fx - (b.x + b.width + g)) })
-                    options.push({ edge: "right", x: b.x - g - w, distance: Math.abs(fx + w - (b.x - g)) })
-                }
-                if (fx < b.x + b.width && fx + w > b.x) {
-                    options.push({ edge: "top", y: b.y + b.height + g, distance: Math.abs(fy - (b.y + b.height + g)) })
-                    options.push({ edge: "bottom", y: b.y - g - h, distance: Math.abs(fy + h - (b.y - g)) })
-                }
-                for (const option of options) {
-                    const held = snap !== null && snap.member === m && snap.edge === option.edge && snap.target === o
-                    if (option.distance <= (held ? release : near) && (best === null || option.distance < best.distance))
-                        best = Object.assign(option, { member: m, target: o, free: option.x !== undefined ? fy : fx, w: w, h: h })
-                }
+        const x = dragStarts[0].x + by.x, y = dragStarts[0].y + by.y, w = blockWidth()
+        const h = Math.max(...dragStarts.map(a => a.height))
+        const heightOf = (row) => Math.max(...row.areas.map(a => a.height))
+
+        // Still in its own group: at the place there that's nearest to where it is
+        if (home !== null) {
+            const top = home.areas[0].y, height = Math.max(h, heightOf(home))
+            if (p.x >= home.x - release && p.x <= home.right + release && p.y >= top - release && p.y <= top + height + release) {
+                let index = 0, at = home.x, best = Math.abs(x - at)
+                home.areas.forEach((a, i) => {
+                    at += a.width + g
+                    if (Math.abs(x - at) < best) {
+                        best = Math.abs(x - at)
+                        index = i + 1
+                    }
+                })
+                return { kind: "home", row: home, index: index, target: null }
             }
-        })
-        if (best === null)
-            return null
-        // The corners: the two ends of the snapped edge lined up with the other component's
-        const b = best.target.area
-        const across = best.x !== undefined
-        const ends = across ? [b.y, b.y + b.height - best.h] : [b.x, b.x + b.width - best.w]
-        const held = snap !== null && snap.member === best.member && snap.target === best.target && (across ? snap.y : snap.x) !== null
-        let corner = null
-        for (const end of ends)
-            if (Math.abs(best.free - end) <= (held ? release : near) && (corner === null || Math.abs(best.free - end) < Math.abs(best.free - corner)))
-                corner = end
-        return { member: best.member, edge: best.edge, target: best.target,
-                 x: across ? best.x : corner, y: across ? corner : best.y }
+            home = null
+        }
+
+        // On its own, over a component: beside it, or behind it
+        if (dragGroup.length === 1)
+            for (const row of rows)
+                for (const [i, a] of row.areas.entries()) {
+                    if (p.x < a.x - g / 2 || p.x > a.x + a.width + g / 2 || p.y < a.y || p.y > a.y + a.height)
+                        continue
+                    const across = (p.x - a.x) / a.width
+                    if (across >= 0.25 && across <= 0.75 && workspace.canFan(dragGroup[0], row.frames[i]))
+                        return { kind: "fan", row: row, index: i, target: row.frames[i] }
+                    return { kind: "in", row: row, index: across < 0.5 ? i : i + 1, target: null }
+                }
+
+        // Beside an end of a group. Its own one that it left only takes it back with its top about level, so it can be
+        // pulled up or down out of it.
+        let best = null
+        for (const row of rows) {
+            const first = row.areas[0], last = row.areas[row.areas.length - 1]
+            if (y >= first.y + heightOf(row) || y + h <= first.y || row === leftRow && Math.abs(y - first.y) > near)
+                continue
+            for (const [index, distance] of [[0, Math.abs(x + w + g - first.x)], [row.areas.length, Math.abs(x - g - last.x - last.width)]]) {
+                const held = spot !== null && spot.kind === "edge" && spot.row === row && spot.index === index
+                if (distance <= (held ? release : near) && (best === null || distance < best.distance))
+                    best = { kind: "edge", row: row, index: index, target: null, distance: distance }
+            }
+        }
+        return best
     }
 
-    // Let go: dropped on another component, it's fanned behind that one. Dropped over others, it goes back to where it
-    // was picked up: into its fan again, if it was pulled out of one.
+    // Let go: into its place in a group, or fanned behind the one it's dropped on. Dropped over others, it goes back to where
+    // it was picked up: into its fan again, if it was pulled out of one.
     function dropped(frame) {
         if (movingFrame !== frame)
             return
-        const group = dragGroup
-        if (mergeTarget !== null) {
-            const target = mergeTarget
-            mergeTarget = null
-            snap = null
-            workspace.fan(frame, target)
-        } else {
+        const group = dragGroup, target = mergeTarget
+        // Where it's drawn from its place, to glide in from there
+        let from = Qt.point(frame.dragShift.x, frame.dragShift.y)
+        if (spot === null) {
             const g = workspace.components.componentGap
-            const others = workspace.frames().filter(f => !group.includes(f))
-            const overlaps = group.some(m => others.some(o => workspace.gapX(m.area, o.area) < g && workspace.gapY(m.area, o.area) < g
-                                                              || workspace.grouping && !workspace.manualGrouping && workspace.touching(m.area, o.area)))
-            if (overlaps) {
-                if (snap !== null)
-                    snap.member.unsnap()
-                snap = null
-                if (pulledFrom !== null) {
-                    workspace.fan(frame, pulledFrom)
-                } else {
-                    for (const f of group)
-                        f.glideBy(moved.x, moved.y)
-                    workspace.components.moveComponents(group.map(f => f.index), 0, 0)
-                }
+            const inWay = group.some(m => rows.some(row => row.areas.some(a => workspace.gapX(m.area, a) < g && workspace.gapY(m.area, a) < g
+                                                    || workspace.grouping && !workspace.manualGrouping && workspace.touching(m.area, a))))
+            if (inWay && pulledFrom === null) {
+                from = Qt.point(moved.x, moved.y)
+                workspace.putRows(startRows)
+            } else if (inWay) {
+                workspace.fan(frame, pulledFrom)
             }
+        }
+        for (const f of group) {
+            f.dragShift = Qt.point(0, 0)
+            f.glideBy(from.x, from.y)
+        }
+        mergeTarget = null
+        spot = null
+        if (target !== null) {
+            workspace.fan(frame, target)
+            workspace.forgetColumn(frame)
         }
         dragGroup = []
         pulledFrom = null
+        home = null
+        leftRow = null
         movingFrame = null
         // The groups may have changed: their names follow them
         Qt.callLater(workspace.syncGroupNames)

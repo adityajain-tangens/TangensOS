@@ -412,6 +412,9 @@ Rectangle {
     // x and y). glideBy() starts it from where it's drawn now, this much farther.
     readonly property real glideX: glideFrom.x * (1 - LiftKeyframes.glideAt(glideProgress))
     readonly property real glideY: glideFrom.y * (1 - LiftKeyframes.glideAt(glideProgress))
+    // Dragged, how far from its place it's drawn: in a group, its place is the one kept for it there, and it's drawn at the
+    // pointer (SnapManager.qml)
+    property point dragShift
     property point glideFrom
     property real glideProgress: 1
     function glideBy(dx, dy) {

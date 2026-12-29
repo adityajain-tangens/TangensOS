@@ -59,7 +59,6 @@ bool WorkspaceModel::addComponent(const QString &item, const QString &file, int 
     const int at = m_components.size();
     beginInsertRows({}, at, at);
     m_components.append(component);
-    m_atStart.append(component);
     m_items.append(item);
     m_files.append(file);
     m_texts.append(text);
@@ -140,7 +139,6 @@ void WorkspaceModel::setStackedOn(int component, const QString &host, int x, int
     if (host.isEmpty()) {
         m_components[component].moveTo(x, y);
         m_stackedOn[component] = QString();
-        m_atStart[component] = m_components.at(component);
     } else {
         // After the others in the fan: its own fanned ones (in their order), then it
         int next = 0;
@@ -172,7 +170,6 @@ void WorkspaceModel::bringToFront(int component)
     const QString id = m_ids.at(component);
     // The old front one keeps its own size too, for when it comes back
     m_components[component].moveTopLeft(m_components.at(host).topLeft());
-    m_atStart[component] = m_components.at(component);
     for (int i = 0; i < m_ids.size(); ++i)
         if (m_stackedOn.at(i) == hostId)
             m_stackedOn[i] = id;
@@ -201,7 +198,6 @@ void WorkspaceModel::removeComponent(int component)
         if (m_stackedOn.at(i) == id) {
             m_stackedOn[i] = QString();
             m_components[i] = nearestFreeSpot(QRect(at, m_components.at(i).size()), laidOut());
-            m_atStart[i] = m_components.at(i);
             emit dataChanged(index(i), index(i), { AreaRole, StackedOnRole });
         }
 
@@ -214,7 +210,6 @@ void WorkspaceModel::removeComponent(int component)
             if (host == m_ids.at(copy))
                 host = id;
         m_components[component] = m_components.at(copy);
-        m_atStart[component] = m_components.at(copy);
         m_stackedOn[component] = m_stackedOn.at(copy);
         m_stackOrders[component] = m_stackOrders.at(copy);
         emit dataChanged(index(0), index(m_components.size() - 1), { AreaRole, StackedOnRole, StackOrderRole });
@@ -232,44 +227,46 @@ void WorkspaceModel::removeComponent(int component)
     m_names.removeAt(component);
     m_stackedOn.removeAt(component);
     m_stackOrders.removeAt(component);
-    m_atStart.removeAt(component);
     endRemoveRows();
     emit boundsChanged();
 }
 
-void WorkspaceModel::startChange()
+void WorkspaceModel::moveTo(const QList<int> &components, const QList<QPointF> &places)
 {
-    m_atStart = m_components;
-}
-
-// Moves these components by (dx, dy) from where they were when the move started, keeping their sizes
-// and where they are from each other
-void WorkspaceModel::moveComponents(const QList<int> &components, int dx, int dy)
-{
-    // Nothing is pushed out of their way: they snap to the others instead (SnapManager.qml), and go back if let go
-    // over them
-    for (int component : components)
-        m_components[component] = m_atStart.at(component).translated(dx, dy);
-    moveFanned();
-    if (!components.isEmpty())
-        emit dataChanged(index(0), index(m_components.size() - 1), { AreaRole });
+    bool changed = false;
+    for (qsizetype i = 0; i < components.size() && i < places.size(); ++i) {
+        const QRect area = m_components.at(components.at(i));
+        const QPoint to = places.at(i).toPoint();
+        if (area.topLeft() == to)
+            continue;
+        place(components.at(i), QRect(to, area.size()));
+        changed = true;
+    }
+    if (!changed)
+        return;
+    emit dataChanged(index(0), index(m_components.size() - 1), { AreaRole });
     emit boundsChanged();
 }
 
-void WorkspaceModel::moveFanned()
+void WorkspaceModel::place(int component, const QRect &area)
 {
-    for (int i = 0; i < m_components.size(); ++i) {
-        const int host = m_ids.indexOf(m_stackedOn.at(i));
-        if (host >= 0)
-            m_components[i] = m_atStart.at(i).translated(m_components.at(host).topLeft() - m_atStart.at(host).topLeft());
-    }
+    const QPoint by = area.topLeft() - m_components.at(component).topLeft();
+    m_components[component] = area;
+    for (int i = 0; i < m_components.size(); ++i)
+        if (m_stackedOn.at(i) == m_ids.at(component))
+            m_components[i].translate(by);
+}
+
+void WorkspaceModel::startResize(int component)
+{
+    m_resizeStart = m_components.at(component);
 }
 
 // Moves one corner of a component by (dx, dy) from where it was when the resize started.
 // The opposite corner stays put, and it never gets smaller than the minimum size.
 void WorkspaceModel::resizeComponent(int component, bool atLeft, bool atTop, int dx, int dy)
 {
-    const QRect start = m_atStart.at(component);
+    const QRect start = m_resizeStart;
     int left = start.x();
     int top = start.y();
     int right = start.x() + start.width();
@@ -284,47 +281,7 @@ void WorkspaceModel::resizeComponent(int component, bool atLeft, bool atTop, int
     else
         bottom = qMax(bottom + dy, top + minHeight);
 
-    place({ { component, QRect(left, top, right - left, bottom - top) } });
-}
-
-// Puts some components at new rectangles: one being resized. Any other component now too close to one of them is
-// pushed straight away from it, the shortest way out, to one gap from it; and pushes on any it now comes too close to,
-// the same way. Always works from where things were when the change started, so a pushed component goes back if the
-// resized one shrinks again.
-void WorkspaceModel::place(const QHash<int, QRect> &moved)
-{
-    QList<QRect> result = m_atStart;
-    QList<int> pushers;
-    for (auto it = moved.begin(); it != moved.end(); ++it) {
-        result[it.key()] = it.value();
-        pushers.append(it.key());
-    }
-
-    // Each one that moves pushes on the others in turn. A limit, so a crowded workspace can never push forever.
-    const qsizetype limit = result.size() * result.size() + pushers.size();
-    for (qsizetype p = 0; p < pushers.size() && p < limit; ++p) {
-        const QRect pusher = result.at(pushers.at(p));
-        for (int i = 0; i < result.size(); ++i) {
-            if (moved.contains(i) || i == pushers.at(p) || !m_stackedOn.at(i).isEmpty() || !tooClose(result.at(i), pusher))
-                continue;
-            const QRect r = result.at(i);
-            // How far it has to go right, left, down or up to be one gap away; it goes the shortest of them
-            const int right = pusher.x() + pusher.width() + gap - r.x();
-            const int left = pusher.x() - gap - (r.x() + r.width());
-            const int down = pusher.y() + pusher.height() + gap - r.y();
-            const int up = pusher.y() - gap - (r.y() + r.height());
-            const int across = right < -left ? right : left;
-            const int upDown = down < -up ? down : up;
-            if (std::abs(across) <= std::abs(upDown))
-                result[i].translate(across, 0);
-            else
-                result[i].translate(0, upDown);
-            pushers.append(i);
-        }
-    }
-
-    m_components = result;
-    moveFanned();
+    place(component, QRect(left, top, right - left, bottom - top));
     emit dataChanged(index(0), index(m_components.size() - 1), { AreaRole });
     emit boundsChanged();
 }
