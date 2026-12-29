@@ -3,11 +3,14 @@
 #include <QAbstractTextDocumentLayout>
 #include <QFontMetricsF>
 #include <QGlyphRun>
+#include <QRegularExpression>
 #include <QTextLayout>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextDocumentFragment>
 #include <QTextList>
+#include <QTextTable>
 
 using Marker = QTextBlockFormat::MarkerType;
 
@@ -190,6 +193,38 @@ void TextFormatter::flipCheckbox(QQuickTextDocument *document, int position)
     cursor.setBlockFormat(line);
 }
 
+// A markdown table as a real one: as wide as the note, with thin lines around its cells
+static QTextDocumentFragment tableFrom(QString markdown)
+{
+    // Qt stops at any HTML in a table: new lines in a cell, written <br>, become line separators, the rest stays as text
+    static const QRegularExpression lineBreak("<br\\s*/?>", QRegularExpression::CaseInsensitiveOption);
+    markdown.replace(lineBreak, QString(QChar(QChar::LineSeparator)));
+    QTextDocument document;
+    document.setMarkdown(markdown, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+    for (QTextFrame *frame : document.rootFrame()->childFrames()) {
+        if (QTextTable *table = qobject_cast<QTextTable *>(frame)) {
+            QTextTableFormat format = table->format();
+            format.setWidth(QTextLength(QTextLength::PercentageLength, 100));
+            format.setBorder(1);
+            format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+            format.setBorderBrush(QColor("#dddad3"));
+            format.setBorderCollapse(true);
+            format.setCellSpacing(0);
+            format.setCellPadding(6);
+            format.setTopMargin(8);
+            format.setBottomMargin(8);
+            table->setFormat(format);
+            // Qt lines up only the rows under the header: line each header up with its column
+            for (int column = 0; table->rows() > 1 && column < table->columns(); ++column) {
+                QTextBlockFormat line;
+                line.setAlignment(table->cellAt(1, column).firstCursorPosition().blockFormat().alignment());
+                table->cellAt(0, column).firstCursorPosition().mergeBlockFormat(line);
+            }
+        }
+    }
+    return QTextDocumentFragment(&document);
+}
+
 void TextFormatter::addAnswer(QQuickTextDocument *document, const QString &text)
 {
     QTextCursor cursor(document->textDocument());
@@ -197,6 +232,27 @@ void TextFormatter::addAnswer(QQuickTextDocument *document, const QString &text)
     cursor.beginEditBlock();
     // Plain, whatever the line before it is, like the question in bold
     cursor.insertBlock(QTextBlockFormat(), QTextCharFormat());
-    cursor.insertText(text);
+
+    // A table is a row with a | in it, a row of dashes, then every row with a | after those
+    static const QRegularExpression dashes("^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?\\s*$");
+    const QStringList lines = text.split('\n');
+    bool newLine = false;
+    for (int i = 0; i < lines.size(); ++i) {
+        if (lines[i].contains('|') && i + 1 < lines.size() && lines[i + 1].contains('|') && dashes.match(lines[i + 1]).hasMatch()) {
+            QStringList table;
+            while (i < lines.size() && lines[i].contains('|'))
+                table.append(lines[i++].trimmed());
+            --i;
+            cursor.insertFragment(tableFrom(table.join('\n')));
+            // On to the line Qt keeps after a table
+            cursor.movePosition(QTextCursor::End);
+            newLine = false;
+            continue;
+        }
+        if (newLine)
+            cursor.insertBlock(QTextBlockFormat(), QTextCharFormat());
+        cursor.insertText(lines[i], QTextCharFormat());
+        newLine = true;
+    }
     cursor.endEditBlock();
 }

@@ -12,6 +12,7 @@ static const char *modelName = "openai/gpt-oss-120b";
 // The one that can see images. It can't search the web.
 static const char *visionModel = "qwen/qwen3.8-27b";
 static const char *systemPrompt = "Answer briefly, in plain text with no markdown. Search the web when it needs current facts.";
+static const char *tablesPrompt = " The one exception: when asked for a table, write it as a markdown table, with a header row.";
 
 void AIClient::ask(const QString &question, const QVariantMap &context)
 {
@@ -54,7 +55,7 @@ void AIClient::ask(const QString &question, const QVariantMap &context)
         { "model", image.isEmpty() ? modelName : visionModel },
         { "reasoning_effort", "low" },
         { "messages", QJsonArray {
-            QJsonObject { { "role", "system" }, { "content", systemPrompt } },
+            QJsonObject { { "role", "system" }, { "content", QString(systemPrompt) + (m_tables ? tablesPrompt : "") } },
             QJsonObject { { "role", "user" }, { "content", content } }
         } }
     };

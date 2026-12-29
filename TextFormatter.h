@@ -36,6 +36,6 @@ public:
     // Ticks or unticks the checkbox on the line at this position, if it has one
     Q_INVOKABLE void flipCheckbox(QQuickTextDocument *document, int position);
 
-    // Adds the AI's answer to the end of a note, on a new line, as plain text
+    // Adds the AI's answer to the end of a note, on a new line: as plain text, except markdown tables, which become real ones
     Q_INVOKABLE void addAnswer(QQuickTextDocument *document, const QString &text);
 };

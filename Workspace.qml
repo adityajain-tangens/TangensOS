@@ -1326,6 +1326,7 @@ Flickable {
             AIClient {
                 id: client
                 required property string noteId
+                tables: true
                 function addAnswer(text) {
                     const note = workspace.allFrames().find(f => f.componentId === noteId)
                     if (note)

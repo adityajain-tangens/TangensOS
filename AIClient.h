@@ -6,6 +6,7 @@
 #include <QtQml/qqmlregistration.h>
 
 // Asks the AI (Groq) something and hands back its answer as plain text. It searches the web when it needs to.
+// With `tables` on, a table in the answer comes as a markdown one, for TextFormatter.addAnswer() to draw.
 // It can also be asked about something, like what's in a component: its `context`, as the items' askContext() give it
 // (TextFieldItem), with the selected text (`selected`), the text around it (`around`) and an image (`image`: a file on this
 // computer, or one on the web by its address), each only if there is one.
@@ -16,6 +17,7 @@ class AIClient : public QObject
     QML_ELEMENT
     // True while waiting for an answer
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(bool tables MEMBER m_tables)
 
 public:
     bool busy() const { return m_busy; }
@@ -29,4 +31,5 @@ signals:
 private:
     QNetworkAccessManager m_network;
     bool m_busy = false;
+    bool m_tables = false;
 };
