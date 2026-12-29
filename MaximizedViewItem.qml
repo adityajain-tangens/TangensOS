@@ -87,7 +87,7 @@ Item {
     // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
 
-    // True to maximize a component's whole group with it, or the ones fanned behind it. False: just it.
+    // True to maximize a component's whole group with it, and the ones fanned behind them. False: just it.
     readonly property bool maximizeFan: true
     // Several are shown in columns, side by side, scrolled sideways: one in each, or two, one above the other. Each is
     // { width: in columnWidths, frames: the one or two in it, from the top, heights: how much of the height each takes,
@@ -912,7 +912,7 @@ Item {
     function show(wanted, from, side) {
         if (shrinking || switching || carrying)
             return
-        // Its group comes with it, or the ones fanned behind it, each from where it's drawn
+        // Its group comes with it, and the ones fanned behind them, each from where it's drawn
         if (maximizeFan && frames.length === 0) {
             const all = toShow(workspace.shownWith(wanted))
             if (all.length > 1) {

@@ -140,7 +140,7 @@ ApplicationWindow {
                 add(action, text)
         }
         // One that's on the workspace already: opened like when it's clicked there, with the one it's fanned behind; or
-        // beside the ones shown, from a copy of it that joins their fan
+        // beside the ones shown, from a copy of it that joins their group
         function openFound(frame) {
             if (maximizedView.frames.length > 0)
                 maximizedView.show(workspace.copyInto(frame, maximizedView.askedFrame), undefined, 1)
