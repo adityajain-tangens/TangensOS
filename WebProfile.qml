@@ -19,6 +19,15 @@ WebEngineProfile {
     // A page sent a notification: macOS shows it
     onPresentNotification: (notification) => WebNotifications.show(notification)
 
+    // A page downloads a file: it's saved to the Downloads folder, Qt's default, numbered if there's one with its name.
+    // A link that opened a new page only to download leaves that one empty, so it closes.
+    onDownloadRequested: (download) => {
+        download.accept()
+        const view = download.view
+        if (view !== null && ["", "about:blank"].includes(view.url.toString()))
+            Qt.callLater(() => view.windowCloseRequested())
+    }
+
     // The sites allowed to use the camera and microphone, kept here because Qt doesn't remember those two. As JSON:
     //     { "https://meet.google.com/": ["camera", "microphone"] }
     // To make Tangens ask again for a site, take it out of this file while Tangens is closed.
