@@ -1023,14 +1023,15 @@ Flickable {
         { icon: "📝", title: "New note", item: "TextFieldItem", start: (typed) => escaped(typed) },
         // A spot to drop an image, video or PDF onto
         { icon: "🖼️", title: "Image or video", item: "DropZoneItem" },
-        // A picture of an open app's window, once one is chosen
+        // An app's window, once one is chosen
         { icon: "🧩", title: "App", item: "AppSnapshotItem" }
     ]
-    // The same for one of the windows open on this Mac (AppWindows openWindows()), with its app's icon (`picture`): the
-    // component starts with that window chosen, as it's saved (AppSnapshotItem text)
-    function windowAction(window) {
-        return { picture: window.icon, title: window.title, item: "AppSnapshotItem",
-                 start: () => JSON.stringify({ pid: window.pid, id: window.windowId, app: window.app }) }
+    // The same for one of the windows open on this Mac, or one of the other apps on it (AppWindows openWindows(), otherApps()),
+    // with its app's icon (`picture`) and name (`app`): the component starts with that window chosen, as it's saved, or
+    // with that app to open (AppSnapshotItem text)
+    function appAction(app) {
+        return { picture: app.icon, title: app.title, app: app.app, item: "AppSnapshotItem",
+                 start: () => JSON.stringify(app.path ? app : { pid: app.pid, id: app.windowId, app: app.app }) }
     }
 
     // Notes hold rich text, so what was typed is escaped to stay exactly as it is

@@ -159,7 +159,7 @@ ApplicationWindow {
         // Level with undo and redo (TopMostViewItem.qml)
         anchors.bottomMargin: 19
         actions: workspace.addActions
-        windowActions: () => appWindows.openWindows().map(workspace.windowAction)
+        appActions: () => appWindows.openWindows().concat(appWindows.otherApps()).map(workspace.appAction)
         findComponents: (typed) => workspace.findComponents(typed)
         // Says what the AI is asked about, when it's something it can be given
         hint: ["WebViewItem", "TextFieldItem", "ImageItem"].includes(maximizedView.askedFrame?.item)

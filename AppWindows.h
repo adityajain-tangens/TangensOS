@@ -1,11 +1,12 @@
 #pragma once
 
 #include <QObject>
+#include <QQuickImageProvider>
 #include <QRect>
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
-// The apps open on this Mac, and their windows (macOS only, see AppWindows.mm). LiveWindow shows what's in one.
+// The apps on this Mac, and the windows of the open ones (macOS only, see AppWindows.mm). LiveWindow shows what's in one.
 class AppWindows : public QObject
 {
     Q_OBJECT
@@ -19,6 +20,14 @@ public:
     // Apps with no window open are left out.
     // The icon is the app's, a PNG image as a data: URL an Image can show.
     Q_INVOKABLE QVariantList openWindows() const;
+
+    // The other apps on this Mac, the ones with no window open, by name, each as { path, app, title, icon }. The title is the
+    // app's name, and the icon a URL an Image can show (AppIcons). Background helpers are left out.
+    Q_INVOKABLE QVariantList otherApps() const;
+
+    // Opens the app at this path, behind Tangens if the app lets it, and waits for it to show a window: opened(), or
+    // openFailed() if it doesn't in half a minute. One that's running already makes a new window.
+    Q_INVOKABLE void openApp(const QString &path);
 
     // The icon of the app with this pid, as a data: URL like those. Empty if it isn't running.
     Q_INVOKABLE QString appIcon(int pid) const;
@@ -49,8 +58,23 @@ public:
     // The part of the main screen the menu bar and the Dock leave free, in screen points
     Q_INVOKABLE QRect freeArea() const;
 
+signals:
+    void opened(int pid, int windowId);
+    void openFailed(const QString &error);
+
 private:
+    // Looks for a window of this app now, and this many times more, twice a second
+    void waitForWindow(int pid, int tries);
+
     // The latest size asked for (keepSize()), and whether the app is being given one
     QSize m_size;
     bool m_sizing = false;
+};
+
+// Loads the icons of otherApps(), each only once it's shown: there can be a hundred
+class AppIcons : public QQuickImageProvider
+{
+public:
+    AppIcons() : QQuickImageProvider(QQuickImageProvider::Image) {}
+    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
 };
