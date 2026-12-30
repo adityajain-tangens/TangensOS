@@ -164,6 +164,19 @@ Item {
         const x = columnX(c) - scroller.contentX, span = columnSpan(c), left = (width - span) / 2
         return x >= Math.min(spaceLeft(c), left) - 1 && x + span <= width - Math.min(spaceRight(c), left) + 1
     }
+    // Where a new column goes: right after the one of the component it comes from (`origin`), if any, or of the one filling
+    // the window. Or else between two of those at least half in view, the nearest to the middle; after it when there's one.
+    function nextColumn(origin) {
+        if (!strip)
+            return 1
+        const from = placeIn(columns, origin ?? filledFrame)
+        if (from !== null)
+            return from.c + 1
+        const middle = (c) => columnX(c) + columnSpan(c) / 2 - scroller.contentX
+        const seen = columns.map((col, c) => c).filter(c => middle(c) > 0 && middle(c) < width)
+        const off = (c) => Math.abs(columnX(c) - stripGap / 2 - scroller.contentX - width / 2)
+        return seen.length > 1 ? seen.slice(1).reduce((best, c) => off(c) < off(best) ? c : best) : (seen[0] ?? 0) + 1
+    }
     // Which column of these a component is in (c), and its place there from the top (r); null when it's in none
     function placeIn(cols, frame) {
         const c = cols.findIndex(col => col.frames.includes(frame))
@@ -960,7 +973,8 @@ Item {
     // Shows this component here too, growing from `from` in this item's coordinates:
     // its thumbnail, or where it's drawn on the workspace when not given
     // Put beside one shown, `side` says where: 0 on its left, 1 on its right; not given, by their places on the workspace.
-    function show(wanted, from, side) {
+    // `origin` is the shown one it comes from, if any, like a web page's link: it goes right of that one (nextColumn()).
+    function show(wanted, from, side, origin) {
         if (shrinking || switching || carrying)
             return
         // The marked picture of the one that's picture in picture, in its column: it goes back there. (Clicked on the
@@ -986,21 +1000,25 @@ Item {
         const component = toShow([wanted])[0]
         if (!component || frames.includes(component))
             return
-        // Beside others: in a column of its own, last (or first, on the left of the one shown), the others sliding over to
-        // make room, scrolled to it
+        // Beside others: in a column of its own (nextColumn(); or first, on the left of the one shown), the
+        // others sliding over to make room, scrolled to it
         if (maximizeFan && frames.length > 0) {
             const at = from ?? workspace.areaIn(workspace.homeOf(component), view)
+            const next = side === 0 ? 0 : nextColumn(origin)
             slideAfter(() => {
                 roomSide = -1
                 filledFrame = null
                 lift(component, at)
-                const added = [{ width: newWidth(columns.length + 1), frames: [component], heights: [1] }]
+                const added = { width: newWidth(columns.length + 1), frames: [component], heights: [1] }
                 const cols = strip ? copyOf(columns) : [{ width: 1, frames: [frames[0]], heights: [1] }]
                 aspects = Array.from(aspects).concat([component.aspect])
                 frames = Array.from(frames).concat([component])
-                columns = settle(side === 0 ? added.concat(cols) : cols.concat(added))
+                cols.splice(next, 0, added)
+                columns = settle(cols)
                 scroller.contentX = stopFor(component)
             })
+            // Its group on the workspace gets this order too, so it's the same the next time
+            saveColumns()
             return
         }
         roomSide = -1

@@ -82,7 +82,7 @@ ApplicationWindow {
                 const added = workspace.addBeside(frame, { item: "WebViewItem" })
                 request.openIn(added.loadedItem.page)
                 if (frame.usable)
-                    maximizedView.show(added)
+                    maximizedView.show(added, undefined, 1, frame)
             }
         }
 
@@ -115,8 +115,8 @@ ApplicationWindow {
     }
 
     // The bar at the bottom to ask the AI or add something, behind the lens so the large one covers it (SearchBarItem.qml).
-    // What's added goes in the middle of the workspace's view. With a component maximized, it's shown maximized too, after
-    // the ones shown: beside one, or under two. The AI is then asked about the one last clicked (askedFrame).
+    // What's added goes in the middle of the workspace's view. With a component maximized, it's shown maximized too, in
+    // the middle of the ones in view, or right of the one the AI is asked about. The AI is then asked about the one last clicked (askedFrame).
     SearchBarItem {
         id: searchBar
         // Out of the way of a component filling the window
@@ -164,7 +164,7 @@ ApplicationWindow {
             if (added === null)
                 return
             if (beside !== null)
-                maximizedView.show(added, undefined, 1)
+                maximizedView.show(added, undefined, 1, context !== undefined ? beside : null)
             finish()
         }
     }
@@ -204,11 +204,15 @@ ApplicationWindow {
     }
 
     // Cmd+T while a web page is maximized, like a new tab: a new web page next to it on the workspace, shown maximized too.
-    // With several maximized, next to the first.
+    // Right of the one last clicked, or else of the first.
     Shortcut {
         sequence: StandardKey.AddTab
         enabled: maximizedView.frames.some(f => f.item === "WebViewItem")
-        onActivated: maximizedView.show(workspace.addBeside(maximizedView.frames.find(f => f.item === "WebViewItem"), { item: "WebViewItem" }))
+        onActivated: {
+            const asked = maximizedView.askedFrame
+            const page = asked.item === "WebViewItem" ? asked : maximizedView.frames.find(f => f.item === "WebViewItem")
+            maximizedView.show(workspace.addBeside(page, { item: "WebViewItem" }), undefined, 1, page)
+        }
     }
 
     // TEMPORARY, until there's a real way to delete components: Delete, or Cmd+Backspace on keyboards without it, deletes
