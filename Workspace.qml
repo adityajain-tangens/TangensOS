@@ -1458,82 +1458,21 @@ Flickable {
 
             Repeater {
                 model: workspace.maximizedFrames
-                Item {
-                    id: standIn
+                // Marked as one you're on: always glowing in its group's colour. Its corners are the ones it has on the
+                // workspace, like its neighbours', and as the lens's glow follows. Its icon and name are the same size however
+                // far the lens is zoomed.
+                StandInItem {
                     required property ComponentFrame modelData
+                    component: modelData
+                    picture: modelData.pip ? modelData.insideItem : modelData
+                    pip: modelData.pip
                     x: modelData.area.x
                     y: modelData.area.y
                     width: modelData.area.width
                     height: modelData.area.height
-                    // How many workspace pixels one window pixel takes in the lens
-                    readonly property real windowPixel: 1 / workspace.lensScale
-
-                    // Marked as one you're on, like the prototype's: always glowing in its group's colour, what's in it
-                    // blurred and greyed, its icon and name over it (shaders/mark.frag). Its corners are the ones it has on
-                    // the workspace, like its neighbours', and as the lens's glow follows.
-                    ComponentSnapshotItem {
-                        id: standInPicture
-                        anchors.fill: parent
-                        component: standIn.modelData
-                        visible: false
-                    }
-                    // Each property here reaches the shader as the value with the same name
-                    ShaderEffect {
-                        anchors.fill: parent
-                        // Room for the glow: it's gone about 45 window pixels out
-                        anchors.margins: -45 * standIn.windowPixel
-                        fragmentShader: "qrc:/shaders/mark.frag.qsb"
-                        property var source: standInPicture
-                        property size itemSize: Qt.size(width, height)
-                        property size boxSize: Qt.size(standIn.width, standIn.height)
-                        property real corner: standIn.modelData.workspaceRadius
-                        property real windowPixel: standIn.windowPixel
-                        property real pictureScale: standIn.modelData.width * Screen.devicePixelRatio / Math.max(1, standIn.width)
-                        property color card: standIn.modelData.color
-                        property color glowColor: standIn.modelData.glowColor
-                        property var label: standInLabel
-                        property size labelSize: Qt.size(standInLabel.width, standInLabel.height)
-                        property real labelShown: standInLabel.shown ? 1 : 0
-                    }
-                    // Its icon, and its name under it: laid out in window pixels, so they're the same size however far the
-                    // lens is zoomed. Only a picture of their shape, for the shader, which puts it in the middle and picks
-                    // its colour. Seen too small, the name is left out, then the icon.
-                    Item {
-                        id: standInLabel
-                        // The component's size in the lens, in window pixels
-                        readonly property real seenWidth: standIn.width / standIn.windowPixel
-                        readonly property real seenHeight: standIn.height / standIn.windowPixel
-                        readonly property bool shown: seenWidth >= 34 && seenHeight >= 30
-                        readonly property bool named: seenWidth >= 60 && seenHeight >= 66 && standInName.text !== ""
-                        // Room round them for the soft edge the shader puts round their shape
-                        readonly property real margin: 5
-                        width: (named ? Math.max(standInIcon.width, standInName.width) : standInIcon.width) + 2 * margin
-                        height: standInIcon.height + (named ? 8 + standInName.height : 0) + 2 * margin
-                        visible: false
-                        layer.enabled: true
-
-                        ComponentIcon {
-                            id: standInIcon
-                            item: standIn.modelData.item
-                            width: 30
-                            height: 30
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            y: standInLabel.margin
-                        }
-                        Text {
-                            id: standInName
-                            visible: standInLabel.named
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.top: standInIcon.bottom
-                            anchors.topMargin: 8
-                            // Cut short when there's no room
-                            width: Math.min(implicitWidth, 0.86 * standInLabel.seenWidth)
-                            text: workspace.componentTitle(standIn.modelData)
-                            elide: Text.ElideRight
-                            font.pixelSize: 16
-                            font.bold: true
-                        }
-                    }
+                    windowPixel: 1 / workspace.lensScale
+                    corner: modelData.workspaceRadius
+                    glowing: true
                 }
             }
         }
@@ -1612,8 +1551,8 @@ Flickable {
                     onOpenBeside: (request) => workspace.openBeside(frame, request)
                     onCloseWanted: workspace.closeWanted(frame)
                     onFileDraggedOut: (file, scenePosition) => workspace.takeOutOfGrid(frame, file, scenePosition)
-                    // Reshaped while maximized, MaximizedViewItem reshapes it instead
-                    onReshapeWanted: (aspect) => { if (!maximized) workspace.reshape(frame, aspect) }
+                    // Reshaped while maximized, MaximizedViewItem reshapes it instead, and PictureInPictureItem while it's there
+                    onReshapeWanted: (aspect) => { if (!usable) workspace.reshape(frame, aspect) }
                     // Resized while maximized, MaximizedViewItem resizes it instead
                     onResizeStarted: {
                         if (!maximized)

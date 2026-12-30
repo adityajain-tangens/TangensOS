@@ -36,6 +36,7 @@ ApplicationWindow {
     Item {
         id: behindLens
         anchors.fill: parent
+        enabled: !pip.pressed
         // Not yet while the lens only swells under the pointer: there's none to see then
         layer.enabled: lens.sphere.veil > 0.001
         layer.effect: ShaderEffect {
@@ -76,11 +77,11 @@ ApplicationWindow {
                 }
             }
             // A link Cmd+clicked on a web page, or a pop-up it opens: a new web page next to that one, showing Chromium's
-            // new window, maximized too if that one is, like Cmd+T. It has to be opened in it right away (WebViewItem).
+            // new window, maximized too if that one is (or picture in picture), like Cmd+T. It has to be opened in it right away (WebViewItem).
             onOpenBeside: (frame, request) => {
                 const added = workspace.addBeside(frame, { item: "WebViewItem" })
                 request.openIn(added.loadedItem.page)
-                if (frame.maximized)
+                if (frame.usable)
                     maximizedView.show(added)
             }
         }
@@ -98,6 +99,7 @@ ApplicationWindow {
             anchors.fill: parent
             workspace: workspace
             clearLayer: clearLayer
+            pip: pip
             // Gets no clicks, drags, pinches or wheel turns while the pointer is on the lens, or holds it: those are the lens's
             enabled: !lens.pointed && !lens.held
         }
@@ -176,6 +178,7 @@ ApplicationWindow {
     LensItem {
         id: lens
         anchors.fill: parent
+        enabled: !pip.pressed
         maximizedView: maximizedView
         workspace: workspace
     }
@@ -185,6 +188,19 @@ ApplicationWindow {
         anchors.fill: parent
         visible: maximizedView.filledFrame === null
         backdrop: window.glassBackdrop
+    }
+
+    // One component kept small in a corner, in front of all that (PictureInPictureItem.qml). It stays there whatever is
+    // maximized, or when nothing is.
+    PictureInPictureItem {
+        id: pip
+        anchors.fill: parent
+        backdrop: window.glassBackdrop
+        title: frame !== null ? workspace.componentTitle(frame) : ""
+        onBackClicked: maximizedView.fromPip()
+    }
+    WindowBehind {
+        inFront: pip.overApps
     }
 
     // Cmd+T while a web page is maximized, like a new tab: a new web page next to it on the workspace, shown maximized too.
@@ -202,6 +218,7 @@ ApplicationWindow {
         sequences: ["Delete", "Ctrl+Backspace"] // Ctrl is Cmd on a Mac
         autoRepeat: false
         enabled: maximizedView.frames.length > 0 && !maximizedView.switching && activeFocusItem?.readOnly !== false
+                 && !pip.holds(activeFocusItem)
         onActivated: {
             let item = activeFocusItem
             while (item && !maximizedView.frames.includes(item))

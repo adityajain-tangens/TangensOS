@@ -16,7 +16,8 @@ import QtQuick.Effects
 // column. How they're left is kept with the workspace. Those fanned behind them stay behind them, peeking out of their left
 // side. A click on one swaps the two (swapIn()), and it can be dragged out, to a column of its own (pullOut()). Dropped on the
 // middle of another, a component is fanned behind it (fanCarried()). Above each, at the right, a glass button makes that one fill the
-// window, or puts it back among the others (toggleFilled()), and a glass X button deletes it.
+// window, or puts it back among the others (toggleFilled()), one left of it puts it in a corner of the window (toPip()), and a
+// glass X button deletes it.
 // Clicking outside them shrinks them all back to their places and hands them back to the workspace, while the
 // workspace flies back out to where it was. Being the
 // same frames, they keep everything done to them, like a note's edits or the page a web view is on.
@@ -42,6 +43,8 @@ Item {
     // Where the placeholder for one carried out of the lens is drawn, in front of the veil over everything else (Main.qml).
     // It fills the window like this does, so a place here is the same place there.
     required property Item clearLayer
+    // Where the one that's picture in picture is (toPip())
+    required property PictureInPictureItem pip
 
     // What's behind everything here, for the glass of the tabs and buttons to bend: the workspace, or in columns what covers it
     readonly property Item glassBackdrop: plain.opacity === 1 ? plain : workspace
@@ -463,7 +466,7 @@ Item {
     // How much smaller than full size it's drawn there, for its tab and buttons to be too. In columns, it's laid out at
     // its full size there (heldLayout), so what's in it is shrunk as one.
     function scaleOf(frame) {
-        return strip && frame.layoutHeld && frame !== filledFrame ? Math.min(1, frame.width / frame.heldLayout.width) : 1
+        return strip && frame.heldLayout.width > 0 && frame !== filledFrame ? Math.min(1, frame.width / frame.heldLayout.width) : 1
     }
     // Lays each out for its column, or for the whole window, except one in the hand, which stays as it is
     function holdStripLayout() {
@@ -960,6 +963,13 @@ Item {
     function show(wanted, from, side) {
         if (shrinking || switching || carrying)
             return
+        // The marked picture of the one that's picture in picture, in its column: it goes back there. (Clicked on the
+        // workspace, that picture is shown here like any other, and the one in the corner stays. Not by a double click there.)
+        if (wanted === pip.frame && frames.includes(wanted)) {
+            if (arrived)
+                fromPip()
+            return
+        }
         // In the fan of one shown: in front of it
         if (frames.includes(wanted.parent)) {
             swapIn(wanted)
@@ -969,7 +979,7 @@ Item {
         if (maximizeFan && frames.length === 0) {
             const all = toShow(workspace.rowOf(wanted))
             if (all.length > 1) {
-                showGroup(wanted.original ?? wanted, all)
+                showGroup(wanted.original ?? wanted, all, from)
                 return
             }
         }
@@ -1180,11 +1190,13 @@ Item {
         workspace.fitRect(area, to.width / area.width,
                           Qt.point(to.x + to.width / 2, to.y + to.height / 2))
     }
-    // Shows all of these, in their columns, scrolled to where this one of them is seen
-    function showGroup(component, all) {
+    // Shows all of these, in their columns, scrolled to where this one of them is seen. That one grows from `at`, if given.
+    function showGroup(component, all, at) {
         roomSide = -1
         // Where each is drawn now
         const places = all.map(f => {
+            if (f === component && at)
+                return at
             const from = f.place, middle = from.mapToItem(view, from.width / 2, from.height / 2)
             const w = from.width * workspace.zoom, h = from.height * workspace.zoom
             return Qt.rect(middle.x - w / 2, middle.y - h / 2, w, h)
@@ -1299,6 +1311,91 @@ Item {
             workspace.takeBack(frame)
     }
 
+    // Puts what's inside a shown one picture in picture (PictureInPictureItem.qml), instead of what's there. Its frame stays in
+    // its column, with a marked picture in it. The only one shown would leave nothing else to see: it goes back to its place on
+    // the workspace, which flies back out. The one that's there already goes back in its frame.
+    function toPip(frame) {
+        if (shrinking || switching || carrying || handling || !arrived)
+            return
+        if (frame === pip.frame) {
+            fromPip()
+            return
+        }
+        const from = Qt.rect(frame.x, frame.y, frame.width, frame.height)
+        if (pip.frame !== null)
+            pip.release()
+        if (frames.length > 1) {
+            // Not over the others
+            if (filledFrame === frame)
+                toggleFilled(frame)
+            pip.take(frame, from)
+            return
+        }
+        keepShape(frame)
+        if (workspace.openFan === frame)
+            workspace.setOpenFan(null)
+        glide.stop()
+        // It no longer follows its slot, which goes. As bindings: a plain value doesn't always end the one it had.
+        for (const side of ["x", "y", "width", "height"])
+            frame[side] = Qt.binding(() => from[side])
+        pip.take(frame, from)
+        roomSide = -1
+        arrived = false
+        carriedFrame = null
+        frames = []
+        columns = []
+        aspects = []
+        filledFrame = null
+        frame.heldLayout = Qt.size(0, 0)
+        frame.windowHidden = false
+        workspace.takeBack(frame)
+        flyOut(pip.origin.area)
+    }
+
+    // Puts the one that's picture in picture back in its frame: in its column, scrolled to it, or on the workspace, wherever
+    // it is by now, and nothing else moves. While others cover that, it only shrinks away.
+    function fromPip() {
+        if (pip.frame === null || shrinking || switching || carrying || handling)
+            return
+        const small = pip.frame
+        if (frames.includes(small)) {
+            // Not under the one that fills the window
+            if (filledFrame !== null && filledFrame !== small)
+                toggleFilled(filledFrame)
+            if (strip)
+                scrollToStop(stopFor(small))
+            lastClicked = small
+        }
+        pip.leave(frames.length > 0 && !small.maximized ? null : () => {
+            if (small.maximized)
+                return Qt.rect(small.x, small.y, small.width, small.height)
+            // Again as it's scrolled or zoomed
+            workspace.contentX
+            workspace.contentY
+            workspace.zoom
+            // (The copy it was opened from can be deleted by now)
+            return workspace.areaIn(workspace.homeOf(pip.origin ?? small), view)
+        })
+    }
+    Connections {
+        target: view.pip
+        function onGone() {
+            // Deleted on its way
+            if (view.pip.frame !== null)
+                view.pip.release()
+        }
+    }
+
+    // Where a place on the workspace is drawn in its view from before
+    function drawnOut(r) {
+        return Qt.rect(r.x * viewZoom - viewScroll.x, r.y * viewZoom - viewScroll.y, r.width * viewZoom, r.height * viewZoom)
+    }
+    // The workspace flies back out to that view, from this place on it
+    function flyOut(area) {
+        const to = drawnOut(area)
+        workspace.fitRect(area, viewZoom, Qt.point(to.x + to.width / 2, to.y + to.height / 2))
+    }
+
     function hide() {
         if (frames.length === 0 || shrinking || switching)
             return
@@ -1315,12 +1412,8 @@ Item {
         for (const frame of resizedFrames)
             workspace.reshape(frame.place, frame.aspect)
         // The workspace flies back out to its view from before, and each one shrinks to where it's drawn there
-        const zoom = viewZoom, scroll = viewScroll
-        const drawn = (r) => Qt.rect(r.x * zoom - scroll.x, r.y * zoom - scroll.y, r.width * zoom, r.height * zoom)
-        const front = frames[0].place
-        const first = drawn(front.area)
-        workspace.fitRect(front.area, zoom, Qt.point(first.x + first.width / 2, first.y + first.height / 2))
-        glideTo(frames.map(f => drawn(f.place.area)))
+        flyOut(frames[0].place.area)
+        glideTo(frames.map(f => drawnOut(f.place.area)))
         // Laid out once, for there, and only stretched on the way
         if (strip)
             for (const frame of frames)
@@ -2348,7 +2441,8 @@ Item {
             // Where it was when the current resize started
             property rect resizeStart
 
-            // The button that makes it fill the window, or puts it back, and the X button, which deletes it: above its top right corner, in the middle
+            // The button that puts it picture in picture, the one that makes it fill the window, or puts it back, and the X button,
+            // which deletes it: above its top right corner, in the middle
             // of its tab's height. Shown once they've grown, and on it while it slides.
             Row {
                 id: buttons
@@ -2363,9 +2457,17 @@ Item {
                 visible: opacity > 0
 
                 GlassButton {
-                    id: fillButton
+                    id: pipButton
                     orbSize: MaximizedSize.buttonSize
                     backdrop: [...view.behindTab(watcher.modelData), watcher.modelData.tabItem, watcher.modelData]
+                    onClicked: view.toPip(watcher.modelData)
+
+                    PipIcon {}
+                }
+                GlassButton {
+                    id: fillButton
+                    orbSize: MaximizedSize.buttonSize
+                    backdrop: [...pipButton.backdrop, pipButton]
                     onClicked: view.toggleFilled(watcher.modelData)
 
                     MaximizeIcon { maximized: view.filledFrame === watcher.modelData }
@@ -2402,12 +2504,12 @@ Item {
             Connections {
                 target: watcher.modelData
                 function onReshapeWanted(aspect) {
-                    if (!view.shrinking && view.filledFrame !== watcher.modelData)
+                    if (!view.shrinking && view.filledFrame !== watcher.modelData && !watcher.modelData.pip)
                         view.reshape(watcher.modelData, aspect)
                 }
                 // Put exactly there, like after a resize by its corner
                 function onAreaWanted(area) {
-                    if (view.shrinking || view.strip || view.filledFrame === watcher.modelData)
+                    if (view.shrinking || view.strip || view.filledFrame === watcher.modelData || watcher.modelData.pip)
                         return
                     glide.stop()
                     const frame = watcher.modelData
