@@ -55,7 +55,16 @@ Item {
         const scale = sizedThere && !layoutHeld ? shrink : 1
         return Qt.size(Math.round(width * scale), Math.round(height * scale))
     }
-    onWindowSizeChanged: Qt.callLater(fit)
+    onWindowSizeChanged: {
+        Qt.callLater(fit)
+        catchUp.restart()
+    }
+    // The app is a moment behind while that changes: until it's had time to catch up, all of its window is shown, stretched
+    // to this item, rather than cut off or not reaching its edges
+    Timer {
+        id: catchUp
+        interval: 300
+    }
     onResizingChanged: if (resizing && maximized) sizedThere = true
     function fit() {
         if (pid === 0)
@@ -206,8 +215,8 @@ Item {
         visible: snapshot.chosen
         anchors.fill: parent
         full: snapshot.maximized
-        // Each thing in it where it is in the window, also while the app is a moment behind
-        part: snapshot.maximized && !snapshot.leaving || snapshot.resizing ? snapshot.windowSize : Qt.size(0, 0)
+        // Open, each thing in it is where it is in the window, for the mouse
+        part: snapshot.open && !catchUp.running ? snapshot.windowSize : Qt.size(0, 0)
         onStarted: {
             snapshot.restoring = false
             snapshot.text = JSON.stringify({ pid: snapshot.pid, id: snapshot.windowId, app: snapshot.appName })

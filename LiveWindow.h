@@ -18,7 +18,7 @@ class LiveWindow : public QQuickItem
     // False for less of both, which is enough while it's small.
     Q_PROPERTY(bool full READ full WRITE setFull NOTIFY fullChanged)
     // How much of the window, from its top left corner, this item shows, in screen points: this item's size on screen,
-    // while the window is right behind it, so each thing in it is seen where it is. Empty: all that fits, from its middle.
+    // while the window is right behind it, so each thing in it is seen where it is. Empty: all of it, stretched to this item.
     Q_PROPERTY(QSizeF part READ part WRITE setPart NOTIFY partChanged)
 
 public:
