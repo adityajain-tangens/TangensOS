@@ -1,29 +1,33 @@
 #pragma once
 
 #include <QObject>
+#include <QQuickImageProvider>
 #include <QRect>
 #include <QVariantList>
-#include <QWindow>
 #include <QtQml/qqmlregistration.h>
 
-// The apps open on this Mac, and their windows (macOS only, see AppWindows.mm). LiveWindow shows what's in one.
+// The apps on this Mac, and the windows of the open ones (macOS only, see AppWindows.mm). LiveWindow shows what's in one.
 class AppWindows : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
-    // The window it's showing in front of Tangens, 0 for none. Every AppWindows knows the others', so the windows of
-    // several components stay in front together (keepBehind()).
-    Q_PROPERTY(int shownWindow MEMBER m_shownWindow)
 
 public:
     explicit AppWindows(QObject *parent = nullptr);
-    ~AppWindows() override;
 
     // The windows of the apps open right now, other than this one, each as { pid, windowId, app, title, icon }.
     // The title is the app's name if the window has none, or without the Screen Recording permission.
     // Apps with no window open are left out.
     // The icon is the app's, a PNG image as a data: URL an Image can show.
     Q_INVOKABLE QVariantList openWindows() const;
+
+    // The other apps on this Mac, the ones with no window open, by name, each as { path, app, title, icon }. The title is the
+    // app's name, and the icon a URL an Image can show (AppIcons). Background helpers are left out.
+    Q_INVOKABLE QVariantList otherApps() const;
+
+    // Opens the app at this path, behind Tangens if the app lets it, and waits for it to show a window: opened(), or
+    // openFailed() if it doesn't in half a minute. One that's running already makes a new window.
+    Q_INVOKABLE void openApp(const QString &path);
 
     // The icon of the app with this pid, as a data: URL like those. Empty if it isn't running.
     Q_INVOKABLE QString appIcon(int pid) const;
@@ -38,7 +42,7 @@ public:
     Q_INVOKABLE QRect windowRect(int pid, int windowId) const;
 
     // Moves and resizes that window to `rect`, in screen points, without bringing it to the front. The app may end up
-    // another size (see windowBounds()). Never asks for the Accessibility permission: without it, this does nothing.
+    // another size (see windowRect()). Never asks for the Accessibility permission: without it, this does nothing.
     // Returns whether the window could be told to.
     Q_INVOKABLE bool fitWindow(int pid, int windowId, const QRect &rect);
 
@@ -51,33 +55,26 @@ public:
     // app stops. Empty without the Accessibility permission.
     Q_INVOKABLE QSize smallestSize(int pid, int windowId) const;
 
-    // Where the window with this id is, in screen points; empty if it's gone. Asks macOS rather than the app, so it
-    // needs no permission and never waits for an app that's busy.
-    Q_INVOKABLE QRect windowBounds(int windowId) const;
-
-    // Brings that window to the front without making its app the active one, so typing stays where it was
-    Q_INVOKABLE void raiseWindow(int pid, int windowId);
-
-    // Puts `window`, one of ours, behind that same window and the other ones shown (shownWindow) next to it, unless any
-    // other window is between them: then it does nothing and returns false, and bringForward() is needed.
-    // With `pastItsOwn`, its app's other windows can be between them, like a dialog that always stays in front of it.
-    Q_INVOKABLE bool keepBehind(QWindow *window, int pid, int windowId, bool pastItsOwn) const;
-
-    // Puts `window`, one of ours, in front of every other app's windows, even while another app is the active one, which
-    // stays active
-    Q_INVOKABLE void cover(QWindow *window) const;
-
-    // Brings that same window in front of `window`, one of ours, past the other apps' windows between them. macOS only
-    // does that for the active app, so its app is made active for a moment, then Tangens again. Only while Tangens is
-    // the active app, and one at a time: otherwise this does nothing.
-    Q_INVOKABLE void bringForward(QWindow *window, int pid, int windowId);
-
     // The part of the main screen the menu bar and the Dock leave free, in screen points
     Q_INVOKABLE QRect freeArea() const;
 
+signals:
+    void opened(int pid, int windowId);
+    void openFailed(const QString &error);
+
 private:
-    int m_shownWindow = 0;
+    // Looks for a window of this app now, and this many times more, twice a second
+    void waitForWindow(int pid, int tries);
+
     // The latest size asked for (keepSize()), and whether the app is being given one
     QSize m_size;
     bool m_sizing = false;
+};
+
+// Loads the icons of otherApps(), each only once it's shown: there can be a hundred
+class AppIcons : public QQuickImageProvider
+{
+public:
+    AppIcons() : QQuickImageProvider(QQuickImageProvider::Image) {}
+    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
 };

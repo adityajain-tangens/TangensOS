@@ -34,6 +34,8 @@ Flickable {
     signal askAbout(var context, point scenePosition)
     // Sent when a component wants a new web page next to it (ComponentFrame's openBeside). Main.qml adds it.
     signal openBeside(ComponentFrame frame, var request)
+    // Sent when the keys for undo or redo are pressed in a note. Main.qml does it.
+    signal undoWanted(bool redo)
     // Sent when a component wants to be closed (ComponentFrame's closeWanted). Main.qml closes it.
     signal closeWanted(ComponentFrame frame)
     // Moves the components as they're dragged, snaps them together, and lifts them as they're pressed
@@ -164,6 +166,7 @@ Flickable {
         swapWait.reset()
         swapStart = shown !== host ? drawnAt(shown) : null
         swappedBack = host
+        openSwapped = true
         // In its column when they're maximized too
         const swapped = (id) => id === host.componentId ? frame.componentId : id === frame.componentId ? host.componentId : id
         components.maximizedColumns = Array.from(components.maximizedColumns).map(col => Object.assign({}, col, { ids: Array.from(col.ids).map(swapped) }))
@@ -190,6 +193,22 @@ Flickable {
     property ComponentFrame swappedBack: null
     // Where it was drawn, when another one showed it
     property var swapStart: null
+    // Whether the one that came to the front is maximized then
+    property bool openSwapped: false
+    // An undo or a redo may have swapped two back (UndoHistory): then the one now at the back waits like that too
+    function swapRestored() {
+        const all = allFrames(), frontOf = (f) => all.find(other => other.componentId === f.stackedOn)
+        const back = all.find(f => f.fanned && frontOf(f)?.parent === f)
+        if (back === undefined)
+            return
+        const front = frontOf(back)
+        // Its own from now on, as in bringToFront()
+        front.glowColor = Qt.color(back.glowColor.toString())
+        swapWait.reset()
+        swapStart = null
+        openSwapped = false
+        swappedBack = back
+    }
     FrameAnimation {
         id: swapWait
         running: workspace.swappedBack !== null
@@ -201,7 +220,7 @@ Flickable {
             workspace.arrangeFans(new Map([[frame, workspace.swapStart ?? workspace.drawnAt(frame)]]))
             // On the workspace, the one that came to the front is maximized, like one that's clicked there (onClicked)
             const front = workspace.allFrames().find(f => f.componentId === frame.stackedOn)
-            if (front !== undefined && !fitGlide.running && workspace.maximizedFrames.length === 0)
+            if (workspace.openSwapped && front !== undefined && !fitGlide.running && workspace.maximizedFrames.length === 0)
                 workspace.componentClicked(front)
         }
     }
@@ -1004,14 +1023,15 @@ Flickable {
         { icon: "📝", title: "New note", item: "TextFieldItem", start: (typed) => escaped(typed) },
         // A spot to drop an image, video or PDF onto
         { icon: "🖼️", title: "Image or video", item: "DropZoneItem" },
-        // A picture of an open app's window, once one is chosen
+        // An app's window, once one is chosen
         { icon: "🧩", title: "App", item: "AppSnapshotItem" }
     ]
-    // The same for one of the windows open on this Mac (AppWindows openWindows()), with its app's icon (`picture`): the
-    // component starts with that window chosen, as it's saved (AppSnapshotItem text)
-    function windowAction(window) {
-        return { picture: window.icon, title: window.title, item: "AppSnapshotItem",
-                 start: () => JSON.stringify({ pid: window.pid, id: window.windowId, app: window.app }) }
+    // The same for one of the windows open on this Mac, or one of the other apps on it (AppWindows openWindows(), otherApps()),
+    // with its app's icon (`picture`) and name (`app`): the component starts with that window chosen, as it's saved, or
+    // with that app to open (AppSnapshotItem text)
+    function appAction(app) {
+        return { picture: app.icon, title: app.title, app: app.app, item: "AppSnapshotItem",
+                 start: () => JSON.stringify(app.path ? app : { pid: app.pid, id: app.windowId, app: app.app }) }
     }
 
     // Notes hold rich text, so what was typed is escaped to stay exactly as it is
@@ -1549,6 +1569,7 @@ Flickable {
                     Component.onCompleted: if (fanned) Qt.callLater(workspace.arrangeFans)
                     onAskAbout: (context, scenePosition) => workspace.askAbout(context, scenePosition)
                     onOpenBeside: (request) => workspace.openBeside(frame, request)
+                    onUndoWanted: (redo) => workspace.undoWanted(redo)
                     onCloseWanted: workspace.closeWanted(frame)
                     onFileDraggedOut: (file, scenePosition) => workspace.takeOutOfGrid(frame, file, scenePosition)
                     // Reshaped while maximized, MaximizedViewItem reshapes it instead, and PictureInPictureItem while it's there

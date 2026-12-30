@@ -31,6 +31,37 @@ ApplicationWindow {
         componentGap: LiftKeyframes.snapGap
     }
 
+    // What was done to them, to undo and redo it (UndoHistory.h)
+    UndoHistory {
+        id: history
+        model: componentList
+        shown: maximizedView.frames.map(f => f.place.componentId)
+        // Not while two are changing places in a fan, or the maximized ones are on their way in or out
+        readonly property bool ready: workspace.swappedBack === null && (maximizedView.frames.length === 0 || maximizedView.settled)
+        onRestored: (gone) => {
+            workspace.swapRestored()
+            if (maximizedView.frames.length > 0)
+                maximizedView.showRestored(gone)
+        }
+        onTextRestored: (id, text) => workspace.allFrames().find(f => f.componentId === id).loadedItem.putBack(text)
+        function go(redo) {
+            if (!ready)
+                return
+            if (redo)
+                history.redo()
+            else
+                history.undo()
+        }
+    }
+    Shortcut {
+        sequences: [StandardKey.Undo]
+        onActivated: history.go(false)
+    }
+    Shortcut {
+        sequences: [StandardKey.Redo]
+        onActivated: history.go(true)
+    }
+
     // Everything behind the lens. While the lens is large, it's all drawn as one picture, blurred a little and made paler
     // (shaders/veil.frag), more and more as the lens grows, so it steps back. The rest of the time it's drawn as usual.
     Item {
@@ -61,6 +92,7 @@ ApplicationWindow {
             onFannedClicked: (frame) => maximizedView.swapIn(frame)
             onFannedDragged: (frame) => maximizedView.pullOut(frame)
             fansHeld: maximizedView.carrying || maximizedView.handling || maximizedView.shrinking || maximizedView.switching
+            onUndoWanted: (redo) => history.go(redo)
             onAskAbout: (context, scenePosition) => askPopup.ask(context, scenePosition)
             // A web page that closed itself, like a sign-in page once it's done: its component is deleted. If it's the only
             // one maximized, they shrink back first, and it's deleted once it's back on the workspace. With others fanned
@@ -127,7 +159,7 @@ ApplicationWindow {
         // Level with undo and redo (TopMostViewItem.qml)
         anchors.bottomMargin: 19
         actions: workspace.addActions
-        windowActions: () => appWindows.openWindows().map(workspace.windowAction)
+        appActions: () => appWindows.openWindows().concat(appWindows.otherApps()).map(workspace.appAction)
         findComponents: (typed) => workspace.findComponents(typed)
         // Says what the AI is asked about, when it's something it can be given
         hint: ["WebViewItem", "TextFieldItem", "ImageItem"].includes(maximizedView.askedFrame?.item)
@@ -188,6 +220,10 @@ ApplicationWindow {
         anchors.fill: parent
         visible: maximizedView.filledFrame === null
         backdrop: window.glassBackdrop
+        canUndo: history.ready && history.canUndo
+        canRedo: history.ready && history.canRedo
+        onUndoClicked: history.undo()
+        onRedoClicked: history.redo()
     }
 
     // One component kept small in a corner, in front of all that (PictureInPictureItem.qml). It stays there whatever is

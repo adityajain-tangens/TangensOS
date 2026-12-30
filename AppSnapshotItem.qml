@@ -2,8 +2,9 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 
-// First, a grid of the windows open on this Mac to choose from, each with its app's icon. Once one is
-// chosen, a live picture of it fills the whole item instead (LiveWindow.mm).
+// First, the windows open on this Mac to choose from, and under them the other apps, each with its app's icon. Once a window
+// is chosen, a live picture of it fills the whole item instead (LiveWindow.mm). An app is opened first, and its window is
+// chosen once it shows up.
 // While maximized, the app's real window is put right behind it, the same size, once the component stops moving or
 // changing size, and the mouse goes through to it (WindowBehind.mm), so the app can be used as if it were the component.
 // The window is always the size of this item (windowSize), so the app is laid out again as the component is resized.
@@ -14,6 +15,35 @@ Item {
 
     // True once a window has been chosen
     property bool chosen: false
+    // The app that's being opened, one of apps.otherApps(), or null
+    property var opening: null
+    // Why the last one didn't open
+    property string problem
+    // The windows and apps to choose from, while there's nothing chosen
+    readonly property bool choosing: !chosen && opening === null
+    property var windows: []
+    property var otherApps: []
+    onChoosingChanged: listApps()
+    Component.onCompleted: Qt.callLater(listApps)
+    function listApps() {
+        if (!choosing)
+            return
+        windows = apps.openWindows()
+        otherApps = apps.otherApps()
+    }
+    function choose(pid, windowId, name) {
+        chosen = true
+        snapshot.pid = pid
+        snapshot.windowId = windowId
+        appName = name
+        live.show(pid, windowId)
+    }
+    function openApp(app) {
+        problem = ""
+        appName = app.app
+        opening = app
+        apps.openApp(app.path)
+    }
     // The app it belongs to
     property int pid: 0
     // Its id
@@ -23,7 +53,7 @@ Item {
     // Its title on the workspace (Workspace.qml componentTitle()): the app's name, as soon as one is chosen
     readonly property string title: appName
     // The app's icon, for the component's label (ComponentFrame). Empty until one is chosen.
-    readonly property url ownIcon: pid === 0 ? "" : apps.appIcon(pid)
+    readonly property url ownIcon: pid !== 0 ? apps.appIcon(pid) : opening?.icon ?? ""
     // True until the first picture of a window it was showing before Tangens started again
     property bool restoring: false
     // True while the component is maximized. ComponentFrame fills it in.
@@ -55,7 +85,16 @@ Item {
         const scale = sizedThere && !layoutHeld ? shrink : 1
         return Qt.size(Math.round(width * scale), Math.round(height * scale))
     }
-    onWindowSizeChanged: Qt.callLater(fit)
+    onWindowSizeChanged: {
+        Qt.callLater(fit)
+        catchUp.restart()
+    }
+    // The app is a moment behind while that changes: until it's had time to catch up, all of its window is shown, stretched
+    // to this item, rather than cut off or not reaching its edges
+    Timer {
+        id: catchUp
+        interval: 300
+    }
     onResizingChanged: if (resizing && maximized) sizedThere = true
     function fit() {
         if (pid === 0)
@@ -68,6 +107,9 @@ Item {
     onLeavingChanged: if (leaving) sizedThere = false
     // Shrunk back, the window goes to Tangens' top left corner, out of sight behind it
     onMaximizedChanged: {
+        // Others may have been opened or closed since
+        if (maximized)
+            listApps()
         if (maximized || pid === 0)
             return
         Qt.callLater(() => {
@@ -103,19 +145,22 @@ Item {
     }
 
     // The chosen window, saved with the workspace, like {"pid":812,"id":4521,"app":"Safari"}. "" before
-    // one is chosen. ComponentFrame fills it in with the saved one when it's loaded.
+    // one is chosen. ComponentFrame fills it in with the saved one when it's loaded; or, added from the bar at the bottom,
+    // with an app to open, one of apps.otherApps() (Workspace.qml appAction()).
     property string text
     onTextChanged: {
         if (chosen || text === "")
             return
-        // Loaded: show the saved window
         const saved = JSON.parse(text)
+        if (saved.path !== undefined) {
+            // Not saved, so it isn't opened again the next time Tangens starts
+            Qt.callLater(() => text = "")
+            openApp(saved)
+            return
+        }
+        // Loaded: show the saved window
         restoring = true
-        chosen = true
-        pid = saved.pid
-        windowId = saved.id
-        appName = saved.app ?? ""
-        live.show(pid, windowId)
+        choose(saved.pid, saved.id, saved.app ?? "")
     }
 
     // Sent with the window's shape (width divided by height), for the component to take
@@ -126,77 +171,121 @@ Item {
 
     AppWindows {
         id: apps
-    }
-
-    // Choosing a window
-    Column {
-        id: titles
-        visible: !snapshot.chosen
-        x: 16
-        y: 16
-        spacing: 2
-
-        Text {
-            text: "Choose a window"
-            color: "#333"
-            font.pixelSize: 18
-            font.bold: true
+        onOpened: (pid, windowId) => {
+            snapshot.choose(pid, windowId, snapshot.appName)
+            snapshot.opening = null
         }
-        Text {
-            text: "Windows currently open"
-            color: "#888"
-            font.pixelSize: 12
+        onOpenFailed: (error) => {
+            snapshot.problem = snapshot.appName + ": " + error
+            snapshot.appName = ""
+            snapshot.opening = null
         }
     }
 
+    // Choosing one
+    component Heading: Text {
+        color: "#333"
+        font.pixelSize: 18
+        font.bold: true
+        bottomPadding: 8
+    }
+    component Choice: Item {
+        id: choice
+        required property var modelData
+        signal tapped()
+        width: 88
+        height: 88
+
+        Column {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 2
+            spacing: 4
+
+            Image {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 48
+                height: 48
+                source: choice.modelData.icon
+                mipmap: true
+            }
+            Text {
+                width: 80
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                text: choice.modelData.title
+                color: "#333"
+                font.pixelSize: 12
+            }
+        }
+
+        TapHandler {
+            onTapped: choice.tapped()
+        }
+    }
+
+    // The other apps, with the open windows above them, scrolling along
     GridView {
-        visible: !snapshot.chosen
+        id: grid
+        visible: snapshot.choosing
         anchors.fill: parent
         anchors.margins: 16
-        anchors.topMargin: titles.y + titles.height + 12
         clip: true
         cellWidth: 88
         cellHeight: 88
-        model: apps.openWindows()
+        model: snapshot.otherApps
+        delegate: Choice {
+            onTapped: snapshot.openApp(modelData)
+        }
+        header: Column {
+            width: grid.width
 
-        delegate: Item {
-            id: app
-            required property var modelData
-            width: 88
-            height: 88
+            Text {
+                visible: text !== ""
+                width: parent.width
+                text: snapshot.problem
+                wrapMode: Text.Wrap
+                color: "#cc3f4e"
+                font.pixelSize: 12
+                bottomPadding: 12
+            }
+            Heading {
+                visible: snapshot.windows.length > 0
+                text: "Open now"
+            }
+            Flow {
+                width: parent.width
+                bottomPadding: 12
 
-            Column {
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: 2
-                spacing: 4
-
-                Image {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: 48
-                    height: 48
-                    source: app.modelData.icon
-                }
-                Text {
-                    width: 80
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
-                    text: app.modelData.title
-                    color: "#333"
-                    font.pixelSize: 12
+                Repeater {
+                    model: snapshot.windows
+                    Choice {
+                        onTapped: snapshot.choose(modelData.pid, modelData.windowId, modelData.app)
+                    }
                 }
             }
+            Heading { text: "All apps" }
+        }
+    }
 
-            TapHandler {
-                onTapped: {
-                    snapshot.chosen = true
-                    snapshot.pid = app.modelData.pid
-                    snapshot.windowId = app.modelData.windowId
-                    snapshot.appName = app.modelData.app
-                    live.show(snapshot.pid, snapshot.windowId)
-                }
-            }
+    // The app being opened, until its window shows up
+    Column {
+        visible: snapshot.opening !== null
+        anchors.centerIn: parent
+        spacing: 8
+
+        Image {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 64
+            height: 64
+            source: snapshot.opening?.icon ?? ""
+            mipmap: true
+        }
+        Text {
+            text: "Opening " + snapshot.appName + "…"
+            color: "#888"
+            font.pixelSize: 13
         }
     }
 
@@ -206,8 +295,8 @@ Item {
         visible: snapshot.chosen
         anchors.fill: parent
         full: snapshot.maximized
-        // Each thing in it where it is in the window, also while the app is a moment behind
-        part: snapshot.maximized && !snapshot.leaving || snapshot.resizing ? snapshot.windowSize : Qt.size(0, 0)
+        // Open, each thing in it is where it is in the window, for the mouse
+        part: snapshot.open && !catchUp.running ? snapshot.windowSize : Qt.size(0, 0)
         onStarted: {
             snapshot.restoring = false
             snapshot.text = JSON.stringify({ pid: snapshot.pid, id: snapshot.windowId, app: snapshot.appName })
@@ -255,6 +344,9 @@ Item {
             if (now.x !== last.x || now.y !== last.y || now.width !== last.width || now.height !== last.height) {
                 last = now
                 placed = false
+            } else if (behind.pressed()) {
+                // Held still in the middle of a drag: the app would become the active one, and that ends the drag
+                return
             } else if (!placed) {
                 // Only tried once per spot: without the permission, macOS would keep asking
                 placed = true
@@ -264,7 +356,7 @@ Item {
                 apps.placeWindow(snapshot.pid, snapshot.windowId, now)
                 ended = apps.windowRect(snapshot.pid, snapshot.windowId)
                 takeSize()
-            } else if (!behind.pressed()) {
+            } else {
                 const window = apps.windowRect(snapshot.pid, snapshot.windowId)
                 if (window.width <= 0)
                     return

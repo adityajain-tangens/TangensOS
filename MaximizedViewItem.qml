@@ -40,6 +40,8 @@ Item {
     // True from when the first one has finished growing until they start shrinking back. Showing more of them
     // meanwhile doesn't change it. The lens (LensItem.qml) is there while it's true.
     property bool arrived: false
+    // True while they stay as they are, except for sliding to other places among them
+    readonly property bool settled: arrived && !shrinking && !switching && !carrying && !handling && goingBack === null
     // Where the placeholder for one carried out of the lens is drawn, in front of the veil over everything else (Main.qml).
     // It fills the window like this does, so a place here is the same place there.
     required property Item clearLayer
@@ -1075,6 +1077,9 @@ Item {
         if (!resizedFrames.includes(frame))
             return
         workspace.reshape(frame.place, frame.aspect)
+        const changed = Array.from(aspects)
+        changed[frames.indexOf(frame)] = frame.aspect
+        aspects = changed
         resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
     }
     // One in the fan of a shown one is being dragged out: it gets a column of its own, right after that one's, and is carried
@@ -1248,9 +1253,39 @@ Item {
         const changed = Array.from(aspects)
         changed[frames.indexOf(frame)] = aspect
         aspects = changed
-        if (!resizedFrames.includes(frame))
-            resizedFrames.push(frame)
+        workspace.reshape(frame.place, aspect)
         glideTo(frameSlots())
+    }
+
+    // An undo or a redo has changed the workspace (UndoHistory restored()): shows the group of the ones shown as it is now, in
+    // the columns it has now. The ones no longer in it go back to the workspace, and new ones come from where they're drawn.
+    // There's always one that stays (UndoHistory canGo()).
+    // `gone`: the ids of those about to be deleted.
+    function showRestored(gone) {
+        const stays = frames.find(f => !gone.includes(f.place.componentId))
+        const all = toShow(workspace.membersWith(stays).filter(f => !gone.includes(f.componentId)))
+        const leaving = frames.filter(f => !all.includes(f)), coming = all.filter(f => !frames.includes(f))
+        const starts = coming.map(f => frames.includes(f.parent) ? drawnRect(f) : workspace.areaIn(workspace.homeOf(f), view))
+        endPull()
+        pager.stop()
+        slideAfter(() => {
+            roomSide = -1
+            filledFrame = null
+            carriedFrame = null
+            coming.forEach((f, i) => lift(f, starts[i]))
+            aspects = all.map(f => f.place.area.width / Math.max(1, f.place.area.height))
+            frames = all
+            columns = all.length > 1 ? columnsFor(all) : []
+            scroller.contentX = !strip ? 0 : coming.length > 0 ? stopFor(coming[0]) : nearestStop(scroller.contentX)
+        })
+        for (const frame of leaving) {
+            frame.leaving = true
+            frame.heldLayout = Qt.size(0, 0)
+            frame.windowHidden = false
+            workspace.takeBack(frame)
+        }
+        if (!strip)
+            flyToFirst(slideDuration, slideCurve)
     }
 
     // Stops showing one of several shown, which then goes back to the workspace (minimize()) or is deleted (Main.qml); the
@@ -1283,6 +1318,7 @@ Item {
             if (wasStrip)
                 scroller.contentX = !strip ? 0 : paged ? nearestStop(scroller.contentX) : Math.max(0, Math.min(scroller.contentX, stripWidth - width))
         })
+        saveColumns()
         return true
     }
 
@@ -2537,6 +2573,11 @@ Item {
                     frame.y = area.y
                     frame.width = area.width
                     frame.height = area.height
+                    view.keepShape(frame)
+                }
+                function onResizingChanged() {
+                    if (!watcher.modelData.resizing)
+                        view.keepShape(watcher.modelData)
                 }
                 function onResizeStarted() {
                     glide.stop()

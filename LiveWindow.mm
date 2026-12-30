@@ -349,10 +349,8 @@ QSGNode *LiveWindow::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 
     const QRectF inside = d->picture->inside;
     if (d->part.isEmpty()) {
-        // Fills the item, keeping its shape: what doesn't fit is cut off, the same on both sides
-        const QSizeF fitting = size().scaled(inside.size(), Qt::KeepAspectRatio);
         node->setRect(boundingRect());
-        node->setSourceRect(QRectF(inside.center() - QPointF(fitting.width() / 2, fitting.height() / 2), fitting));
+        node->setSourceRect(inside);
     } else {
         // At the window's own size. A smaller window doesn't reach the item's right or bottom edge.
         const QSizeF shown = d->part.boundedTo(d->picture->windowSize);
@@ -360,5 +358,8 @@ QSGNode *LiveWindow::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         node->setRect(0, 0, width() * shown.width() / d->part.width(), height() * shown.height() / d->part.height());
         node->setSourceRect(QRectF(inside.topLeft(), shown * pixels));
     }
+    // Qt doesn't notice when only the picture's own size has changed, and would go on showing the share of it that was right
+    // for the one before
+    node->markDirty(QSGNode::DirtyGeometry);
     return node;
 }

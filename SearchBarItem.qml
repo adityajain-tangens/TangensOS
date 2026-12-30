@@ -15,8 +15,8 @@ Item {
     property Item backdrop: null
     // The things to do (Workspace.qml addActions)
     required property var actions
-    // Gives the same for each window open on this Mac now (Workspace.qml windowAction())
-    required property var windowActions
+    // Gives the same for each window open on this Mac now, then each other app (Workspace.qml appAction())
+    required property var appActions
     // Gives the same for each component that matches what's typed (Workspace.qml findComponents())
     required property var findComponents
     // Shown while it's empty
@@ -25,10 +25,12 @@ Item {
     readonly property bool typing: field.activeFocus
     onTypingChanged: if (!typing) way = ""
     // What the row above the field has: the components found, then what can be made from what's typed (""); everything that
-    // can be made ("make", the plus button); or the open windows ("apps", the apps button)
+    // can be made ("make", the plus button); or the open windows and the other apps ("apps", the apps button), of those only the
+    // ones that match what's typed
     property string way: ""
     readonly property var found: way === "" ? findComponents(field.text) : []
-    readonly property var row: way === "apps" ? windowActions()
+    readonly property var apps: way === "apps" ? appActions() : []
+    readonly property var row: way === "apps" ? apps.filter(action => (action.title + " " + action.app).toLowerCase().includes(field.text.trim().toLowerCase()))
                                               : found.concat(actions.filter(action => action.item !== "AppSnapshotItem" && (way === "make" || "start" in action)))
     // One of the two buttons clicked: shows its row, or closes if it's shown already
     function toggle(which) {
@@ -47,11 +49,14 @@ Item {
         field.text = ""
         field.focus = false
     }
-    // Enter, or the send button: asks the AI. With nothing typed, it's only typed in.
+    // Enter, or the send button: asks the AI, or while choosing an app, picks the first one. With nothing typed, it's only
+    // typed in.
     function send() {
         if (field.text.trim() === "")
             field.forceActiveFocus()
-        else
+        else if (way === "apps" && row.length > 0)
+            picked(row[0], field.text)
+        else if (way !== "apps")
             picked(actions.find(action => action.asks), field.text)
     }
 
@@ -108,7 +113,7 @@ Item {
                 id: button
                 required property var modelData
                 required property int index
-                readonly property bool chosen: (modelData.asks ?? false) && field.text.trim() !== ""
+                readonly property bool chosen: (bar.way === "apps" ? index === 0 : modelData.asks ?? false) && field.text.trim() !== ""
 
                 width: 94
                 height: list.height
@@ -167,7 +172,7 @@ Item {
             Text {
                 anchors.centerIn: parent
                 visible: list.count === 0
-                text: "No open windows"
+                text: "No apps found"
                 color: "#6e6e73"
                 font.pixelSize: 12
             }
@@ -195,8 +200,8 @@ Item {
             placeholderText: bar.hint
             placeholderTextColor: "#6e6e73"
             font.pixelSize: 14
-            // Typed in, the row is again what can be made from that
-            onTextEdited: bar.way = ""
+            // Typed in, the row is again what can be made from that, or the apps that match
+            onTextEdited: if (bar.way !== "apps") bar.way = ""
             onAccepted: bar.send()
             Keys.onEscapePressed: focus = false
         }

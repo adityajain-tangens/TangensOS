@@ -35,6 +35,21 @@ Item {
 
     // A link was clicked: its page opens next to this (Main.qml), which hands over the web view to open it in
     signal openBeside(var request)
+    // The keys for undo or redo were pressed: they work on the whole app's steps, not just this text (UndoHistory.h)
+    signal undoWanted(bool redo)
+    // Puts back the text it had, by an undo or a redo, with the text cursor where it changed
+    function putBack(text) {
+        const was = area.getText(0, area.length), cursor = area.cursorPosition, scrolled = scroller.contentY
+        area.text = text
+        const now = area.getText(0, area.length), shortest = Math.min(was.length, now.length)
+        let same = 0
+        while (same < shortest && was[was.length - 1 - same] === now[now.length - 1 - same])
+            ++same
+        area.cursorPosition = was === now ? cursor : now.length - same
+        // As it was scrolled, or only as far from there as it takes to see the cursor
+        const line = area.cursorRectangle
+        scroller.contentY = Math.max(line.y + line.height + endPadding - scroller.height, Math.min(scrolled, line.y - endPadding))
+    }
 
     // An image is dragged over it, at this point: the text cursor shows where it would go. dragLeft() when it's gone.
     function dragOver(point) {
@@ -73,6 +88,11 @@ Item {
             persistentSelection: true
             wrapMode: TextEdit.Wrap
             placeholderText: "Type here…"
+            Keys.onPressed: (event) => {
+                event.accepted = event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo)
+                if (event.accepted)
+                    textField.undoWanted(event.matches(StandardKey.Redo))
+            }
             onLinkActivated: (link) => textField.openBeside({ openIn: (page) => page.url = link })
             // Space between the text and the component's edges, less when maximized. Inside the scrolling, so the text
             // scrolls through it.

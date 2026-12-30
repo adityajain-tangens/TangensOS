@@ -217,6 +217,12 @@ void WorkspaceModel::removeComponent(int component)
         break;
     }
 
+    takeOut(component);
+    emit boundsChanged();
+}
+
+void WorkspaceModel::takeOut(int component)
+{
     beginRemoveRows({}, component, component);
     m_components.removeAt(component);
     m_items.removeAt(component);
@@ -228,7 +234,6 @@ void WorkspaceModel::removeComponent(int component)
     m_stackedOn.removeAt(component);
     m_stackOrders.removeAt(component);
     endRemoveRows();
-    emit boundsChanged();
 }
 
 void WorkspaceModel::moveTo(const QList<int> &components, const QList<QPointF> &places)

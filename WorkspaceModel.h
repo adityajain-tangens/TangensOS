@@ -93,9 +93,13 @@ signals:
 private:
     // Reads and writes the lists below when saving and loading
     friend class SaveManager;
+    // The same, to put the workspace back as it was
+    friend class UndoHistory;
 
     // Puts a component at this rectangle, the ones fanned behind it moving as far as its corner does, so they stay near it
     void place(int component, const QRect &area);
+    // Takes this one out of all the lists below
+    void takeOut(int component);
     bool tooClose(const QRect &a, const QRect &b) const;
     QRect nearestFreeSpot(const QRect &component, const QList<QRect> &taken) const;
 

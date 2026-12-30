@@ -205,6 +205,8 @@ Rectangle {
     signal askAbout(var context, point scenePosition)
     // Sent when the item inside wants a new web page next to it, like a WebViewItem's link Cmd+clicked
     signal openBeside(var request)
+    // Sent when the keys for undo or redo are pressed in a note
+    signal undoWanted(bool redo)
     // Sent when the item inside wants to be closed, like a WebViewItem's page closing itself
     signal closeWanted()
 
@@ -983,6 +985,7 @@ Rectangle {
                     if ("layoutHeld" in item) item.layoutHeld = Qt.binding(() => frame.layoutHeld)
                     if ("contentShown" in item) item.contentShown.connect(tabColorLater.restart)
                     if ("openBeside" in item) item.openBeside.connect(frame.openBeside)
+                    if ("undoWanted" in item) item.undoWanted.connect(frame.undoWanted)
                     if ("closeWanted" in item) item.closeWanted.connect(frame.closeWanted)
                     tabColorLater.restart()
                 }
