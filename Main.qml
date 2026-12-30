@@ -214,6 +214,9 @@ ApplicationWindow {
         maximizedView: maximizedView
         workspace: workspace
     }
+    WindowBehind {
+        inFront: lens
+    }
 
     // Undo and redo, in front of everything, even the maximized components (TopMostViewItem.qml)
     TopMostViewItem {

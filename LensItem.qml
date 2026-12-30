@@ -6,7 +6,8 @@ import "LensMath.js" as LensMath
 // It's there while components are maximized (MaximizedViewItem), once the first one has finished growing, and gone
 // as soon as they start shrinking back. Clicking it goes back out to the workspace, like clicking outside them.
 // It's drawn by its own shader (shaders/lens.frag): the whole workspace (capture) seen as through a lit crystal ball.
-// While the pointer is on it, it grows into a large sphere (grown), opened on your group, where you
+// Hovering it does nothing for now (opensOnHover).
+// With that on, while the pointer is on it, it grows into a large sphere (grown), opened on your group, where you
 // can look around: drag (or two fingers on the trackpad) to move, pinch (or the mouse wheel) to zoom in steps. What it's
 // looking at is seen there sharp and live (sharpCapture), the rest from the picture taken when it came.
 // Its geometry is in LensMath.js.
@@ -18,6 +19,9 @@ Item {
     required property MaximizedViewItem maximizedView
     // The workspace it shows
     required property Workspace workspace
+
+    // False to keep it the small ball when it's hovered: it's only a button back out to the workspace then
+    readonly property bool opensOnHover: false
 
     // True while the pointer is on the glass (not once it's hushed)
     readonly property bool pointed: hover.hovered && !hushed
@@ -37,6 +41,8 @@ Item {
     // past it doesn't open it. Back on it while it's still large, it opens again at once. The pointer leaves it: it stays
     // open a moment longer, so slipping off it doesn't close it. Like the prototype's (lens.js enter(), leave()).
     onPointedChanged: {
+        if (!opensOnHover)
+            return
         if (pointed) {
             leaveWait.stop()
             if (grown > 0.25)
@@ -240,7 +246,7 @@ Item {
     readonly property real swell: 0.07
     // How far it should be grown: small, swelling under the pointer, the large sphere while it's open, or half as big while a
     // component carried out of it is outside it. It goes there from wherever it is now.
-    readonly property real growTo: open ? (halfOpen ? halfWay : 1) : pointed ? swell : 0
+    readonly property real growTo: open ? (halfOpen ? halfWay : 1) : pointed && opensOnHover ? swell : 0
     onGrowToChanged: {
         // Each time it starts growing from the small ball, it looks at your group again. Growing again while it's still
         // shrinking, it keeps looking where it was.
@@ -282,20 +288,19 @@ Item {
     // pixels past it
     readonly property real shadowRoom: 44 + 76 * sphere.big
 
-    // False to never show it. It's still here then, as it's what keeps the maximized components' stand-ins hidden from the
-    // window (standInCapture).
-    readonly property bool lensOn: false
-
     // True while it's shown: once the first one has grown, and while there's still one maximized (deleting the last
     // one with its X button leaves none)
-    readonly property bool shown: lensOn && maximizedView.arrived && maximizedView.frames.length > 0 && maximizedView.filledFrame === null
+    readonly property bool shown: maximizedView.arrived && maximizedView.frames.length > 0 && maximizedView.filledFrame === null
     // Each time it comes, a new picture of the workspace; and after going over to another component, as the one you
-    // were on is back on the workspace and the new one has left it
+    // were on is back on the workspace and the new one has left it; and when others are maximized, or the area changes
     onShownChanged: if (shown) capture.scheduleUpdate()
     Connections {
         target: lens.maximizedView
         function onSwitched() { capture.scheduleUpdate() }
+        function onFramesChanged() { capture.scheduleUpdate() }
+        function onSettledChanged() { capture.scheduleUpdate() }
     }
+    onMapAreaChanged: if (shown) capture.scheduleUpdate()
 
     // The part of the workspace it takes a picture of, at full size: the area around all its components, with some
     // background past them on every side
@@ -492,7 +497,7 @@ Item {
         // The pointer on the glass: it opens while it is (pointed). Each time it moves, what's under it.
         HoverHandler {
             id: hover
-            cursorShape: Qt.PointingHandCursor
+            cursorShape: lens.opensOnHover ? Qt.PointingHandCursor : Qt.ArrowCursor
             onPointChanged: {
                 lens.pointerAt = orb.mapToItem(lens, point.position.x, point.position.y)
                 lens.lookUnderPointer()
