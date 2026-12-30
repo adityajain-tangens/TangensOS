@@ -164,6 +164,7 @@ Flickable {
         swapWait.reset()
         swapStart = shown !== host ? drawnAt(shown) : null
         swappedBack = host
+        openSwapped = true
         // In its column when they're maximized too
         const swapped = (id) => id === host.componentId ? frame.componentId : id === frame.componentId ? host.componentId : id
         components.maximizedColumns = Array.from(components.maximizedColumns).map(col => Object.assign({}, col, { ids: Array.from(col.ids).map(swapped) }))
@@ -190,6 +191,22 @@ Flickable {
     property ComponentFrame swappedBack: null
     // Where it was drawn, when another one showed it
     property var swapStart: null
+    // Whether the one that came to the front is maximized then
+    property bool openSwapped: false
+    // An undo or a redo may have swapped two back (UndoHistory): then the one now at the back waits like that too
+    function swapRestored() {
+        const all = allFrames(), frontOf = (f) => all.find(other => other.componentId === f.stackedOn)
+        const back = all.find(f => f.fanned && frontOf(f)?.parent === f)
+        if (back === undefined)
+            return
+        const front = frontOf(back)
+        // Its own from now on, as in bringToFront()
+        front.glowColor = Qt.color(back.glowColor.toString())
+        swapWait.reset()
+        swapStart = null
+        openSwapped = false
+        swappedBack = back
+    }
     FrameAnimation {
         id: swapWait
         running: workspace.swappedBack !== null
@@ -201,7 +218,7 @@ Flickable {
             workspace.arrangeFans(new Map([[frame, workspace.swapStart ?? workspace.drawnAt(frame)]]))
             // On the workspace, the one that came to the front is maximized, like one that's clicked there (onClicked)
             const front = workspace.allFrames().find(f => f.componentId === frame.stackedOn)
-            if (front !== undefined && !fitGlide.running && workspace.maximizedFrames.length === 0)
+            if (workspace.openSwapped && front !== undefined && !fitGlide.running && workspace.maximizedFrames.length === 0)
                 workspace.componentClicked(front)
         }
     }

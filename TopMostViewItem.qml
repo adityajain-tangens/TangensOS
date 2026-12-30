@@ -5,8 +5,7 @@ import QtQuick
 Item {
     id: topMost
 
-    // Whether there's anything to undo and to redo: the button is disabled when there isn't. The app keeps no undo
-    // history yet, so they stay false; whatever keeps it sets them (Main.qml).
+    // Whether there's anything to undo and to redo: the button is disabled when there isn't (Main.qml fills them in)
     property bool canUndo: false
     property bool canRedo: false
     // What's behind the buttons, for their glass to bend (GlassButton)

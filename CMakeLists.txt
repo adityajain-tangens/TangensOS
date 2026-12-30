@@ -83,6 +83,8 @@ qt_add_qml_module(appTangens
         WorkspaceModel.cpp
         SaveManager.h
         SaveManager.cpp
+        UndoHistory.h
+        UndoHistory.cpp
         TextFormatter.h
         TextFormatter.cpp
         NoteImages.h

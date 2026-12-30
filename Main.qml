@@ -31,6 +31,25 @@ ApplicationWindow {
         componentGap: LiftKeyframes.snapGap
     }
 
+    // What was done to them, to undo and redo it (UndoHistory.h)
+    UndoHistory {
+        id: history
+        model: componentList
+        // Not while components are maximized, or while two are changing places in a fan
+        readonly property bool ready: maximizedView.frames.length === 0 && workspace.swappedBack === null
+        onRestored: workspace.swapRestored()
+    }
+    Shortcut {
+        sequences: [StandardKey.Undo]
+        enabled: history.ready
+        onActivated: history.undo()
+    }
+    Shortcut {
+        sequences: [StandardKey.Redo]
+        enabled: history.ready
+        onActivated: history.redo()
+    }
+
     // Everything behind the lens. While the lens is large, it's all drawn as one picture, blurred a little and made paler
     // (shaders/veil.frag), more and more as the lens grows, so it steps back. The rest of the time it's drawn as usual.
     Item {
@@ -188,6 +207,10 @@ ApplicationWindow {
         anchors.fill: parent
         visible: maximizedView.filledFrame === null
         backdrop: window.glassBackdrop
+        canUndo: history.ready && history.canUndo
+        canRedo: history.ready && history.canRedo
+        onUndoClicked: history.undo()
+        onRedoClicked: history.redo()
     }
 
     // One component kept small in a corner, in front of all that (PictureInPictureItem.qml). It stays there whatever is
