@@ -43,16 +43,23 @@ ApplicationWindow {
             if (maximizedView.frames.length > 0)
                 maximizedView.showRestored(gone)
         }
+        onTextRestored: (id, text) => workspace.allFrames().find(f => f.componentId === id).loadedItem.putBack(text)
+        function go(redo) {
+            if (!ready)
+                return
+            if (redo)
+                history.redo()
+            else
+                history.undo()
+        }
     }
     Shortcut {
         sequences: [StandardKey.Undo]
-        enabled: history.ready
-        onActivated: history.undo()
+        onActivated: history.go(false)
     }
     Shortcut {
         sequences: [StandardKey.Redo]
-        enabled: history.ready
-        onActivated: history.redo()
+        onActivated: history.go(true)
     }
 
     // Everything behind the lens. While the lens is large, it's all drawn as one picture, blurred a little and made paler
@@ -85,6 +92,7 @@ ApplicationWindow {
             onFannedClicked: (frame) => maximizedView.swapIn(frame)
             onFannedDragged: (frame) => maximizedView.pullOut(frame)
             fansHeld: maximizedView.carrying || maximizedView.handling || maximizedView.shrinking || maximizedView.switching
+            onUndoWanted: (redo) => history.go(redo)
             onAskAbout: (context, scenePosition) => askPopup.ask(context, scenePosition)
             // A web page that closed itself, like a sign-in page once it's done: its component is deleted. If it's the only
             // one maximized, they shrink back first, and it's deleted once it's back on the workspace. With others fanned

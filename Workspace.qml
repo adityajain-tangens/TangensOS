@@ -34,6 +34,8 @@ Flickable {
     signal askAbout(var context, point scenePosition)
     // Sent when a component wants a new web page next to it (ComponentFrame's openBeside). Main.qml adds it.
     signal openBeside(ComponentFrame frame, var request)
+    // Sent when the keys for undo or redo are pressed in a note. Main.qml does it.
+    signal undoWanted(bool redo)
     // Sent when a component wants to be closed (ComponentFrame's closeWanted). Main.qml closes it.
     signal closeWanted(ComponentFrame frame)
     // Moves the components as they're dragged, snaps them together, and lifts them as they're pressed
@@ -1566,6 +1568,7 @@ Flickable {
                     Component.onCompleted: if (fanned) Qt.callLater(workspace.arrangeFans)
                     onAskAbout: (context, scenePosition) => workspace.askAbout(context, scenePosition)
                     onOpenBeside: (request) => workspace.openBeside(frame, request)
+                    onUndoWanted: (redo) => workspace.undoWanted(redo)
                     onCloseWanted: workspace.closeWanted(frame)
                     onFileDraggedOut: (file, scenePosition) => workspace.takeOutOfGrid(frame, file, scenePosition)
                     // Reshaped while maximized, MaximizedViewItem reshapes it instead, and PictureInPictureItem while it's there

@@ -1,16 +1,20 @@
 #include "UndoHistory.h"
 
-#include <QEvent>
 #include <QGuiApplication>
+#include <QKeyEvent>
 
 #include <algorithm>
 #include <tuple>
+
+static bool isNote(const QString &item)
+{
+    return item == "TextFieldItem";
+}
 
 UndoHistory::UndoHistory(QObject *parent)
     : QObject(parent)
 {
     m_finish.setSingleShot(true);
-    m_finish.setInterval(300);
     connect(&m_finish, &QTimer::timeout, this, [this] {
         // Not while something is held still in the middle of a drag
         if (QGuiApplication::mouseButtons() == Qt::NoButton)
@@ -25,14 +29,16 @@ void UndoHistory::setModel(WorkspaceModel *model)
 {
     m_model = model;
     m_now = take();
-    connect(model, &WorkspaceModel::rowsInserted, this, &UndoHistory::changed);
-    connect(model, &WorkspaceModel::rowsRemoved, this, &UndoHistory::changed);
-    connect(model, &WorkspaceModel::groupNamesChanged, this, &UndoHistory::changed);
-    connect(model, &WorkspaceModel::maximizedColumnsChanged, this, &UndoHistory::changed);
-    connect(model, &WorkspaceModel::dataChanged, this, [this](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
-        // A playing video says how far it is all the time
-        if (roles != QList<int> { WorkspaceModel::ScrollRole } && roles != QList<int> { WorkspaceModel::TextRole })
-            changed();
+    const auto change = [this] { changed(false); };
+    connect(model, &WorkspaceModel::rowsInserted, this, change);
+    connect(model, &WorkspaceModel::rowsRemoved, this, change);
+    connect(model, &WorkspaceModel::groupNamesChanged, this, change);
+    connect(model, &WorkspaceModel::maximizedColumnsChanged, this, change);
+    connect(model, &WorkspaceModel::dataChanged, this, [this](const QModelIndex &first, const QModelIndex &, const QList<int> &roles) {
+        const bool text = roles == QList<int> { WorkspaceModel::TextRole };
+        // A playing video says how far it is all the time, and a web page's text is where it is
+        if (roles != QList<int> { WorkspaceModel::ScrollRole } && (!text || isNote(m_model->m_items.at(first.row()))))
+            changed(text && m_typingKey);
     });
     // One that's being deleted comes back with what was in it now
     connect(model, &WorkspaceModel::rowsAboutToBeRemoved, this, [this](const QModelIndex &, int row) {
@@ -68,20 +74,29 @@ bool UndoHistory::eventFilter(QObject *object, QEvent *event)
     // A shortcut's keys are only seen as ShortcutOverride. A drop can come from another app, with no press here.
     const bool press = event->type() == QEvent::MouseButtonPress || event->type() == QEvent::KeyPress
                        || event->type() == QEvent::ShortcutOverride || event->type() == QEvent::Drop;
+    // Accents, emoji and dictation come as InputMethod, straight to what's being typed in
+    const bool typed = event->type() == QEvent::InputMethod;
     // Windows get it first, then what's in them
-    if (press && object->isWindowType()) {
-        // A key pressed in the middle of a drag doesn't end it
-        if (m_changed && (event->type() == QEvent::MouseButtonPress || QGuiApplication::mouseButtons() == Qt::NoButton))
+    if ((press && object->isWindowType()) || typed) {
+        const bool key = event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride;
+        m_typingKey = typed || (key && !(static_cast<QKeyEvent *>(event)->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)));
+        // Typing goes on, and a key pressed in the middle of a drag doesn't end it
+        if (m_changed && !(m_typing && m_typingKey)
+            && (event->type() == QEvent::MouseButtonPress || QGuiApplication::mouseButtons() == Qt::NoButton))
             finishStep();
         m_pressed = true;
     }
     return false;
 }
 
-void UndoHistory::changed()
+void UndoHistory::changed(bool typed)
 {
-    m_changed = m_changed || m_pressed;
-    m_finish.start();
+    m_typing = typed;
+    m_finish.start(typed ? 1000 : 300);
+    if (m_changed || !m_pressed)
+        return;
+    m_changed = true;
+    emit stepsChanged();
 }
 
 void UndoHistory::finishStep()
@@ -96,10 +111,26 @@ void UndoHistory::finishStep()
             m_undo.removeFirst();
         m_redo.clear();
         m_pressed = false;
+    } else {
+        keepTexts(now);
     }
     m_changed = false;
     m_now = now;
     emit stepsChanged();
+}
+
+void UndoHistory::keepTexts(const Snapshot &now)
+{
+    for (const Component &was : std::as_const(m_now.components)) {
+        const auto is = std::find_if(now.components.begin(), now.components.end(), [&](const Component &c) { return c.id == was.id; });
+        if (is == now.components.end() || is->text == was.text || !isNote(was.item))
+            continue;
+        for (QList<Snapshot> *steps : { &m_undo, &m_redo })
+            for (Snapshot &step : *steps)
+                for (Component &component : step.components)
+                    if (component.id == was.id && component.text == was.text)
+                        component.text = is->text;
+    }
 }
 
 // Whether any of these are in both
@@ -126,6 +157,8 @@ void UndoHistory::go(QList<Snapshot> &from, QList<Snapshot> &to)
     finishStep();
     if (!canGo(from))
         return;
+    // This press was only for this
+    m_pressed = false;
     const Snapshot start = m_now;
     bool further;
     do {
@@ -138,8 +171,6 @@ void UndoHistory::go(QList<Snapshot> &from, QList<Snapshot> &to)
         further = m_shown.isEmpty() && !from.isEmpty()
                   && (!lookDifferent(start, m_now) || (!lookDifferent(from.last(), m_now) && meet(from.last().shown, next.shown)));
     } while (further);
-    // This press was only for this
-    m_pressed = false;
     emit stepsChanged();
 }
 
@@ -157,7 +188,8 @@ bool UndoHistory::lookDifferent(const Snapshot &a, const Snapshot &b)
 {
     const auto same = [](const Component &a, const Component &b) {
         return std::tie(a.id, a.item, a.file, a.name, a.stackedOn, a.area, a.stackOrder)
-               == std::tie(b.id, b.item, b.file, b.name, b.stackedOn, b.area, b.stackOrder);
+               == std::tie(b.id, b.item, b.file, b.name, b.stackedOn, b.area, b.stackOrder)
+               && (a.text == b.text || !isNote(a.item));
     };
     return a.groupNames != b.groupNames
            || !std::equal(a.components.begin(), a.components.end(), b.components.begin(), b.components.end(), same);
@@ -197,6 +229,10 @@ void UndoHistory::restore(const Snapshot &snapshot)
         if (model.m_items.at(at) != component.item || model.m_files.at(at) != component.file) {
             model.setScroll(at, component.scroll);
             model.replaceItem(at, component.item, component.file);
+        }
+        if (isNote(component.item) && model.m_texts.at(at) != component.text) {
+            model.setText(at, component.text);
+            emit textRestored(component.id, component.text);
         }
         model.m_names[at] = component.name;
         model.m_stackedOn[at] = component.stackedOn;

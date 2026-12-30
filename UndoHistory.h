@@ -15,8 +15,9 @@
 // a whole, so nothing that changes the workspace has to know about undoing.
 // All that changes from one press of the mouse or a key to the next is one step. What changes by itself, like a component
 // taking the shape of what's in it, goes with the step before it.
-// What's typed in a component and how far it's scrolled are remembered too, to put them back with it, but changing them
-// isn't a step. The steps are forgotten when the app quits.
+// In a note, what's typed without stopping for a second is one step, and so is each other change, like making text bold.
+// How far a component is scrolled and the page a web page is on are remembered too, to put them back with it, but changing
+// them isn't a step. The steps are forgotten when the app quits.
 // There's one list of steps, undone in order. While a group is maximized, that only goes on as far as the steps that were
 // done in it, now or an earlier time, as the others can't be seen. On the workspace, steps that can't be seen there, like
 // resizing a column, are undone along with one that can.
@@ -37,8 +38,8 @@ public:
     void setModel(WorkspaceModel *model);
     QStringList shown() const { return m_shown; }
     void setShown(const QStringList &shown);
-    bool canUndo() const { return canGo(m_undo); }
-    bool canRedo() const { return canGo(m_redo); }
+    bool canUndo() const { return m_changed || canGo(m_undo); }
+    bool canRedo() const { return !m_changed && canGo(m_redo); }
 
     Q_INVOKABLE void undo() { go(m_undo, m_redo); }
     Q_INVOKABLE void redo() { go(m_redo, m_undo); }
@@ -48,6 +49,8 @@ signals:
     // An undo or a redo has put the workspace back as it was. Only the components that weren't there then (`gone`, their
     // ids) are still there: they're deleted right after this.
     void restored(const QStringList &gone);
+    // An undo or a redo has put this text back in the note with this id
+    void textRestored(const QString &id, const QString &text);
 
 protected:
     // Sees every press before the app does
@@ -71,14 +74,16 @@ private:
     // The workspace as it is now
     Snapshot take() const;
     // Changes the workspace back to this. Only what's different is touched, so web pages and videos go on as they are.
-    // The text of what's still there is kept.
     void restore(const Snapshot &snapshot);
     // Whether these look different on the workspace: the columns only show while maximized
     static bool lookDifferent(const Snapshot &a, const Snapshot &b);
     static bool differ(const Snapshot &a, const Snapshot &b);
 
-    // Something in the workspace changed
-    void changed();
+    // Something in the workspace changed: by typing in a note, or anything else
+    void changed(bool typed);
+    // Makes the texts of notes that changed by themselves, like by an answer from the AI, their texts in all steps too, so
+    // undoing one doesn't take that away
+    void keepTexts(const Snapshot &now);
     // Ends the step being done, if there's one
     void finishStep();
     // Whether the last of this list can be gone to from what's shown now
@@ -97,6 +102,9 @@ private:
     // Whether the user has pressed anything since then, and whether something has changed after that
     bool m_pressed = false;
     bool m_changed = false;
+    // Whether the last press was a key that types something, and whether the step being done is typing
+    bool m_typingKey = false;
+    bool m_typing = false;
     // Ends the step once nothing has changed for a moment
     QTimer m_finish;
 };
