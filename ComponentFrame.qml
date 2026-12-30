@@ -49,7 +49,8 @@ Rectangle {
     property rect fanSpace
     readonly property bool fanSpaceHovered: fanSpaceHover.hovered
     Item {
-        z: -2
+        // Maximized, they can be over it, so this is too, under them
+        z: frame.maximized ? 1.5 : -2
         x: frame.fanSpace.x
         y: frame.fanSpace.y
         width: frame.fanSpace.width
@@ -97,8 +98,23 @@ Rectangle {
     // While maximized: true to keep a real app's window behind Tangens, with its picture showing instead
     // (AppSnapshotItem), as while it's scrolled (MaximizedViewItem hideWindows())
     property bool windowHidden: false
-    // Fanned: true while it grows out of its fan or shrinks back into it, so it stays behind the one it's fanned behind
-    property bool betweenFan: false
+    // True when others are fanned behind it (Workspace.qml fills it in), and true to hide them, while it fills the window
+    property bool hasFan: false
+    property bool fanHidden: false
+    // Fanned behind a maximized one: it's in there with it, and a click makes it the maximized one (MaximizedViewItem swapIn())
+    readonly property bool inMaximized: fanned && (parent as ComponentFrame)?.maximized === true
+    // True while it's dragged out of the fan of a maximized one, to be one of them (MaximizedViewItem pullOut())
+    property bool pulledOut: false
+    // There it follows the one it's behind exactly, as that moves and grows. When its own place changes, it glides over from
+    // where it was: fanFrom, in that one's coordinates, with this much of the way left (Workspace.qml fanShown())
+    property rect fanFrom
+    property real fanLeft: 0
+    function glideFan(from) {
+        fanFrom = from
+        fanLeft = 1
+        fanGlide.restart()
+    }
+    NumberAnimation { id: fanGlide; target: frame; property: "fanLeft"; to: 0; duration: 300; easing.type: Easing.OutCubic }
 
     // True once it's been held still for a moment: the drag that follows moves its whole group, not just it.
     // Back to false when it's let go.
@@ -206,16 +222,16 @@ Rectangle {
     border.width: 0
     // In front of the others while it, or something in it, is dragged, or while it's held still to be dragged
     // with its group (withGroup). Hovered, it's in front too, so its tab isn't hidden behind the one above it; so is its open fan.
-    z: fanned && (!maximized || betweenFan) ? fanZ : dragging || withGroup || (content.item?.dragging ?? false) ? 1 : barShown || fanOpen ? 0.5 : 0
+    z: fanned && !maximized ? fanZ : dragging || withGroup || (content.item?.dragging ?? false) ? 1 : fanOpen && maximized ? 1.5 : barShown || fanOpen ? 0.5 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
     // A maximized one is moved by MaximizedViewItem's own animations instead.
     // Nor while it glides (glideBy()), which moves it itself.
-    Behavior on x { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on y { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on width { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-    Behavior on height { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on x { enabled: !frame.maximized && !frame.inMaximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on y { enabled: !frame.maximized && !frame.inMaximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on width { enabled: !frame.maximized && !frame.inMaximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on height { enabled: !frame.maximized && !frame.inMaximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     // Turned in its fan, and straight again as the fan opens
     Behavior on rotation { enabled: !frame.jumping; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
@@ -831,7 +847,7 @@ Rectangle {
         // It doesn't move it: SnapManager.qml does, following the pointer, snapping it to the others
         DragHandler {
             id: grab
-            enabled: !frame.maximized && frame.dragAllowed
+            enabled: (!frame.maximized || frame.pulledOut) && frame.dragAllowed
             target: null
         }
 
@@ -857,6 +873,8 @@ Rectangle {
         TapHandler {
             enabled: !frame.maximized
             longPressThreshold: 0.5
+            // Over a maximized one, which can be used: it keeps the press from what's under it
+            gesturePolicy: frame.inMaximized ? TapHandler.ReleaseWithinBounds : TapHandler.DragThreshold
             onLongPressed: frame.withGroup = true
             // Let go without dragging: no longer withGroup. Checked a moment later, as a drag starting also
             // ends the press here, and then the drag is what ends it (Workspace.qml).

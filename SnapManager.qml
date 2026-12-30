@@ -345,10 +345,8 @@ QtObject {
         }
         mergeTarget = null
         spot = null
-        if (target !== null) {
+        if (target !== null)
             workspace.fan(frame, target)
-            workspace.forgetColumn(frame)
-        }
         dragGroup = []
         pulledFrom = null
         home = null

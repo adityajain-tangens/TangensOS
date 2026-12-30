@@ -8,7 +8,7 @@ import QtQuick
 // There are two zoom levels: full size, and half size. Pinching the trackpad or turning the mouse wheel goes from one to
 // the other around the pointer (see stepZoom()). Clicking an empty spot at full
 // size goes to half size; a right click there adds a component instead. At either, clicking a component shows its whole
-// group maximized, with the ones fanned behind them, where what's in them can be used.
+// group maximized, where what's in them can be used, with their fans behind them.
 // Both levels show the same layout, and the same can be done at both. Components snapped side by side are a group: one
 // row, their tops lined up, in the order they're maximized in (MaximizedViewItem.qml columns). One dropped on another is
 // fanned behind it, peeking out of its left side. Any of a group can have a fan: there's extra space for it before that one.
@@ -26,6 +26,10 @@ Flickable {
     // Sent when a component is clicked, without dragging it. Main.qml shows it maximized
     // (MaximizedViewItem), which takes it off the workspace until it hands it back with takeBack().
     signal componentClicked(ComponentFrame frame)
+    // Sent when one fanned behind a maximized one is clicked. Main.qml puts it in that one's place there.
+    signal fannedClicked(ComponentFrame frame)
+    // Sent when one is dragged out from there. Main.qml puts it among them.
+    signal fannedDragged(ComponentFrame frame)
     // Sent when a component is right-clicked on something to ask the AI about. Main.qml opens AskPopupItem.
     signal askAbout(var context, point scenePosition)
     // Sent when a component wants a new web page next to it (ComponentFrame's openBeside). Main.qml adds it.
@@ -133,14 +137,6 @@ Flickable {
         layRow(row)
     }
 
-    // Newly fanned, it's maximized right after the one it's behind, not in the column it was in before
-    function forgetColumn(frame) {
-        components.maximizedColumns = Array.from(components.maximizedColumns).map(col => {
-            const ids = Array.from(col.ids).filter(id => id !== frame.componentId)
-            return ids.length === col.ids.length ? col : { width: col.width, ids: ids, heights: [1], widths: [] }
-        }).filter(col => col.ids.length > 0)
-    }
-
     // Takes a fanned component out of its fan as it starts being dragged: back to its own size, the spot it was pressed
     // on staying under the pointer. Returns the one it was fanned behind, to go back to if it's let go over others.
     function pullOut(frame) {
@@ -157,20 +153,29 @@ Flickable {
 
     // A fanned component clicked: it swaps places with the one it's behind, at its own size, its top-left corner where
     // that one's was. That one goes in the fan, and its group and the others make room. Then it's maximized (swapWait).
-    function bringToFront(frame) {
-        const host = frame.parent as ComponentFrame
+    // Among the maximized ones, `lift` puts it there in that one's place (MaximizedViewItem swapIn()).
+    function bringToFront(frame, lift = null) {
+        // That one, and what shows it: another one, when it's a copy that's maximized
+        const shown = frame.parent as ComponentFrame, host = shown?.place ?? null
         if (host === null || swappedBack !== null)
             return
         const starts = new Map(fannedBehind(host).map(f => [f, drawnAt(f)]))
         const row = rowOf(host)
         swapWait.reset()
+        swapStart = shown !== host ? drawnAt(shown) : null
         swappedBack = host
+        // In its column when they're maximized too
+        const swapped = (id) => id === host.componentId ? frame.componentId : id === frame.componentId ? host.componentId : id
+        components.maximizedColumns = Array.from(components.maximizedColumns).map(col => Object.assign({}, col, { ids: Array.from(col.ids).map(swapped) }))
+        // Its own from now on, no longer that one's, which follows it instead
+        frame.glowColor = Qt.color(host.glowColor.toString())
         components.bringToFront(frame.index)
+        lift?.()
         arrangeFans(starts)
         layRow(row.map(f => f === host ? frame : f))
-        // Its fan stays open while the pointer is on it
-        if (openFan === host)
-            openFan = frame
+        // Its fan stays open while the pointer is on it; not among the maximized ones, where it grows from under the pointer
+        if (openFan === shown)
+            openFan = lift === null ? frame : null
         if (pointedFan === null)
             fanCloser.restart()
     }
@@ -183,6 +188,8 @@ Flickable {
     // The one just swapped to the back, until it's put in its fan, a frame or two later: the one that came to the front was
     // inside it, and Qt hangs drawing two items that swapped which is inside which since the last frame
     property ComponentFrame swappedBack: null
+    // Where it was drawn, when another one showed it
+    property var swapStart: null
     FrameAnimation {
         id: swapWait
         running: workspace.swappedBack !== null
@@ -191,10 +198,10 @@ Flickable {
                 return
             const frame = workspace.swappedBack
             workspace.swappedBack = null
-            workspace.arrangeFans(new Map([[frame, workspace.drawnAt(frame)]]))
-            // The one that came to the front is maximized, like one that's clicked there (onClicked)
+            workspace.arrangeFans(new Map([[frame, workspace.swapStart ?? workspace.drawnAt(frame)]]))
+            // On the workspace, the one that came to the front is maximized, like one that's clicked there (onClicked)
             const front = workspace.allFrames().find(f => f.componentId === frame.stackedOn)
-            if (front !== undefined && !fitGlide.running)
+            if (front !== undefined && !fitGlide.running && workspace.maximizedFrames.length === 0)
                 workspace.componentClicked(front)
         }
     }
@@ -303,16 +310,59 @@ Flickable {
         }
     }
 
+    // Takes a component out of the fan of a maximized one (`shown`), as it's dragged out from there: it goes right after it in
+    // its group. `lift` puts it among the maximized ones (MaximizedViewItem pullOut()).
+    function takeFromFan(frame, shown, lift) {
+        const host = shown.place, rest = fannedBehind(host).filter(f => f !== frame), row = rowOf(host)
+        frame.glowColor = Qt.color(host.glowColor.toString())
+        glideFans(rest, () => {
+            components.setStackedOn(frame.index, "", host.area.x, host.area.y)
+            lift()
+        })
+        arrangeFans()
+        row.splice(row.indexOf(host) + 1, 0, frame)
+        layRow(row)
+    }
+
+    // The other way: puts a maximized one's component (`frame`) in the fan of another maximized one (`shown`), gliding from
+    // where it's drawn (`start`, drawnAt()). `lift` takes it from among them (MaximizedViewItem fanCarried()).
+    function putInFan(frame, shown, start, lift) {
+        const host = shown.place, row = rowOf(host).filter(f => f !== frame)
+        const starts = new Map(fannedBehind(frame).map(f => [f, drawnAt(f)]))
+        starts.set(frame, start)
+        glideFans(fannedBehind(host), () => {
+            components.setStackedOn(frame.index, host.componentId)
+            lift()
+        })
+        arrangeFans(starts)
+        layRow(row)
+    }
+
+    // Changes where these are in the fan of a maximized one, by calling `change`: each glides from where it is now
+    function glideFans(fan, change) {
+        const starts = fan.map(f => Qt.rect(f.x, f.y, f.width, f.height))
+        change()
+        fan.forEach((f, i) => f.glideFan(starts[i]))
+    }
+
     // The component whose fan is open: the ones behind it laid out one under the other next to it, while the pointer is on
     // them or between them. Null when none is. It closes a moment after the pointer leaves.
     property ComponentFrame openFan: null
-    readonly property ComponentFrame pointedFan: hoverQuiet ? null
-        : (allFrames().find(f => f.fanned && f.pointerOver)?.parent as ComponentFrame)
+    function setOpenFan(frame) {
+        const fans = [openFan, frame].filter(host => host !== null && host !== undefined && host.maximized)
+            .reduce((all, host) => all.concat(fannedBehind(host.place).filter(f => f.parent === host)), [])
+        glideFans(fans, () => openFan = frame)
+    }
+    // True while none opens among the maximized ones, as they're moving (Main.qml fills it in)
+    property bool fansHeld: false
+    readonly property ComponentFrame pointedFan: movingFrame !== null || fitGlide.running || fansHeld ? null
+        : (allFrames().find(f => f.fanned && f.pointerOver && (f.inMaximized || maximizedFrames.length === 0))?.parent as ComponentFrame)
           ?? (openFan !== null && openFan.fanSpaceHovered ? openFan : null)
     onPointedFanChanged: {
         if (pointedFan !== null) {
             fanCloser.stop()
-            openFan = pointedFan
+            if (openFan !== pointedFan)
+                setOpenFan(pointedFan)
         } else {
             fanCloser.restart()
         }
@@ -320,24 +370,32 @@ Flickable {
     Timer {
         id: fanCloser
         interval: 200
-        onTriggered: workspace.openFan = null
+        onTriggered: workspace.setOpenFan(null)
     }
 
-    // How far a closed fan behind a component this big reaches past its left side, its turned corners too
-    function fanReach(host) {
-        return Math.round(host.area.width * 0.14 + host.area.height * 0.04)
+    // How far a closed fan peeks out behind a component this wide: less of it on a maximized one, to leave it the room
+    function fanPeek(width, maximized) {
+        return maximized ? Math.min(width * 0.14, 64) : width * 0.14
+    }
+    // How far it reaches past its left side, its turned corners too
+    function fanReach(width, height, maximized = false) {
+        return Math.round(fanPeek(width, maximized) + height * 0.04)
     }
     // The extra space a component needs on its left for its fan: none without one
     function fanRoom(host) {
-        return allFrames().some(f => f.stackedOn === host.componentId) ? fanReach(host) : 0
+        return allFrames().some(f => f.stackedOn === host.componentId) ? fanReach(host.area.width, host.area.height) : 0
+    }
+    // How big the one a fan is behind is: its size on the workspace, even as it glides to it; maximized, the one it's drawn at
+    function fanHostSize(host) {
+        return host.maximized ? Qt.size(host.width, host.height) : Qt.size(host.area.width, host.area.height)
     }
 
     // A fanned card's size: its own shape, fitted in half the height of the one it's behind and 60% of its width.
     // Smaller the more there are, so each one still shows at least a third of itself past the one after it: n cards
     // are 1 + (n - 1) / 3 cards long down the fan, which reaches down 3/4 of the side. The same open or closed.
     function fanCardSize(host, f) {
-        const w = host.area.width, h = host.area.height
-        const most = Math.min(h * 0.5, h * 0.75 / (1 + (fannedBehind(host).length - 1) / 3))
+        const { width: w, height: h } = fanHostSize(host)
+        const most = Math.min(h * 0.5, h * 0.75 / (1 + (fannedBehind(host.place).length - 1) / 3))
         const aspect = f.area.width / Math.max(1, f.area.height)
         const width = Math.min(w * 0.6, most * aspect)
         return { width: width, height: width / aspect }
@@ -347,16 +405,16 @@ Flickable {
     // left side, spread down it so the fan reaches down 3/4 of that side, each turned a little more than the one before,
     // like cards fanned out in a hand. While its fan is open, straight and one under the other instead (openFanPlaces()).
     function fanPlace(frame, host = frame.parent as ComponentFrame) {
-        const all = host !== null ? fannedBehind(host) : []
+        const all = host !== null ? fannedBehind(host.place) : []
         // None, for a moment, as it's swapped with the one it's behind
         if (all.length === 0)
             return { x: 0, y: 0, width: 1, height: 1, angle: 0, z: -1 }
         const i = Math.max(0, all.indexOf(frame))
         const t = all.length > 1 ? i / (all.length - 1) : 0.5
         if (host.fanOpen)
-            return Object.assign({ angle: 0, z: -1 + i * 0.01 }, openFanPlaces(host)[i])
-        // Its size once it's there, so they go straight to their places while it glides to it
-        const w = host.area.width, h = host.area.height, span = h * 0.75
+            // Maximized, in front of it, as they can be over it
+            return Object.assign({ angle: 0, z: (host.maximized ? 2 : -1) + i * 0.01 }, openFanPlaces(host)[i])
+        const { width: w, height: h } = fanHostSize(host), span = h * 0.75
         const size = fanCardSize(host, frame)
         // The first card's top at the start of the fan, the last one's bottom at its end, the middles of
         // the ones between spread evenly. One on its own sits in the middle.
@@ -364,20 +422,38 @@ Flickable {
         const from = (h - span) / 2 + first / 2, to = (h + span) / 2 - last / 2
         const middle = all.length > 1 ? from + (to - from) * t : h / 2
         // It peeks out never more than half of it
-        return { x: -Math.min(w * 0.14, size.width / 2), y: middle - size.height / 2, width: size.width, height: size.height,
+        return { x: -Math.min(fanPeek(w, host.maximized), size.width / 2), y: middle - size.height / 2, width: size.width, height: size.height,
                  angle: 12 * t - 4, z: -1 + i * 0.01 }
+    }
+
+    // Where it's drawn: there, or on its way there (ComponentFrame.qml glideFan())
+    function fanShown(frame) {
+        const to = fanPlace(frame), from = frame.fanFrom, left = frame.fanLeft
+        const between = (a, b) => b + (a - b) * left
+        return left === 0 ? to : { x: between(from.x, to.x), y: between(from.y, to.y),
+                                   width: between(from.width, to.width), height: between(from.height, to.height) }
     }
 
     // Where the ones fanned behind this one go while its fan is open, in order: in a column along its left side, a gap
     // apart and a gap from it, in the middle of that side, over what's there. Each keeps the size it has in the closed
     // fan, so the column can be longer than the side.
+    // Maximized, they stay in the window: further to the right, over it, when there's no room on its left, and smaller when
+    // they'd be too tall together.
     function openFanPlaces(host) {
         const g = components.componentGap
-        const sizes = fannedBehind(host).map(f => fanCardSize(host, f))
-        let y = (host.area.height - sizes.reduce((sum, s) => sum + s.height, 0) - g * Math.max(0, sizes.length - 1)) / 2
+        const sizes = fannedBehind(host.place).map(f => fanCardSize(host, f))
+        const gaps = g * Math.max(0, sizes.length - 1), height = sizes.reduce((sum, s) => sum + s.height, 0)
+        let scale = 1, right = -g, y = (fanHostSize(host).height - height - gaps) / 2
+        if (host.maximized) {
+            const room = MaximizedSize.area(host.parent.width, host.parent.height)
+            scale = Math.min(1, (room.height - gaps) / Math.max(1, height))
+            const tall = height * scale + gaps
+            y = Math.max(room.y - host.y, Math.min((host.height - tall) / 2, room.y + room.height - host.y - tall))
+            right += Math.max(0, g - (host.x - g - Math.max(0, ...sizes.map(s => s.width)) * scale))
+        }
         return sizes.map(s => {
-            const place = { x: -g - s.width, y: y, width: s.width, height: s.height }
-            y += s.height + g
+            const place = { x: right - s.width * scale, y: y, width: s.width * scale, height: s.height * scale }
+            y += place.height + g
             return place
         })
     }
@@ -388,7 +464,7 @@ Flickable {
         const places = openFanPlaces(host)
         if (places.length === 0)
             return Qt.rect(0, 0, 0, 0)
-        const h = host.area.height, out = fanReach(host)
+        const { width: w, height: h } = fanHostSize(host), out = fanReach(w, h, host.maximized)
         return unite(places.map(p => Qt.rect(p.x, p.y, p.width, p.height)).reduce(unite), Qt.rect(-out, h * 0.1, out, h * 0.8))
     }
 
@@ -399,10 +475,11 @@ Flickable {
         // The fanned ones last, as they're placed in the others
         const all = allFrames().sort((a, b) => a.fanned - b.fanned)
         for (const frame of all) {
-            if (frame.maximized || frame === swappedBack)
+            if (frame.maximized || frame.pulledOut || frame === swappedBack)
                 continue
             const host = frame.fanned ? all.find(f => f.componentId === frame.stackedOn) ?? null : null
-            const to = host ?? componentLayer
+            // In the one that shows it, when it's a copy that's maximized
+            const to = host === null ? componentLayer : all.find(f => f.maximized && f.openedFrom === host) ?? host
             if (frame.parent === to)
                 continue
             frame.jumping = true
@@ -410,21 +487,26 @@ Flickable {
             const start = starts?.get(frame)
             if (start !== undefined) {
                 const middle = to.mapFromItem(componentLayer, start.middle.x, start.middle.y)
-                frame.width = start.width
-                frame.height = start.height
-                frame.x = middle.x - start.width / 2
-                frame.y = middle.y - start.height / 2
-                frame.jumping = false
+                const from = Qt.rect(middle.x - start.width / 2, middle.y - start.height / 2, start.width, start.height)
+                if (host !== null && to.maximized) {
+                    frame.glideFan(from)
+                } else {
+                    frame.width = from.width
+                    frame.height = from.height
+                    frame.x = from.x
+                    frame.y = from.y
+                    frame.jumping = false
+                }
             }
             if (host !== null) {
-                frame.x = Qt.binding(() => workspace.fanPlace(frame).x)
-                frame.y = Qt.binding(() => workspace.fanPlace(frame).y)
-                frame.width = Qt.binding(() => workspace.fanPlace(frame).width)
-                frame.height = Qt.binding(() => workspace.fanPlace(frame).height)
+                frame.x = Qt.binding(() => workspace.fanShown(frame).x)
+                frame.y = Qt.binding(() => workspace.fanShown(frame).y)
+                frame.width = Qt.binding(() => workspace.fanShown(frame).width)
+                frame.height = Qt.binding(() => workspace.fanShown(frame).height)
                 frame.rotation = Qt.binding(() => workspace.fanPlace(frame).angle)
-                frame.fanZ = Qt.binding(() => workspace.fanPlace(frame, host).z)
-                // Maximized with it, it's shown there (MaximizedViewItem)
-                frame.visible = Qt.binding(() => frame.maximized || !host.maximized)
+                frame.fanZ = Qt.binding(() => workspace.fanPlace(frame).z)
+                // Not while that one is maximized from a copy of it, elsewhere
+                frame.visible = Qt.binding(() => frame.maximized || to.place === host && !to.fanHidden)
                 frame.glowColor = Qt.binding(() => host.glowColor)
             } else {
                 followArea(frame)
@@ -556,12 +638,6 @@ Flickable {
     // These, each followed by the ones fanned behind it
     function withFans(group) {
         return group.reduce((all, f) => all.concat(f, fannedBehind(f)), [])
-    }
-
-    // What's maximized with this component, it included, in order: its group, from the left, each followed by the ones fanned
-    // behind it
-    function shownWith(frame) {
-        return withFans(rowOf(frame))
     }
 
     // Every group, a component on its own included. Updates by itself whenever a component is added, removed,
@@ -1049,16 +1125,21 @@ Flickable {
 
     // Puts a component back on the workspace, after MaximizedViewItem showed it maximized
     function takeBack(frame) {
+        // Its fan with it, at once
+        const fan = fannedBehind(frame.place)
+        for (const f of fan)
+            f.jumping = true
         frame.parent = componentLayer
         followArea(frame)
         frame.maximized = false
         frame.openedFrom = null
-        frame.betweenFan = false
+        frame.fanHidden = false
         frame.opacity = 1
-        // Into its fan again; or out of one it was in, if it took the place of the one it was behind meanwhile
-        if (frame.fanned) {
-            arrangeFans()
-        } else {
+        arrangeFans()
+        for (const f of fan)
+            f.jumping = false
+        // Out of a fan it was in, if it took the place of the one it was behind meanwhile
+        if (!frame.fanned) {
             frame.visible = true
             frame.rotation = 0
         }
@@ -1476,14 +1557,15 @@ Flickable {
                     glowLayer: glows
                     shadowLayer: shadows
                     surfaceLayer: surface
-                    workspaceZoom: workspace.zoom
+                    workspaceZoom: inMaximized ? 1 : workspace.zoom
                     // Its label fades in as it's zoomed out, and away as it's zoomed in
-                    labelAmount: (1 - workspace.zoom) / (1 - workspace.zoomedOut)
+                    labelAmount: inMaximized ? 0 : (1 - workspace.zoom) / (1 - workspace.zoomedOut)
                     hoverAllowed: !workspace.hoverQuiet
                     shownTitle: workspace.componentTitle(frame)
                     original: item === "CopyItem" ? workspace.allFrames().find(f => f.componentId === text) ?? null : null
 
-                    dragAllowed: workspace.dragOutOfFan || !fanned
+                    dragAllowed: !fanned || workspace.dragOutOfFan
+                    hasFan: workspace.fannedBehind(frame).length > 0
                     // Part of what's being dragged: follows the pointer exactly, without gliding
                     held: workspace.dragGroup.includes(frame)
                     // Pressed, dragged and let go: SnapManager lifts it, moves it and snaps it
@@ -1491,7 +1573,9 @@ Flickable {
                     onPointerReleased: snapper.released()
                     onWithGroupChanged: if (withGroup) snapper.groupHeld(frame)
                     onDraggingChanged: {
-                        if (dragging) {
+                        if (dragging && inMaximized) {
+                            workspace.fannedDragged(frame)
+                        } else if (dragging) {
                             snapper.dragStarted(frame)
                             // What's dragged swings as one, turned by this one (ComponentFrame.qml swing)
                             for (const f of workspace.frames())
@@ -1510,13 +1594,15 @@ Flickable {
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
                     // It's maximized, with its whole group. A fanned one swaps places with the one it's behind first.
                     onClicked: (scenePosition) => {
-                        if (frame.fanned)
+                        if (inMaximized)
+                            workspace.fannedClicked(frame)
+                        else if (frame.fanned)
                             workspace.bringToFront(frame)
                         // Not while gliding to a zoom level: going back out would return to a zoom between the two
                         else if (!fitGlide.running)
                             workspace.componentClicked(frame)
                     }
-                    // The ones fanned behind it, side by side while the pointer is on them (openFan)
+                    // The ones fanned behind it, laid out while the pointer is on them (openFan)
                     fanOpen: workspace.openFan === frame
                     fanSpace: fanOpen ? workspace.fanSpaceOf(frame) : Qt.rect(0, 0, 0, 0)
                     // Into its fan, or out of it (arrangeFans()), once the model has changed

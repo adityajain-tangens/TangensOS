@@ -13,7 +13,9 @@ import QtQuick.Effects
 // The other components are reached through the lens (LensItem.qml), which can show one here too. One on its own is as big
 // as fits in nearly the whole window (MaximizedSize.qml area()), and its corners resize it, like on the workspace. Several
 // are in columns, one or two in each (columns): bars between them resize them, and dragged by its tab, one goes to another
-// column. How they're left is kept with the workspace. Above each, at the right, a glass button makes that one fill the
+// column. How they're left is kept with the workspace. Those fanned behind them stay behind them, peeking out of their left
+// side. A click on one swaps the two (swapIn()), and it can be dragged out, to a column of its own (pullOut()). Dropped on the
+// middle of another, a component is fanned behind it (fanCarried()). Above each, at the right, a glass button makes that one fill the
 // window, or puts it back among the others (toggleFilled()), and a glass X button deletes it.
 // Clicking outside them shrinks them all back to their places and hands them back to the workspace, while the
 // workspace flies back out to where it was. Being the
@@ -53,14 +55,17 @@ Item {
     // The one filling the whole window, in front of the others, which are hidden meanwhile, as is everything at the bottom
     // of the window (Main.qml). Null when none does.
     property ComponentFrame filledFrame: null
+    onFilledFrameChanged: {
+        for (const frame of frames)
+            frame.fanHidden = frame === filledFrame
+    }
     // Makes this one fill the window, or puts it back in its place
     function toggleFilled(frame) {
         if (shrinking || switching || carrying || handling)
             return
         // One resized here keeps its shape from now on, not the window's
         if (resizedFrames.includes(frame) && filledFrame === null) {
-            if (!frame.place.fanned)
-                workspace.reshape(frame.place, frame.aspect)
+            workspace.reshape(frame.place, frame.aspect)
             const changed = Array.from(aspects)
             changed[frames.indexOf(frame)] = frame.aspect
             resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
@@ -87,7 +92,7 @@ Item {
     // The shape (width divided by height) of each shown component, in the same order as frames
     property list<real> aspects
 
-    // True to maximize a component's whole group with it, and the ones fanned behind them. False: just it.
+    // True to maximize a component's whole group with it. False: just it.
     readonly property bool maximizeFan: true
     // Several are shown in columns, side by side, scrolled sideways: one in each, or two, one above the other. Each is
     // { width: in columnWidths, frames: the one or two in it, from the top, heights: how much of the height each takes,
@@ -170,11 +175,25 @@ Item {
         const height0 = col.heights[at.r] === 1 ? place.height : Math.round(col.heights[at.r] * stripHeight)
         const width0 = Math.min(columnSpan(at.c), Math.max(smallestOf(frames[i]).width,
                                                            Math.round((col.widths?.[at.r] ?? col.width) * columnWidth)))
+        // Its fan is in its column too, on the left
+        const room = fanSpace(frames[i], width0, height0)
         // At the bottom: the second one, or one being made smaller from its top
-        return Qt.rect(columnX(at.c), at.r === 1 || col.atBottom ? place.y + place.height - height0 : place.y, width0, height0)
+        return Qt.rect(columnX(at.c) + room, at.r === 1 || col.atBottom ? place.y + place.height - height0 : place.y, width0 - room, height0)
+    }
+    // The space one this big needs on its left for the ones fanned behind it: none without any, or while it fills the window
+    function fanSpace(frame, width, height) {
+        return frame.place.hasFan && frame !== filledFrame ? workspace.fanReach(width, height, true) : 0
+    }
+    // Where one shown on its own goes, with that space: this slot, made smaller when there's not enough beside it
+    function besideFan(slot, frame) {
+        const short = fanSpace(frame, slot.width, slot.height) - (slot.x - 12)
+        if (!frame.place.hasFan || frame === filledFrame || short <= 0)
+            return slot
+        const w = slot.width - short, h = slot.height * w / slot.width
+        return Qt.rect(Math.round(slot.x + short), Math.round(slot.y + (slot.height - h) / 2), Math.round(w), Math.round(h))
     }
 
-    // The columns these are shown in, in the order they have on the workspace (inOrder()): two that were in one the last
+    // The columns these are shown in, in the order they have on the workspace, which they're given in: two that were in one the last
     // time (WorkspaceModel maximizedColumns), and are still next to each other, share it again, the first of them at the top;
     // new ones share them two by two. The first time, the first has a column of its own. One opened from a copy is kept by
     // the copy's id, so it can have another place in each group it's in.
@@ -182,11 +201,11 @@ Item {
         const saved = savedColumns(id => all.some(f => f.place.componentId === id))
             .map(col => ({ width: col.width, frames: col.ids.map(id => all.find(f => f.place.componentId === id)),
                             heights: col.heights, widths: col.widths }))
-        const order = inOrder(all, saved.reduce((list, col) => list.concat(col.frames), [])), cols = []
-        for (let i = 0; i < order.length;) {
-            const was = saved.find(col => col.frames.includes(order[i]))
-            const both = i + 1 < order.length && was === saved.find(col => col.frames.includes(order[i + 1])) && (i > 0 || saved.length > 0)
-            const frames = order.slice(i, i + (both ? 2 : 1))
+        const cols = []
+        for (let i = 0; i < all.length;) {
+            const was = saved.find(col => col.frames.includes(all[i]))
+            const both = i + 1 < all.length && was === saved.find(col => col.frames.includes(all[i + 1])) && (i > 0 || saved.length > 0)
+            const frames = all.slice(i, i + (both ? 2 : 1))
             // Where each was in it
             const at = frames.map(f => was?.frames.indexOf(f) ?? 0)
             cols.push({ width: was?.width ?? 0, frames: frames, heights: both ? at.map(r => was?.heights[r] ?? 0.5) : [1],
@@ -198,23 +217,6 @@ Item {
         for (const col of cols)
             col.width = col.width || newWidth(cols.length)
         return filled(cols)
-    }
-    // These, in the order they're shown: the workspace's, which `all` is in. The fanned ones aren't in a row there, so they
-    // stay where they were put here the last time (`before`), as long as the others' order hasn't changed since.
-    function inOrder(all, before) {
-        const row = all.filter(f => !f.place.fanned), kept = before.filter(f => !f.place.fanned)
-        if (row.filter(f => kept.includes(f)).some((f, i) => f !== kept[i]))
-            return all
-        const order = before.slice()
-        // New ones: before the next one of the row, a fanned one after the one before it
-        for (let i = row.length - 1; i >= 0; i--)
-            if (!order.includes(row[i]))
-                order.splice(i + 1 < row.length ? order.indexOf(row[i + 1]) : order.length, 0, row[i])
-        all.forEach((f, i) => {
-            if (!order.includes(f))
-                order.splice(i > 0 ? order.indexOf(all[i - 1]) + 1 : 0, 0, f)
-        })
-        return order
     }
     // The saved columns, with only the components whose id passes `wanted`
     function savedColumns(wanted) {
@@ -235,7 +237,7 @@ Item {
             columns.map(col => ({ width: col.width, ids: col.frames.map(f => f.place.componentId), heights: col.heights,
                                   widths: col.widths ?? [] })))
         // Their groups on the workspace get the same order: each column's top one, then its bottom one
-        workspace.orderRows(columns.reduce((all, col) => all.concat(col.frames), []).map(f => f.place).filter(f => !f.fanned))
+        workspace.orderRows(columns.reduce((all, col) => all.concat(col.frames), []).map(f => f.place))
     }
 
     // These columns after a change: none empty, and one on its own as wide as the window
@@ -583,7 +585,7 @@ Item {
             return filledSlot(i)
         if (strip)
             return i < frames.length ? stripSlot(i) : Qt.rect(0, 0, 0, 0)
-        const slot = layout[slotOf(i)], frame = frames[i]
+        const frame = frames[i], slot = frame ? besideFan(layout[slotOf(i)], frame) : layout[slotOf(i)]
         if (!frame || !twoTabRows(frame, slot.width))
             return slot
         return Qt.rect(slot.x, slot.y + closeSpace, slot.width, slot.height - closeSpace)
@@ -696,9 +698,13 @@ Item {
     // they go back as it moves on.
     property var carriedStart: []
     property real carriedShift: 0
+    // The shown one it'll be fanned behind if let go now, or null: the pointer is on the middle of it
+    property ComponentFrame fanTarget: null
+    onCarryingChanged: if (!carrying) fanTarget = null
     // Makes room where it's carried now: over a column, at the top or bottom of it, the one there shrinking to share it
     // (with two there, the one in its place goes on to a new column after it); near the column's sides, before or after it.
     // One as tall as the window never shares a column: it only goes before or after it, whichever half it's over.
+    // Over the middle of another one, it's fanned behind it instead: they're all where they were then.
     function makeRoom() {
         if (!carrying || pager.running)
             return
@@ -710,12 +716,18 @@ Item {
         const across = (x - columnX(c, start)) / columnSpan(c, start), full = start[from.c].heights[from.r] === 1
         const side = c === from.c ? 0 : full ? 0.5 : 0.15
         const place = MaximizedSize.area(width, height)
+        // The one it's over, and how far down it
+        const col = start[c], r = col.frames.length === 2 && carriedAt.y > place.y + col.heights[0] * stripHeight + stripGap / 2 ? 1 : 0
+        const tall = col.heights[r] === 1 ? place.height : col.heights[r] * stripHeight
+        const down = (carriedAt.y - (r === 1 ? place.y + place.height - tall : place.y)) / tall, edge = full ? 0 : 0.25
+        fanTarget = col.frames[r] !== carriedFrame && across >= 0.25 && across <= 0.75 && down >= edge && down <= 1 - edge
+            && workspace.canFan(carriedFrame.place, col.frames[r].place) ? col.frames[r] : null
         const to = across < side ? { c: c, fresh: true } : across >= 1 - side ? { c: c + 1, fresh: true }
                  : { c: c, r: carriedAt.y < place.y + place.height / 2 ? 0 : 1 }
         // Over or right beside the column it had to itself: back in it
         if (alone && (c === from.c || to.fresh && to.c === from.c + 1))
             Object.assign(to, { c: from.c, fresh: true })
-        const cols = moved(start, carriedFrame, to)
+        const cols = fanTarget !== null ? copyOf(start) : moved(start, carriedFrame, to)
         if (orderOf(cols) === orderOf(columns))
             return
         slideAfter(() => {
@@ -724,7 +736,7 @@ Item {
             // Its column comes where the one it's over was, under the pointer, or last, where they ended. (A full one's only
             // trades places: it's there.)
             const at = placeIn(columns, carriedFrame).c, end = columnX(start.length, start) - stripGap
-            carriedShift = full ? 0 : columnX(at) - Math.min(columnX(to.c, start), end - columnSpan(at))
+            carriedShift = full || fanTarget !== null ? 0 : columnX(at) - Math.min(columnX(to.c, start), end - columnSpan(at))
             scroller.contentX = scrolled + carriedShift
         })
     }
@@ -761,7 +773,7 @@ Item {
         when: view.frontFrame !== null
     }
     function pickUp(frame, at) {
-        if (glide.running || pager.running)
+        if (pulled === null && (glide.running || pager.running))
             return
         carriedFrame = frame
         carriedFrom = Qt.point(frame.x, frame.y)
@@ -785,8 +797,10 @@ Item {
         frame.swingPivot = Qt.binding(() => Qt.point(frame.width * grab.x / size.width, frame.height * grab.y / size.height))
         frame.startSwing()
         carrying = true
-        carriedShrink.start()
-        frame.heldLayout = Qt.size(frame.heldLayout.width, frame.heldLayout.height)
+        // One from a fan is small already
+        if (pulled === null)
+            carriedShrink.start()
+        frame.heldLayout = pulled === null ? Qt.size(frame.heldLayout.width, frame.heldLayout.height) : Qt.size(0, 0)
         frame.opacity = Qt.binding(() => 0.85)
     }
     // Moved this far from where it was picked up, the pointer now at `at`
@@ -798,9 +812,18 @@ Item {
         makeRoom()
     }
     function letGo() {
-        if (!carrying)
+        if (!carrying) {
+            endPull()
             return
+        }
+        // A moment later: it takes away the row this drag can be on
+        if (fanTarget !== null) {
+            Qt.callLater(fanCarried)
+            return
+        }
         carriedShrink.stop()
+        endPull()
+        workspace.arrangeFans()
         slideAfter(() => {
             carrying = false
             scroller.contentX = stopFor(carriedFrame)
@@ -937,9 +960,14 @@ Item {
     function show(wanted, from, side) {
         if (shrinking || switching || carrying)
             return
-        // Its group comes with it, and the ones fanned behind them, each from where it's drawn
+        // In the fan of one shown: in front of it
+        if (frames.includes(wanted.parent)) {
+            swapIn(wanted)
+            return
+        }
+        // Its group comes with it, each from where it's drawn
         if (maximizeFan && frames.length === 0) {
-            const all = toShow(workspace.shownWith(wanted))
+            const all = toShow(workspace.rowOf(wanted))
             if (all.length > 1) {
                 showGroup(wanted.original ?? wanted, all)
                 return
@@ -985,12 +1013,19 @@ Item {
         frames = ordered
         // The first one: the workspace flies in with it, its place there ending up exactly where it's shown here
         if (frames.length === 1)
-            flyIn(component, layout[0])
+            flyIn(component, besideFan(layout[0], component))
         glideTo(frameSlots())
     }
     // Takes a component off the workspace into this view, at this place here
     function lift(component, at) {
+        // Its fan comes along, gliding from how it's drawn (it can be open) to how it is here
+        const scale = at.width / component.width
+        const fan = workspace.fannedBehind(component.place).filter(f => f.parent === component)
+        const starts = fan.map(f => Qt.rect(f.x * scale, f.y * scale, f.width * scale, f.height * scale))
+        if (workspace.openFan === component)
+            workspace.openFan = null
         component.maximized = true
+        component.visible = true
         component.parent = view
         component.x = at.x
         component.y = at.y
@@ -998,6 +1033,144 @@ Item {
         component.height = at.height
         // One from a fan straightens on the way
         component.rotation = 0
+        fan.forEach((f, i) => f.glideFan(starts[i]))
+        // A copy's fan goes to the one shown for it
+        Qt.callLater(workspace.arrangeFans)
+    }
+    // Where one in a fan is drawn here, straightened
+    function drawnRect(card) {
+        const middle = card.mapToItem(view, card.width / 2, card.height / 2)
+        return Qt.rect(middle.x - card.width / 2, middle.y - card.height / 2, card.width, card.height)
+    }
+    // One resized here takes its shape on the workspace now, as when they shrink back
+    function keepShape(frame) {
+        if (!resizedFrames.includes(frame))
+            return
+        workspace.reshape(frame.place, frame.aspect)
+        resizedFrames = Array.from(resizedFrames).filter(f => f !== frame)
+    }
+    // One in the fan of a shown one is being dragged out: it gets a column of its own, right after that one's, and is carried
+    // from there like any other (pickUp()), but at the size it has in the fan.
+    // The one whose drag carries it: itself, or the copy it's shown for
+    property ComponentFrame pulled: null
+    function pullOut(card) {
+        const host = card.parent as ComponentFrame, at = frames.indexOf(host), shown = card.original ?? card
+        if (shrinking || switching || carrying || handling || filledFrame !== null || at < 0 || frames.includes(shown)
+            || shown === goingBack || workspace.swappedBack !== null)
+            return
+        const from = drawnRect(card), press = view.mapFromItem(null, card.dragPressPoint)
+        keepShape(host)
+        pager.stop()
+        pulled = card
+        card.pulledOut = true
+        workspace.takeFromFan(card, host, () => slideAfter(() => {
+            if (shown !== card) {
+                shown.openedFrom = card
+                // It keeps the drag, unseen
+                card.opacity = 0
+            }
+            lift(shown, from)
+            const cols = strip ? copyOf(columns) : [{ width: newWidth(2), frames: [host], heights: [1], widths: [] }]
+            cols.splice(placeIn(cols, host).c + 1, 0, { width: newWidth(cols.length + 1), frames: [shown], heights: [1], widths: [] })
+            aspects = Array.from(aspects).concat([card.area.width / Math.max(1, card.area.height)])
+            frames = Array.from(frames).concat([shown])
+            columns = cols
+        }))
+        pickUp(shown, press)
+    }
+    Connections {
+        target: view.pulled
+        function onDragPointChanged() {
+            const frame = view.pulled, at = frame.dragPoint, press = frame.dragPressPoint
+            if (frame.dragging)
+                view.carry(at.x - press.x, at.y - press.y, view.mapFromItem(null, at))
+        }
+        function onDraggingChanged() {
+            if (!view.pulled.dragging)
+                view.letGo()
+        }
+    }
+    function endPull() {
+        if (pulled === null)
+            return
+        pulled.pulledOut = false
+        if (pulled !== carriedFrame)
+            pulled.opacity = 1
+        pulled = null
+    }
+    // The carried one let go on another (fanTarget): it goes in the fan behind that one, with its own fan
+    function fanCarried() {
+        const frame = carriedFrame, target = fanTarget
+        if (!carrying || target === null)
+            return
+        const place = frame.place
+        carriedShrink.stop()
+        endPull()
+        workspace.putInFan(place, target, workspace.drawnAt(frame), () => {
+            slideAfter(() => {
+                carrying = false
+                carriedFrame = null
+                const cols = copyOf(carriedStart), left = Array.from(aspects)
+                takeOut(cols, frame)
+                columns = frames.length > 2 ? settle(cols) : []
+                left.splice(frames.indexOf(frame), 1)
+                aspects = left
+                frames = Array.from(frames).filter(f => f !== frame)
+                scroller.contentX = strip ? stopFor(target) : 0
+            })
+            lastClicked = target
+            frame.maximized = false
+            frame.heldLayout = Qt.size(0, 0)
+            frame.windowHidden = false
+            frame.opacity = 1
+        })
+        // Shown for a copy, which is what went in the fan: back to its own place
+        if (place !== frame)
+            workspace.takeBack(frame)
+        if (strip)
+            saveColumns()
+        else
+            flyToFirst(slideDuration, slideCurve)
+    }
+    // Puts one fanned behind a shown one in that one's place here, growing from where it's drawn, and that one in the fan
+    // with the others, like on the workspace (Workspace.qml bringToFront()). Returns whether it did.
+    function swapIn(card) {
+        const host = card.parent as ComponentFrame, at = frames.indexOf(host), shown = card.original ?? card
+        if (shrinking || switching || carrying || handling || at < 0 || frames.includes(shown) || shown === goingBack
+            || workspace.swappedBack !== null)
+            return false
+        const from = drawnRect(card)
+        keepShape(host)
+        const swapped = (f) => f === host ? shown : f
+        workspace.bringToFront(card, () => {
+            slideAfter(() => {
+                if (shown !== card)
+                    shown.openedFrom = card
+                lift(shown, from)
+                const shapes = Array.from(aspects)
+                shapes[at] = card.area.width / Math.max(1, card.area.height)
+                aspects = shapes
+                columns = columns.map(col => Object.assign({}, col, { frames: col.frames.map(swapped) }))
+                const wasFilled = filledFrame === host
+                if (carriedFrame === host)
+                    carriedFrame = null
+                frames = Array.from(frames).map(swapped)
+                if (wasFilled)
+                    filledFrame = shown
+            })
+            lastClicked = shown
+            host.maximized = false
+            host.heldLayout = Qt.size(0, 0)
+            host.windowHidden = false
+            host.fanHidden = false
+            host.opacity = 1
+            if (host.place !== host)
+                workspace.takeBack(host)
+        })
+        // On its own, the workspace behind goes along to its new shape there
+        if (!strip)
+            flyToFirst(slideDuration, slideCurve)
+        return true
     }
     // The workspace flies in with the first one, its place there ending up at `to` here
     function flyIn(component, to) {
@@ -1010,16 +1183,13 @@ Item {
     // Shows all of these, in their columns, scrolled to where this one of them is seen
     function showGroup(component, all) {
         roomSide = -1
-        // Where each is drawn now: all of them before any is moved, as the fanned ones move with the one in front
+        // Where each is drawn now
         const places = all.map(f => {
             const from = f.place, middle = from.mapToItem(view, from.width / 2, from.height / 2)
             const w = from.width * workspace.zoom, h = from.height * workspace.zoom
             return Qt.rect(middle.x - w / 2, middle.y - h / 2, w, h)
         })
-        all.forEach((f, i) => {
-            f.betweenFan = f.place.fanned
-            lift(f, places[i])
-        })
+        all.forEach((f, i) => lift(f, places[i]))
         aspects = all.map(f => f.area.width / Math.max(1, f.area.height))
         frames = all
         columns = columnsFor(all)
@@ -1032,7 +1202,7 @@ Item {
     // The workspace flies to the first one shown, its place there ending up exactly where it's shown here on its own.
     // `duration` and `curve`: Workspace.qml fitRect()
     function flyToFirst(duration, curve) {
-        const area = frames[0].place.area, to = layoutOf([aspects[0]])[0]
+        const area = frames[0].place.area, to = besideFan(layoutOf([aspects[0]])[0], frames[0])
         workspace.fitRect(area, to.width / area.width, Qt.point(to.x + to.width / 2, to.y + to.height / 2), duration, curve)
     }
 
@@ -1042,8 +1212,7 @@ Item {
     function reshape(frame, aspect) {
         // In columns, the column gives it its shape: only its place on the workspace takes it
         if (strip) {
-            if (!frame.place.fanned)
-                workspace.reshape(frame.place, aspect)
+            workspace.reshape(frame.place, aspect)
             return
         }
         const changed = Array.from(aspects)
@@ -1061,6 +1230,7 @@ Item {
         if (i < 0 || frames.length < 2 || shrinking || switching)
             return false
         frame.leaving = true
+        endPull()
         carrying = false
         slideAfter(() => {
             if (frame === filledFrame)
@@ -1115,10 +1285,8 @@ Item {
         if (!drop(frame))
             return
         frame.heldLayout = Qt.size(0, 0)
-        if (resized && !frame.place.fanned)
+        if (resized)
             workspace.reshape(frame.place, frame.aspect)
-        // Into its fan, if it's in one
-        frame.rotation = workspace.homeOf(frame).angle
         goingBackFrom = from
         goingBack = frame
         flyToFirst(slideDuration, slideCurve)
@@ -1136,33 +1304,27 @@ Item {
             return
         roomSide = -1
         carrying = false
+        endPull()
+        workspace.setOpenFan(null)
         shrinking = true
         arrived = false
         scroller.cancelFlick()
         pager.stop()
-        for (const frame of frames) {
+        for (const frame of frames)
             frame.leaving = true
-            frame.betweenFan = frame.place.fanned
-        }
-        // (A fanned one's shape isn't changed: it'd push the others on the workspace out of its way)
         for (const frame of resizedFrames)
-            if (!frame.place.fanned)
-                workspace.reshape(frame.place, frame.aspect)
+            workspace.reshape(frame.place, frame.aspect)
         // The workspace flies back out to its view from before, and each one shrinks to where it's drawn there
         const zoom = viewZoom, scroll = viewScroll
         const drawn = (r) => Qt.rect(r.x * zoom - scroll.x, r.y * zoom - scroll.y, r.width * zoom, r.height * zoom)
-        const front = (Array.from(frames).find(f => !f.place.fanned) ?? frames[0]).place
+        const front = frames[0].place
         const first = drawn(front.area)
         workspace.fitRect(front.area, zoom, Qt.point(first.x + first.width / 2, first.y + first.height / 2))
-        // Each to where it's drawn there: a fanned one, into its fan again
-        const homes = frames.map(f => workspace.homeOf(f))
-        glideTo(homes.map(home => drawn(home.area)))
-        frames.forEach((frame, i) => {
-            frame.rotation = homes[i].angle
-            // Laid out once, for there, and only stretched on the way
-            if (strip)
-                frame.heldLayout = frame.layoutFor(homes[i].area.width, homes[i].area.height)
-        })
+        glideTo(frames.map(f => drawn(f.place.area)))
+        // Laid out once, for there, and only stretched on the way
+        if (strip)
+            for (const frame of frames)
+                frame.heldLayout = frame.layoutFor(frame.place.area.width, frame.place.area.height)
     }
 
     // Goes over to this component (from the lens, LensItem.qml), instead of the ones shown, like the prototype's
@@ -1344,7 +1506,6 @@ Item {
                 // (In columns, or filling the window, it stays held)
                 if (!view.strip && frame !== view.filledFrame || view.shrinking)
                     frame.heldLayout = Qt.size(0, 0)
-                frame.betweenFan = false
             }
             view.sliding = false
             if (view.shrinking) {
@@ -2307,6 +2468,20 @@ Item {
         }
     }
 
+    // Round the one the carried one will be fanned behind
+    Rectangle {
+        z: 2
+        visible: view.fanTarget !== null
+        x: (view.fanTarget?.x ?? 0) - 4
+        y: (view.fanTarget?.y ?? 0) - 4
+        width: (view.fanTarget?.width ?? 0) + 8
+        height: (view.fanTarget?.height ?? 0) + 8
+        radius: (view.fanTarget?.radius ?? 0) + 4
+        color: "transparent"
+        border.color: "#5b5bd6"
+        border.width: 3
+    }
+
     // Clicks anywhere outside them shrink them back, and nothing behind gets clicks or wheel turns meanwhile. While the bar
     // at the bottom is being typed in, a click only leaves that, like on the workspace.
     // Behind everything else here.
@@ -2373,7 +2548,12 @@ Item {
                     const p = f.mapFromItem(outside, mouse.x, mouse.y)
                     return p.x >= 0 && p.x <= f.width && p.y >= -view.tabSpace(f) * view.scaleOf(f) && p.y <= f.height
                 })
-                if (!onFrame)
+                // ... and those on their fans, which swap one in
+                const onFan = view.workspace.swappedBack !== null || view.workspace.allFrames().some(f => {
+                    const p = f.mapFromItem(outside, mouse.x, mouse.y)
+                    return f.inMaximized && f.visible && p.x >= 0 && p.x <= f.width && p.y >= 0 && p.y <= f.height
+                })
+                if (!onFrame && !onFan)
                     view.hide()
             }
             // In columns, two fingers sideways on the trackpad scroll them. Page by page: one column each time the fingers

@@ -57,11 +57,18 @@ ApplicationWindow {
             enabled: maximizedView.frames.length === 0
             barTyping: searchBar.typing
             onComponentClicked: (frame) => maximizedView.show(frame)
+            onFannedClicked: (frame) => maximizedView.swapIn(frame)
+            onFannedDragged: (frame) => maximizedView.pullOut(frame)
+            fansHeld: maximizedView.carrying || maximizedView.handling || maximizedView.shrinking || maximizedView.switching
             onAskAbout: (context, scenePosition) => askPopup.ask(context, scenePosition)
             // A web page that closed itself, like a sign-in page once it's done: its component is deleted. If it's the only
-            // one maximized, they shrink back first, and it's deleted once it's back on the workspace.
+            // one maximized, they shrink back first, and it's deleted once it's back on the workspace. With others fanned
+            // behind it, the first of them takes its place.
             onCloseWanted: (frame) => {
-                if (!frame.maximized || maximizedView.drop(frame))
+                const place = frame.place, next = frame.maximized ? workspace.fannedBehind(place)[0] : undefined
+                if (next !== undefined && maximizedView.swapIn(next))
+                    workspace.remove(place)
+                else if (!frame.maximized || maximizedView.drop(frame))
                     workspace.remove(frame)
                 else {
                     closeAfterHide.frame = frame.place
@@ -139,7 +146,7 @@ ApplicationWindow {
             else
                 add(action, text)
         }
-        // One that's on the workspace already: opened like when it's clicked there, with the one it's fanned behind; or
+        // One that's on the workspace already: opened like when it's clicked there, or the one it's fanned behind; or
         // beside the ones shown, from a copy of it that joins their group
         function openFound(frame) {
             if (maximizedView.frames.length > 0)
