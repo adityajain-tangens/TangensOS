@@ -255,6 +255,9 @@ Item {
             if (now.x !== last.x || now.y !== last.y || now.width !== last.width || now.height !== last.height) {
                 last = now
                 placed = false
+            } else if (behind.pressed()) {
+                // Held still in the middle of a drag: the app would become the active one, and that ends the drag
+                return
             } else if (!placed) {
                 // Only tried once per spot: without the permission, macOS would keep asking
                 placed = true
@@ -264,7 +267,7 @@ Item {
                 apps.placeWindow(snapshot.pid, snapshot.windowId, now)
                 ended = apps.windowRect(snapshot.pid, snapshot.windowId)
                 takeSize()
-            } else if (!behind.pressed()) {
+            } else {
                 const window = apps.windowRect(snapshot.pid, snapshot.windowId)
                 if (window.width <= 0)
                     return
