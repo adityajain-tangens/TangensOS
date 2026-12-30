@@ -29,7 +29,7 @@ Rectangle {
     // The name typed for it, when it was on its own and its title was edited. Empty for none.
     required property string customName
     // The id of the component it's fanned behind, when it was dragged onto one (Workspace.qml arrangeFans()), and
-    // where it is in that fan. Fanned, it's drawn inside that one, behind it, peeking out of one side, with its glow
+    // where it is in that fan. Fanned, it's drawn inside that one, behind it, peeking out of its left side, with its glow
     // in that one's colour and its shadow hidden.
     required property string stackedOn
     required property int stackOrder
@@ -43,7 +43,7 @@ Rectangle {
     readonly property string kind: original?.item ?? item
     // Its place among the others fanned behind the same one: the later ones over the earlier ones
     property real fanZ: -1
-    // True while the ones fanned behind it are laid out side by side next to it (Workspace.qml openFan), and the space
+    // True while the ones fanned behind it are laid out one under the other next to it (Workspace.qml openFan), and the space
     // they're in then, gaps included, so they stay as the pointer goes from one to the next
     property bool fanOpen: false
     property rect fanSpace

@@ -11,7 +11,7 @@ import QtQuick
 // group maximized, with the ones fanned behind them, where what's in them can be used.
 // Both levels show the same layout, and the same can be done at both. Components snapped side by side are a group: one
 // row, their tops lined up, in the order they're maximized in (MaximizedViewItem.qml columns). One dropped on another is
-// fanned behind it. The two have nothing to do with each other: any of a group can have a fan.
+// fanned behind it, peeking out of its left side. Any of a group can have a fan: there's extra space for it before that one.
 // Two fingers on the trackpad drag it, like the mouse does.
 Flickable {
     id: workspace
@@ -125,10 +125,12 @@ Flickable {
         return allFrames().filter(f => f.stackedOn === host.componentId).sort((a, b) => a.stackOrder - b.stackOrder)
     }
 
-    // Puts a component in the fan behind another: it, and the ones fanned behind it
+    // Puts a component in the fan behind another: it, and the ones fanned behind it. That one's group makes room for the fan.
     function fan(frame, target) {
+        const row = rowOf(target).filter(f => f !== frame)
         components.setStackedOn(frame.index, target.componentId)
         arrangeFans()
+        layRow(row)
     }
 
     // Newly fanned, it's maximized right after the one it's behind, not in the column it was in before
@@ -142,17 +144,19 @@ Flickable {
     // Takes a fanned component out of its fan as it starts being dragged: back to its own size, the spot it was pressed
     // on staying under the pointer. Returns the one it was fanned behind, to go back to if it's let go over others.
     function pullOut(frame) {
-        const host = frame.parent as ComponentFrame
+        const host = frame.parent as ComponentFrame, row = rowOf(host)
         const p = frame.mapFromItem(null, frame.dragPressPoint.x, frame.dragPressPoint.y)
         const at = componentLayer.mapFromItem(null, frame.dragPressPoint.x, frame.dragPressPoint.y)
         components.setStackedOn(frame.index, "", Math.round(at.x - p.x / frame.width * frame.area.width),
                                 Math.round(at.y - p.y / frame.height * frame.area.height))
         arrangeFans()
+        // With no fan left, its group closes up. Nothing gets in the way of others by that.
+        layRow(row, row[0], [])
         return host
     }
 
     // A fanned component clicked: it swaps places with the one it's behind, at its own size, its top-left corner where
-    // that one's was. That one goes in the fan, and its group and the others make room.
+    // that one's was. That one goes in the fan, and its group and the others make room. Then it's maximized (swapWait).
     function bringToFront(frame) {
         const host = frame.parent as ComponentFrame
         if (host === null || swappedBack !== null)
@@ -188,12 +192,19 @@ Flickable {
             const frame = workspace.swappedBack
             workspace.swappedBack = null
             workspace.arrangeFans(new Map([[frame, workspace.drawnAt(frame)]]))
+            // The one that came to the front is maximized, like one that's clicked there (onClicked)
+            const front = workspace.allFrames().find(f => f.componentId === frame.stackedOn)
+            if (front !== undefined && !fitGlide.running)
+                workspace.componentClicked(front)
         }
     }
 
-    // The areas of these components side by side, one gap apart, their tops lined up, the first one at (x, y)
+    // The areas of these components side by side, one gap apart, their tops lined up, the first one at (x, y). One with a
+    // fan has the space for it before it too, unless it's the first.
     function rowAreas(row, x, y) {
-        return row.map(f => {
+        return row.map((f, i) => {
+            if (i > 0)
+                x += fanRoom(f)
             const area = Qt.rect(x, y, f.area.width, f.area.height)
             x += f.area.width + components.componentGap
             return area
@@ -213,7 +224,7 @@ Flickable {
     // Makes these components a group, in this order. This one of them stays where it is, and the others go beside it. Other
     // groups in the way are moved aside: from where they are, or from where they were (`others`), when given.
     function layRow(row, still = row[0], others = rowsOf(laidOut().filter(f => !row.includes(f)))) {
-        const before = row.slice(0, row.indexOf(still)).reduce((sum, f) => sum + f.area.width + components.componentGap, 0)
+        const before = rowAreas(row, 0, 0)[row.indexOf(still)].x
         const areas = rowAreas(row, still.area.x - before, still.area.y)
         putRows([{ frames: row, areas: areas }].concat(clearOf(areas, others)))
         Qt.callLater(syncGroupNames)
@@ -292,7 +303,7 @@ Flickable {
         }
     }
 
-    // The component whose fan is open: the ones behind it laid out side by side next to it, while the pointer is on
+    // The component whose fan is open: the ones behind it laid out one under the other next to it, while the pointer is on
     // them or between them. Null when none is. It closes a moment after the pointer leaves.
     property ComponentFrame openFan: null
     readonly property ComponentFrame pointedFan: hoverQuiet ? null
@@ -312,36 +323,29 @@ Flickable {
         onTriggered: workspace.openFan = null
     }
 
-    // The side of this one its fan peeks out of: the top, unless another component is snapped there; then the left,
-    // the right or the bottom, the first that's free. The top when none is.
-    function fanSideOf(host) {
-        const taken = []
-        for (const other of frames()) {
-            if (other === host || !beside(host.area, other.area))
-                continue
-            const a = host.area, b = other.area
-            taken.push(gapX(a, b) >= gapY(a, b) ? (b.x < a.x ? "left" : "right") : (b.y < a.y ? "top" : "bottom"))
-        }
-        return ["top", "left", "right", "bottom"].find(side => !taken.includes(side)) ?? "top"
+    // How far a closed fan behind a component this big reaches past its left side, its turned corners too
+    function fanReach(host) {
+        return Math.round(host.area.width * 0.14 + host.area.height * 0.04)
+    }
+    // The extra space a component needs on its left for its fan: none without one
+    function fanRoom(host) {
+        return allFrames().some(f => f.stackedOn === host.componentId) ? fanReach(host) : 0
     }
 
-    // Where a fanned component goes, in the one it's behind: smaller than it, keeping its own shape, spread along the
-    // side it peeks out of so the fan reaches across 3/4 of that side, each turned a little more than the one before,
-    // like cards fanned out in a hand. While its fan is open, straight and side by side instead (openFanPlaces()).
-    // A fanned card's size: its own shape, fitted in half the side's length along it and 60% of the component the other
-    // way. Smaller the more there are, so each one still shows at least a third of itself past the one after it: n cards
-    // are 1 + (n - 1) / 3 cards long across the fan, which reaches across 3/4 of the side. The same open or closed.
+    // A fanned card's size: its own shape, fitted in half the height of the one it's behind and 60% of its width.
+    // Smaller the more there are, so each one still shows at least a third of itself past the one after it: n cards
+    // are 1 + (n - 1) / 3 cards long down the fan, which reaches down 3/4 of the side. The same open or closed.
     function fanCardSize(host, f) {
         const w = host.area.width, h = host.area.height
-        const side = fanSideOf(host)
-        const across = side === "top" || side === "bottom"
-        const length = across ? w : h
-        const most = Math.min(length * 0.5, length * 0.75 / (1 + (fannedBehind(host).length - 1) / 3))
+        const most = Math.min(h * 0.5, h * 0.75 / (1 + (fannedBehind(host).length - 1) / 3))
         const aspect = f.area.width / Math.max(1, f.area.height)
-        const width = Math.min(across ? most : w * 0.6, (across ? h * 0.6 : most) * aspect)
+        const width = Math.min(w * 0.6, most * aspect)
         return { width: width, height: width / aspect }
     }
 
+    // Where a fanned component goes, in the one it's behind: smaller than it, keeping its own shape, peeking out of its
+    // left side, spread down it so the fan reaches down 3/4 of that side, each turned a little more than the one before,
+    // like cards fanned out in a hand. While its fan is open, straight and one under the other instead (openFanPlaces()).
     function fanPlace(frame, host = frame.parent as ComponentFrame) {
         const all = host !== null ? fannedBehind(host) : []
         // None, for a moment, as it's swapped with the one it's behind
@@ -352,49 +356,29 @@ Flickable {
         if (host.fanOpen)
             return Object.assign({ angle: 0, z: -1 + i * 0.01 }, openFanPlaces(host)[i])
         // Its size once it's there, so they go straight to their places while it glides to it
-        const w = host.area.width, h = host.area.height
-        const side = fanSideOf(host)
-        const across = side === "top" || side === "bottom"
-        const length = across ? w : h, span = length * 0.75
-        const sizeOf = (f) => fanCardSize(host, f)
-        const size = sizeOf(frame)
-        const alongOf = (s) => across ? s.width : s.height
-        // The first card's near edge at the start of the fan, the last one's far edge at its end, the middles of
+        const w = host.area.width, h = host.area.height, span = h * 0.75
+        const size = fanCardSize(host, frame)
+        // The first card's top at the start of the fan, the last one's bottom at its end, the middles of
         // the ones between spread evenly. One on its own sits in the middle.
-        const first = alongOf(sizeOf(all[0] ?? frame)), last = alongOf(sizeOf(all[all.length - 1] ?? frame))
-        const from = (length - span) / 2 + first / 2, to = (length + span) / 2 - last / 2
-        const middle = all.length > 1 ? from + (to - from) * t : length / 2
-        // How far it peeks out (never more than half of it), and how far it's turned (degrees)
-        const peek = Math.min((across ? h : w) * 0.14, (across ? size.height : size.width) / 2)
-        const angle = 4 - 12 * t
-        const place = { width: size.width, height: size.height, z: -1 + i * 0.01 }
-        switch (side) {
-        case "left": return Object.assign(place, { x: -peek, y: middle - size.height / 2, angle: -angle })
-        case "right": return Object.assign(place, { x: w + peek - size.width, y: middle - size.height / 2, angle: angle })
-        case "bottom": return Object.assign(place, { x: middle - size.width / 2, y: h + peek - size.height, angle: -angle })
-        default: return Object.assign(place, { x: middle - size.width / 2, y: -peek, angle: angle })
-        }
+        const first = fanCardSize(host, all[0]).height, last = fanCardSize(host, all[all.length - 1]).height
+        const from = (h - span) / 2 + first / 2, to = (h + span) / 2 - last / 2
+        const middle = all.length > 1 ? from + (to - from) * t : h / 2
+        // It peeks out never more than half of it
+        return { x: -Math.min(w * 0.14, size.width / 2), y: middle - size.height / 2, width: size.width, height: size.height,
+                 angle: 12 * t - 4, z: -1 + i * 0.01 }
     }
 
-    // Where the ones fanned behind this one go while its fan is open, in order: in a row along the top or bottom, or a
-    // column along the left or right, a gap apart and a gap from it, in the middle of that side. Each keeps the size it
-    // has in the closed fan, so the row can be longer than the side.
+    // Where the ones fanned behind this one go while its fan is open, in order: in a column along its left side, a gap
+    // apart and a gap from it, in the middle of that side, over what's there. Each keeps the size it has in the closed
+    // fan, so the column can be longer than the side.
     function openFanPlaces(host) {
-        const w = host.area.width, h = host.area.height, g = components.componentGap
-        const side = fanSideOf(host)
-        const across = side === "top" || side === "bottom"
+        const g = components.componentGap
         const sizes = fannedBehind(host).map(f => fanCardSize(host, f))
-        const total = sizes.reduce((sum, s) => sum + (across ? s.width : s.height), 0) + g * Math.max(0, sizes.length - 1)
-        let at = ((across ? w : h) - total) / 2
+        let y = (host.area.height - sizes.reduce((sum, s) => sum + s.height, 0) - g * Math.max(0, sizes.length - 1)) / 2
         return sizes.map(s => {
-            const start = at
-            at += (across ? s.width : s.height) + g
-            switch (side) {
-            case "left": return { x: -g - s.width, y: start, width: s.width, height: s.height }
-            case "right": return { x: w + g, y: start, width: s.width, height: s.height }
-            case "bottom": return { x: start, y: h + g, width: s.width, height: s.height }
-            default: return { x: start, y: -g - s.height, width: s.width, height: s.height }
-            }
+            const place = { x: -g - s.width, y: y, width: s.width, height: s.height }
+            y += s.height + g
+            return place
         })
     }
 
@@ -404,17 +388,8 @@ Flickable {
         const places = openFanPlaces(host)
         if (places.length === 0)
             return Qt.rect(0, 0, 0, 0)
-        const w = host.area.width, h = host.area.height
-        const side = fanSideOf(host)
-        const space = places.map(p => Qt.rect(p.x, p.y, p.width, p.height)).reduce(unite)
-        // As far out as a closed one reaches, its turned corners too
-        const out = side === "top" || side === "bottom" ? h * 0.14 + w * 0.04 : w * 0.14 + h * 0.04
-        switch (side) {
-        case "left": return unite(space, Qt.rect(-out, h * 0.1, out, h * 0.8))
-        case "right": return unite(space, Qt.rect(w, h * 0.1, out, h * 0.8))
-        case "bottom": return unite(space, Qt.rect(w * 0.1, h, w * 0.8, out))
-        default: return unite(space, Qt.rect(w * 0.1, -out, w * 0.8, out))
-        }
+        const h = host.area.height, out = fanReach(host)
+        return unite(places.map(p => Qt.rect(p.x, p.y, p.width, p.height)).reduce(unite), Qt.rect(-out, h * 0.1, out, h * 0.8))
     }
 
     // Puts each fanned component inside the one it's behind, drawn behind it (fanPlace()), and each one that's no longer
@@ -525,10 +500,11 @@ Flickable {
         return Math.max(a.y - (b.y + b.height), b.y - (a.y + a.height))
     }
 
-    // Joined: side by side, one gap apart (the space the model keeps between components), their tops lined up. (A pixel off
-    // either way still counts.)
+    // Joined: these two components are side by side, one gap apart (the space the model keeps between components), their
+    // tops lined up. (A pixel off either way still counts.) The right one's fan can be between them, with its space.
     function touching(a, b) {
-        return Math.abs(gapX(a, b) - components.componentGap) <= 1 && Math.abs(a.y - b.y) <= 1
+        const over = gapX(a.area, b.area) - components.componentGap
+        return Math.abs(a.area.y - b.area.y) <= 1 && over >= -1 && (over <= 1 || over <= fanRoom(a.area.x < b.area.x ? b : a) + 1)
     }
     // Next to each other on any side: one gap apart one way, sharing more than 8 pixels of that side
     function beside(a, b) {
@@ -552,7 +528,7 @@ Flickable {
         // The list grows while it's walked, so the ones joined to newly added ones are found too
         for (let i = 0; i < group.length; ++i)
             for (const other of all)
-                if (!other.fanned && !group.includes(other) && touching(group[i].area, other.area))
+                if (!other.fanned && !group.includes(other) && touching(group[i], other))
                     group.push(other)
         return group
     }
@@ -875,6 +851,10 @@ Flickable {
         function onLoadedChanged() {
             if (!SaveManager.rowsSaved())
                 workspace.makeRows()
+            // Saved before there was space for the fans in a group
+            for (const row of workspace.rowsOf(workspace.laidOut()))
+                if (row.frames.some((f, i) => i > 0 && workspace.fanRoom(f) > 0))
+                    workspace.layRow(row.frames)
             workspace.showFirstComponents()
         }
     }
@@ -1046,7 +1026,8 @@ Flickable {
         if (wasMaximized)
             takeBack(opened)
         const id = frame.componentId
-        let ids = frame.fanned ? [] : rowOf(frame).map(f => f.componentId)
+        // Its group, or the one of the one it's fanned behind, which needs no space for a fan any more if it was the last there
+        let ids = membersWith(frame).map(f => f.componentId)
         // Maximized with the ones fanned behind it: the first of them takes its place, so they stay a fan
         const next = wasMaximized ? fannedBehind(frame)[0] : undefined
         if (next !== undefined) {
@@ -1527,7 +1508,7 @@ Flickable {
                     onCloseClicked: workspace.remove(frame)
                     onTextEdited: (text) => workspace.components.setText(index, text)
                     onScrolled: (scroll) => workspace.components.setScroll(index, scroll)
-                    // A fanned one swaps places with the one it's behind. Another is maximized, with its whole group.
+                    // It's maximized, with its whole group. A fanned one swaps places with the one it's behind first.
                     onClicked: (scenePosition) => {
                         if (frame.fanned)
                             workspace.bringToFront(frame)
