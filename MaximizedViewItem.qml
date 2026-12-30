@@ -2445,8 +2445,8 @@ Item {
     }
 
     // For each shown component: resizing it by a corner.
-    // A resized one's corner follows the pointer and the opposite one stays put, never smaller than on the
-    // workspace's minimum, nor past the window's edges.
+    // A resized one's corner follows the pointer and its middle stays put, never smaller than on the
+    // workspace's minimum, nor past where maximized components go (MaximizedSize.qml area()).
     // From then on it keeps where it was put, and no longer follows the window's size.
     Repeater {
         model: view.frames
@@ -2549,21 +2549,24 @@ Item {
                     const start = watcher.resizeStart, smallest = view.smallestOf(watcher.modelData)
                     const least = Qt.size(Math.min(start.width, Math.max(114, smallest.width)),
                                           Math.min(start.height, Math.max(72, smallest.height)))
-                    let left = start.x, top = start.y, right = start.x + start.width, bottom = start.y + start.height
-                    if (atLeft)
-                        left = Math.max(0, Math.min(left + moved.x, right - least.width))
-                    else
-                        right = Math.min(view.width, Math.max(right + moved.x, left + least.width))
-                    // Not so high that its X button goes off the top
-                    if (atTop)
-                        top = Math.max(view.tabSpace(watcher.modelData), Math.min(top + moved.y, bottom - least.height))
-                    else
-                        bottom = Math.min(view.height, Math.max(bottom + moved.y, top + least.height))
                     const frame = watcher.modelData
-                    frame.x = left
-                    frame.y = top
-                    frame.width = right - left
-                    frame.height = bottom - top
+                    // As far as it can go: where maximized components go, or nearly the whole window while it fills that.
+                    // Its fan and its tab stay in there too.
+                    const margin = view.filledMargin
+                    const place = view.filledFrame === frame
+                        ? Qt.rect(margin, margin, view.width - 2 * margin, view.height - 2 * margin)
+                        : MaximizedSize.area(view.width, view.height)
+                    const right = place.x + place.width, bottom = place.y + place.height
+                    const left = Math.max(place.x, 12 + view.fanSpace(frame, start.width, start.height))
+                    // Both sides move, so it grows by twice what the pointer moved
+                    const w = Math.max(least.width, Math.min(right - left, start.width + (atLeft ? -2 : 2) * moved.x))
+                    const top = place.y + (view.twoTabRows(frame, w) ? 2 : 1) * view.closeSpace
+                    const h = Math.max(least.height, Math.min(bottom - top, start.height + (atTop ? -2 : 2) * moved.y))
+                    // Round the middle it had, unless that puts it past a limit
+                    frame.x = Math.round(Math.max(left, Math.min(start.x + (start.width - w) / 2, right - w)))
+                    frame.y = Math.round(Math.max(top, Math.min(start.y + (start.height - h) / 2, bottom - h)))
+                    frame.width = w
+                    frame.height = h
                 }
             }
         }
