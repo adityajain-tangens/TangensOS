@@ -4,7 +4,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QRect>
-#include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QVariant>
 #include <QtQml/qqmlregistration.h>
@@ -15,13 +15,18 @@
 // a whole, so nothing that changes the workspace has to know about undoing.
 // All that changes from one press of the mouse or a key to the next is one step. What changes by itself, like a component
 // taking the shape of what's in it, goes with the step before it.
-// What's typed in a component, how far it's scrolled and its maximized columns are remembered too, to put them back with
-// it, but changing them isn't a step. The steps are forgotten when the app quits.
+// What's typed in a component and how far it's scrolled are remembered too, to put them back with it, but changing them
+// isn't a step. The steps are forgotten when the app quits.
+// There's one list of steps, undone in order. While a group is maximized, that only goes on as far as the steps that were
+// done in it, now or an earlier time, as the others can't be seen. On the workspace, steps that can't be seen there, like
+// resizing a column, are undone along with one that can.
 class UndoHistory : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(WorkspaceModel *model READ model WRITE setModel)
+    // The ids of the components shown maximized
+    Q_PROPERTY(QStringList shown READ shown WRITE setShown)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY stepsChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY stepsChanged)
 
@@ -30,16 +35,19 @@ public:
 
     WorkspaceModel *model() const { return m_model; }
     void setModel(WorkspaceModel *model);
-    bool canUndo() const { return !m_undo.isEmpty(); }
-    bool canRedo() const { return !m_redo.isEmpty(); }
+    QStringList shown() const { return m_shown; }
+    void setShown(const QStringList &shown);
+    bool canUndo() const { return canGo(m_undo); }
+    bool canRedo() const { return canGo(m_redo); }
 
-    Q_INVOKABLE void undo() { step(m_undo, m_redo); }
-    Q_INVOKABLE void redo() { step(m_redo, m_undo); }
+    Q_INVOKABLE void undo() { go(m_undo, m_redo); }
+    Q_INVOKABLE void redo() { go(m_redo, m_undo); }
 
 signals:
     void stepsChanged();
-    // The workspace has just been put back as it was, by an undo or a redo
-    void restored();
+    // An undo or a redo has put the workspace back as it was. Only the components that weren't there then (`gone`, their
+    // ids) are still there: they're deleted right after this.
+    void restored(const QStringList &gone);
 
 protected:
     // Sees every press before the app does
@@ -55,6 +63,9 @@ private:
     struct Snapshot {
         QList<Component> components;
         QVariantList groupNames, maximizedColumns;
+        // The components that were shown maximized. In the lists below, those shown during the step. Empty: none, on the
+        // workspace.
+        QStringList shown;
     };
 
     // The workspace as it is now
@@ -62,21 +73,25 @@ private:
     // Changes the workspace back to this. Only what's different is touched, so web pages and videos go on as they are.
     // The text of what's still there is kept.
     void restore(const Snapshot &snapshot);
-    // Whether going from one to the other is a step
+    // Whether these look different on the workspace: the columns only show while maximized
+    static bool lookDifferent(const Snapshot &a, const Snapshot &b);
     static bool differ(const Snapshot &a, const Snapshot &b);
 
     // Something in the workspace changed
     void changed();
     // Ends the step being done, if there's one
     void finishStep();
+    // Whether the last of this list can be gone to from what's shown now
+    bool canGo(const QList<Snapshot> &steps) const;
     // Goes to the last of one list, putting how it is now in the other
-    void step(QList<Snapshot> &from, QList<Snapshot> &to);
+    void go(QList<Snapshot> &from, QList<Snapshot> &to);
 
     static constexpr int mostSteps = 100;
 
     QPointer<WorkspaceModel> m_model;
     // How the workspace was before each step, the last one last, and after each one undone
     QList<Snapshot> m_undo, m_redo;
+    QStringList m_shown;
     // How it was when the last step ended
     Snapshot m_now;
     // Whether the user has pressed anything since then, and whether something has changed after that

@@ -35,9 +35,14 @@ ApplicationWindow {
     UndoHistory {
         id: history
         model: componentList
-        // Not while components are maximized, or while two are changing places in a fan
-        readonly property bool ready: maximizedView.frames.length === 0 && workspace.swappedBack === null
-        onRestored: workspace.swapRestored()
+        shown: maximizedView.frames.map(f => f.place.componentId)
+        // Not while two are changing places in a fan, or the maximized ones are on their way in or out
+        readonly property bool ready: workspace.swappedBack === null && (maximizedView.frames.length === 0 || maximizedView.settled)
+        onRestored: (gone) => {
+            workspace.swapRestored()
+            if (maximizedView.frames.length > 0)
+                maximizedView.showRestored(gone)
+        }
     }
     Shortcut {
         sequences: [StandardKey.Undo]
