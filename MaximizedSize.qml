@@ -23,10 +23,10 @@ Item {
     readonly property real closeSpace: 48
     // How big the X button and the one next to it are, and the X button shown on the workspace (ComponentFrame)
     readonly property real buttonSize: 25
-    // The space the X button and the one that makes it fill the window, to its left, take beside the tab: both, this far apart,
-    // and 10 pixels
+    // The space the X button and the two to its left (fill the window, picture in picture) take beside the tab: all three, this
+    // far apart, and 10 pixels
     readonly property real buttonGap: 8
-    readonly property real buttonsSpace: 2 * buttonSize + buttonGap + 10
+    readonly property real buttonsSpace: 3 * buttonSize + 2 * buttonGap + 10
 
     // The size of a component of this shape (width divided by height) maximized on its own in a window this size:
     // the component only, not its tab above it

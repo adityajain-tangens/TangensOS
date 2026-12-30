@@ -44,6 +44,9 @@ public:
 
     QString path() const;
     bool loaded() const { return m_loaded; }
+    // False when the workspace was saved before groups were rows, when they could go up and down too: Workspace.qml makes
+    // rows of them (makeRows())
+    Q_INVOKABLE bool rowsSaved() const { return m_rowsSaved; }
 
 signals:
     void loadedChanged();
@@ -59,6 +62,7 @@ private:
     // The workspace being saved
     QPointer<WorkspaceModel> m_model;
     bool m_loaded = false;
+    bool m_rowsSaved = true;
     QTimer m_saveTimer;
     // The background thread that reads and writes the file. Just one, so saves are written in order
     // and a newer one is never overwritten by an older one.

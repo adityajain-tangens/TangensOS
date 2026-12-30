@@ -168,7 +168,9 @@ private:
             }
             // Its edges and bottom corners stay Tangens', which is what resizes it
             const QRectF area = one->m_area;
+            // Of two over each other, the smaller one: it's in front (PictureInPictureItem.qml)
             if (one->m_open && area.adjusted(5, 5, -5, -5).contains(at)
+                && (!hit || area.width() * area.height() < hit->m_area.width() * hit->m_area.height())
                 && !(at.y() > area.bottom() - 24 && (at.x() < area.left() + 24 || at.x() > area.right() - 24)))
                 hit = one;
         }

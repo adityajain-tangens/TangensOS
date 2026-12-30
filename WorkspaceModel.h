@@ -35,12 +35,12 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    // Called from QML: when a move or resize starts, and each time it changes.
-    // A resize moves the corner given by atLeft and atTop by (dx, dy) from where it started.
-    Q_INVOKABLE void startChange();
-    // Moves these components together by (dx, dy) from where they were when the move started, like a group. Others in
-    // the way aren't pushed aside, so for a moment they can overlap. The ones fanned behind them go with them.
-    Q_INVOKABLE void moveComponents(const QList<int> &components, int dx, int dy);
+    // Called from QML: puts these components' top-left corners at these places, in the same order. The ones fanned behind
+    // them go with them. Nothing else moves: Workspace.qml says where everything goes (layRow()).
+    Q_INVOKABLE void moveTo(const QList<int> &components, const QList<QPointF> &places);
+    // Called from QML when a resize starts, and each time it changes: moves the corner given by atLeft and atTop by
+    // (dx, dy) from where it started. The opposite corner stays put.
+    Q_INVOKABLE void startResize(int component);
     Q_INVOKABLE void resizeComponent(int component, bool atLeft, bool atTop, int dx, int dy);
 
     // Called from QML when something is dropped on the workspace, or a note is added. Adds a component
@@ -68,11 +68,11 @@ public:
     // Called from QML when a component is dragged onto another: it's fanned behind that one (host, by its id), after
     // the others already there, and any fanned behind it go with it. Empty: pulled out of the fan again, its top-left
     // corner at (x, y), as it's dragged out (it goes back if let go over others, SnapManager.qml).
-    // Fanned, it takes no space on the workspace, but keeps its place, to go back to when the fan is spread out.
+    // Fanned, it takes no space on the workspace.
     Q_INVOKABLE void setStackedOn(int component, const QString &host, int x = 0, int y = 0);
     // Called from QML when a fanned component is clicked: it takes the place of the one it's fanned behind, at its
     // own size, with the same top-left corner, and that one takes its place in the fan, with the others. The ones now in
-    // its way aren't moved: Workspace.qml does that (makeRoom()).
+    // its way aren't moved: Workspace.qml does that (layRow()).
     Q_INVOKABLE void bringToFront(int component);
 
     QVariantList groupNames() const { return m_groupNames; }
@@ -94,11 +94,8 @@ private:
     // Reads and writes the lists below when saving and loading
     friend class SaveManager;
 
-    // Puts resized components at their new rectangles, pushing the others out of their way (WorkspaceModel.cpp)
-    void place(const QHash<int, QRect> &moved);
-    // Moves the ones fanned behind another as far as that one has moved since the change started, so they keep their
-    // places round it, for when the fan is spread out (Workspace.qml spreadFans())
-    void moveFanned();
+    // Puts a component at this rectangle, the ones fanned behind it moving as far as its corner does, so they stay near it
+    void place(int component, const QRect &area);
     bool tooClose(const QRect &a, const QRect &b) const;
     QRect nearestFreeSpot(const QRect &component, const QList<QRect> &taken) const;
 
@@ -113,8 +110,8 @@ private:
 
     // Where each component is, as a rectangle
     QList<QRect> m_components;
-    // Where every component was when the change started
-    QList<QRect> m_atStart;
+    // Where the one being resized was when that started
+    QRect m_resizeStart;
     // What sits inside each component, in the same order as m_components
     QList<QString> m_items;
     // The file each component's item shows, if it shows one (like ImageItem), in the same order

@@ -161,7 +161,8 @@ QJsonObject SaveManager::toJson() const
         components.append(component);
     }
     // The names typed for groups, and the columns they were maximized in (WorkspaceModel.h)
-    return { { "components", components }, { "groupNames", QJsonArray::fromVariantList(model.m_groupNames) },
+    // rows: groups are rows (rowsSaved())
+    return { { "components", components }, { "rows", true }, { "groupNames", QJsonArray::fromVariantList(model.m_groupNames) },
              { "maximizedColumns", QJsonArray::fromVariantList(model.m_maximizedColumns) } };
 }
 
@@ -240,7 +241,7 @@ void SaveManager::fromJson(const QJsonObject &json)
             model.m_scrolls.append(readScroll(component));
         }
     }
-    model.m_atStart = model.m_components;
+    m_rowsSaved = json["rows"].toBool();
     model.m_groupNames = json["groupNames"].toArray().toVariantList();
     model.m_maximizedColumns = json["maximizedColumns"].toArray().toVariantList();
     model.endResetModel();

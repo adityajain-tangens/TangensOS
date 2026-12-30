@@ -29,7 +29,7 @@ Rectangle {
     // The name typed for it, when it was on its own and its title was edited. Empty for none.
     required property string customName
     // The id of the component it's fanned behind, when it was dragged onto one (Workspace.qml arrangeFans()), and
-    // where it is in that fan. Fanned, it's drawn inside that one, behind it, peeking out of one side, with its glow
+    // where it is in that fan. Fanned, it's drawn inside that one, behind it, peeking out of its left side, with its glow
     // in that one's colour and its shadow hidden.
     required property string stackedOn
     required property int stackOrder
@@ -43,13 +43,14 @@ Rectangle {
     readonly property string kind: original?.item ?? item
     // Its place among the others fanned behind the same one: the later ones over the earlier ones
     property real fanZ: -1
-    // True while the ones fanned behind it are laid out side by side next to it (Workspace.qml openFan), and the space
+    // True while the ones fanned behind it are laid out one under the other next to it (Workspace.qml openFan), and the space
     // they're in then, gaps included, so they stay as the pointer goes from one to the next
     property bool fanOpen: false
     property rect fanSpace
     readonly property bool fanSpaceHovered: fanSpaceHover.hovered
     Item {
-        z: -2
+        // Maximized, they can be over it, so this is too, under them
+        z: frame.maximized ? 1.5 : -2
         x: frame.fanSpace.x
         y: frame.fanSpace.y
         width: frame.fanSpace.width
@@ -61,8 +62,6 @@ Rectangle {
     }
     // True for a moment while it's moved in or out of a fan: it goes straight to its new place, without gliding
     property bool jumping: false
-    // How long it takes to glide to a new place or size (ms)
-    property int moveTime: 150
     // What the item inside calls itself, for items that know it, like a web page's title. Empty for the others.
     readonly property string title: content.item !== null && "title" in content.item ? content.item.title : ""
     // The item inside, like a WebViewItem, once it's loaded; null before
@@ -94,13 +93,39 @@ Rectangle {
     // True while it's shown big in MaximizedViewItem: what's inside can be used,
     // and it can't be dragged or deleted
     property bool maximized: false
+    // While it's picture in picture (PictureInPictureItem holder): where what's inside it is drawn then, and can be used. The
+    // frame stays where it is, on the workspace or maximized, like any other, with a marked picture of it in it (StandInItem).
+    // What's inside goes by the holder's heldLayout, leaving, windowHidden and resizing then, not the frame's. Null when it isn't.
+    property Item pipHolder: null
+    readonly property bool pip: pipHolder !== null
+    // True while what's inside can be used
+    readonly property bool usable: maximized || pip
+    // It, or the one it's a copy of, is picture in picture
+    readonly property bool marked: (original ?? frame).pip
+    // What's inside it, as it's laid out
+    readonly property alias insideItem: inside
     // True from when it starts going back to the workspace, until it's there and no longer maximized
     property bool leaving: false
     // While maximized: true to keep a real app's window behind Tangens, with its picture showing instead
     // (AppSnapshotItem), as while it's scrolled (MaximizedViewItem hideWindows())
     property bool windowHidden: false
-    // Fanned: true while it grows out of its fan or shrinks back into it, so it stays behind the one it's fanned behind
-    property bool betweenFan: false
+    // True when others are fanned behind it (Workspace.qml fills it in), and true to hide them, while it fills the window
+    property bool hasFan: false
+    property bool fanHidden: false
+    // Fanned behind a maximized one: it's in there with it, and a click makes it the maximized one (MaximizedViewItem swapIn())
+    readonly property bool inMaximized: fanned && (parent as ComponentFrame)?.maximized === true
+    // True while it's dragged out of the fan of a maximized one, to be one of them (MaximizedViewItem pullOut())
+    property bool pulledOut: false
+    // There it follows the one it's behind exactly, as that moves and grows. When its own place changes, it glides over from
+    // where it was: fanFrom, in that one's coordinates, with this much of the way left (Workspace.qml fanShown())
+    property rect fanFrom
+    property real fanLeft: 0
+    function glideFan(from) {
+        fanFrom = from
+        fanLeft = 1
+        fanGlide.restart()
+    }
+    NumberAnimation { id: fanGlide; target: frame; property: "fanLeft"; to: 0; duration: 300; easing.type: Easing.OutCubic }
 
     // True once it's been held still for a moment: the drag that follows moves its whole group, not just it.
     // Back to false when it's let go.
@@ -140,10 +165,13 @@ Rectangle {
     signal textEdited(string text)
     signal scrolled(var scroll)
 
+    // The size what's inside is shown at: the frame's, or picture in picture, the one it has there
+    readonly property real insideWidth: pipHolder?.width ?? width
+    readonly property real insideHeight: pipHolder?.height ?? height
     // The size it's laid out at: the size it has when maximized on its own, not counting the tab above it
     // (MaximizedSize.qml). Before it's in a window, its own size. While its layout is held (heldLayout), that one.
-    readonly property real layoutWidth: layoutHeld ? heldLayout.width : layoutFor(width, height).width
-    readonly property real layoutHeight: layoutHeld ? heldLayout.height : layoutFor(width, height).height
+    readonly property real layoutWidth: layoutHeld ? layoutGiven.width : layoutFor(insideWidth, insideHeight).width
+    readonly property real layoutHeight: layoutHeld ? layoutGiven.height : layoutFor(insideWidth, insideHeight).height
     // The size it's laid out at when it's shown at this size
     function layoutFor(shownWidth, shownHeight) {
         const w = Window.width > 0
@@ -155,11 +183,12 @@ Rectangle {
     // held at the one it'll have there: what's in it is laid out once, for where it's going, and only stretched to the
     // size it's shown at on the way, not laid out again at every step. Empty (0 × 0): not held.
     property size heldLayout: Qt.size(0, 0)
-    readonly property bool layoutHeld: heldLayout.width > 0 && heldLayout.height > 0
+    readonly property size layoutGiven: pipHolder?.heldLayout ?? heldLayout
+    readonly property bool layoutHeld: layoutGiven.width > 0 && layoutGiven.height > 0
     // How much it's shrunk to fit, across: 1 when it's shown at the size it's laid out at
-    readonly property real shrink: Math.max(0.01, width / layoutWidth)
+    readonly property real shrink: Math.max(0.01, insideWidth / layoutWidth)
     // ... and down: the same, except while its layout is held, when what's in it may be stretched a little
-    readonly property real shrinkDown: Math.max(0.01, height / layoutHeight)
+    readonly property real shrinkDown: Math.max(0.01, insideHeight / layoutHeight)
     // Its shape: width divided by height. Everything in it keeps it, as it's shrunk as one.
     readonly property real aspect: width / Math.max(1, height)
 
@@ -208,18 +237,18 @@ Rectangle {
     border.width: 0
     // In front of the others while it, or something in it, is dragged, or while it's held still to be dragged
     // with its group (withGroup). Hovered, it's in front too, so its tab isn't hidden behind the one above it; so is its open fan.
-    z: fanned && (!maximized || betweenFan) ? fanZ : dragging || withGroup || (content.item?.dragging ?? false) ? 1 : barShown || fanOpen ? 0.5 : 0
+    z: fanned && !maximized ? fanZ : dragging || withGroup || (content.item?.dragging ?? false) ? 1 : fanOpen && maximized ? 1.5 : barShown || fanOpen ? 0.5 : 0
 
     // When the model moves it, like when it's pushed aside, glide there instead of jumping.
     // Not while it's held (dragged or resized): then it follows the pointer exactly.
     // A maximized one is moved by MaximizedViewItem's own animations instead.
     // Nor while it glides (glideBy()), which moves it itself.
-    Behavior on x { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: frame.moveTime; easing.type: Easing.OutCubic } }
-    Behavior on y { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: frame.moveTime; easing.type: Easing.OutCubic } }
-    Behavior on width { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: frame.moveTime; easing.type: Easing.OutCubic } }
-    Behavior on height { enabled: !frame.maximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: frame.moveTime; easing.type: Easing.OutCubic } }
+    Behavior on x { enabled: !frame.maximized && !frame.inMaximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on y { enabled: !frame.maximized && !frame.inMaximized && !frame.jumping && !frame.held && !frame.resizing && !glideAnimation.running; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on width { enabled: !frame.maximized && !frame.inMaximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on height { enabled: !frame.maximized && !frame.inMaximized && !frame.jumping && !frame.held && !frame.resizing; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     // Turned in its fan, and straight again as the fan opens
-    Behavior on rotation { enabled: !frame.jumping; NumberAnimation { duration: frame.moveTime; easing.type: Easing.OutCubic } }
+    Behavior on rotation { enabled: !frame.jumping; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
     // ---- How it moves as it's pressed, snapped and let go (LiftKeyframes.js; SnapManager.qml says when) ----------
 
@@ -414,6 +443,9 @@ Rectangle {
     // x and y). glideBy() starts it from where it's drawn now, this much farther.
     readonly property real glideX: glideFrom.x * (1 - LiftKeyframes.glideAt(glideProgress))
     readonly property real glideY: glideFrom.y * (1 - LiftKeyframes.glideAt(glideProgress))
+    // Dragged, how far from its place it's drawn: in a group, its place is the one kept for it there, and it's drawn at the
+    // pointer (SnapManager.qml)
+    property point dragShift
     property point glideFrom
     property real glideProgress: 1
     function glideBy(dx, dy) {
@@ -624,11 +656,9 @@ Rectangle {
     // Hovered on the workspace, the tab it has when maximized shows above it, with only its title on it, and an X button
     // at the right that deletes it. The tab can be dragged and clicked like the component itself (holdArea). They stay
     // while it's dragged, and once it's let go, as long as the pointer is still on it.
-    // At full size only: zoomed out, its label (labelAmount) already names it.
     // Its title, the way the workspace calls it (Workspace.qml fills it in)
     property string shownTitle
     readonly property bool barShown: (dragging || pointerOver && hoverAllowed) && !maximized && !fanned && !resizing
-                                     && labelAmount <= 0
     // True while the pointer is in the space above it where they are, so they stay as it goes to them
     property bool barHovered: false
     // How tall that space is, in screen pixels: the tab's height. Smaller than when maximized (MaximizedSize closeSpace).
@@ -832,7 +862,7 @@ Rectangle {
         // It doesn't move it: SnapManager.qml does, following the pointer, snapping it to the others
         DragHandler {
             id: grab
-            enabled: !frame.maximized && frame.dragAllowed
+            enabled: (!frame.maximized || frame.pulledOut) && frame.dragAllowed
             target: null
         }
 
@@ -858,6 +888,8 @@ Rectangle {
         TapHandler {
             enabled: !frame.maximized
             longPressThreshold: 0.5
+            // Over a maximized one, which can be used: it keeps the press from what's under it
+            gesturePolicy: frame.inMaximized ? TapHandler.ReleaseWithinBounds : TapHandler.DragThreshold
             onLongPressed: frame.withGroup = true
             // Let go without dragging: no longer withGroup. Checked a moment later, as a drag starting also
             // ends the press here, and then the drag is what ends it (Workspace.qml).
@@ -887,6 +919,9 @@ Rectangle {
         // right spot through the shrinking.
         Item {
             id: inside
+            parent: frame.pipHolder ?? rounded
+            // Under the rest here, also once it's back
+            z: -1
             width: frame.layoutWidth
             height: frame.layoutHeight
             transform: Scale { xScale: frame.shrink; yScale: frame.shrinkDown }
@@ -903,9 +938,9 @@ Rectangle {
                 // hoverDetector, as Qt still gives it to items that are turned off.
                 // Items whose files can be dragged out, like GridItem, stay on so their files can be dragged.
                 // They turn off everything else in them themselves.
-                // When maximized, it's on and can be used.
+                // When maximized, or picture in picture, it's on and can be used.
                 // Fanned, nothing in it can be used or dragged out.
-                enabled: frame.maximized || !frame.fanned && item !== null && "draggedOut" in item
+                enabled: frame.usable || !frame.fanned && item !== null && "draggedOut" in item
                 // Turned off, it looks the same as on, not grayed out
                 palette.disabled {
                     text: Qt.alpha(activeColors.text, 1)
@@ -939,12 +974,12 @@ Rectangle {
                     if ("draggedOut" in item) item.draggedOut.connect(frame.fileDraggedOut)
                     if ("shaped" in item) item.shaped.connect(frame.reshapeWanted)
                     if ("screenAreaWanted" in item) item.screenAreaWanted.connect(frame.areaFor)
-                    if ("interactive" in item) item.interactive = Qt.binding(() => frame.maximized)
-                    if ("leaving" in item) item.leaving = Qt.binding(() => frame.leaving)
-                    if ("windowHidden" in item) item.windowHidden = Qt.binding(() => frame.windowHidden)
-                    if ("maximized" in item) item.maximized = Qt.binding(() => frame.maximized)
+                    if ("interactive" in item) item.interactive = Qt.binding(() => frame.usable)
+                    if ("leaving" in item) item.leaving = Qt.binding(() => (frame.pipHolder ?? frame).leaving)
+                    if ("windowHidden" in item) item.windowHidden = Qt.binding(() => (frame.pipHolder ?? frame).windowHidden)
+                    if ("maximized" in item) item.maximized = Qt.binding(() => frame.usable)
                     if ("shrink" in item) item.shrink = Qt.binding(() => frame.shrink)
-                    if ("resizing" in item) item.resizing = Qt.binding(() => frame.resizing)
+                    if ("resizing" in item) item.resizing = Qt.binding(() => (frame.pipHolder ?? frame).resizing)
                     if ("layoutHeld" in item) item.layoutHeld = Qt.binding(() => frame.layoutHeld)
                     if ("contentShown" in item) item.contentShown.connect(tabColorLater.restart)
                     if ("openBeside" in item) item.openBeside.connect(frame.openBeside)
@@ -965,7 +1000,7 @@ Rectangle {
             // dropImages(), like TextFieldItem. Out here, as what's inside is turned off when it isn't maximized.
             DropArea {
                 anchors.fill: parent
-                enabled: (!frame.fanned || frame.maximized) && content.item !== null && "dropImages" in content.item
+                enabled: (!frame.fanned || frame.usable) && content.item !== null && "dropImages" in content.item
 
                 // The addresses of the images being dragged. From a web page, that's a file with the image in it, or only
                 // the page's HTML for it: the address it comes with can be of the page it links to.
@@ -997,7 +1032,7 @@ Rectangle {
                 id: rightClick
                 anchors.fill: parent
                 TapHandler {
-                    enabled: (!frame.fanned || frame.maximized) && frame.item !== "WebViewItem"
+                    enabled: (!frame.fanned || frame.usable) && frame.item !== "WebViewItem"
                     acceptedButtons: Qt.RightButton
                     gesturePolicy: TapHandler.WithinBounds
                     onPressedChanged: if (pressed) {
@@ -1013,13 +1048,31 @@ Rectangle {
             }
         }
 
+        // Picture in picture, what's inside is there: a marked picture of it here. In a copy of that one too.
+        // Its icon and name grow and shrink with it, up to a size. Maximized, a click on it is sent too.
+        Loader {
+            anchors.fill: parent
+            active: frame.marked
+            sourceComponent: StandInItem {
+                component: frame.original ?? frame
+                picture: component.insideItem
+                windowPixel: Math.min(width / 260, height / 180, frame.maximized ? 1.6 : Infinity)
+                pip: true
+                TapHandler {
+                    enabled: frame.maximized
+                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                    onTapped: (eventPoint) => frame.clicked(eventPoint.scenePosition)
+                }
+            }
+        }
+
         // Zoomed out: its icon and name across the bottom, over what's inside, blurred and darkened there.
         // In workspace pixels, as a share of the component's size, so it grows and shrinks with it.
         Loader {
             anchors.bottom: parent.bottom
             width: parent.width
             height: Math.min(frame.width * 0.23, frame.height * 0.36)
-            active: frame.labelAmount > 0 && !frame.maximized
+            active: frame.labelAmount > 0 && !frame.maximized && !frame.marked
             opacity: frame.labelAmount
 
             sourceComponent: Item {
@@ -1119,7 +1172,7 @@ Rectangle {
             required property int index
             // A fanned one's size is its fan's to give; one maximized in columns, its column's (MaximizedViewItem strip,
             // which holds its layout)
-            enabled: !frame.fanned && !(frame.maximized && frame.layoutHeld)
+            enabled: !frame.fanned && !(frame.maximized && frame.heldLayout.width > 0)
             // 0 is top left, 1 top right, 2 bottom left, 3 bottom right
             readonly property bool atLeft: index % 2 === 0
             readonly property bool atTop: index < 2
